@@ -128,9 +128,10 @@ private actor PollDelays {
     func record(_ delay: Duration) { values.append(delay) }
 }
 @MainActor final class WalkthroughStoreTests: XCTestCase {
-    private func repo(presentation: String? = nil, slug: String = "o/r") throws -> RepoPreview {
+    private func repo(presentation: String? = nil, slug: String = "o/r", githubID: Int64? = nil) throws -> RepoPreview {
         var fields: [String: Any] = ["id":slug, "owner":"o", "name":"r", "slug":slug, "kind":"other", "description":"Source notes remain available.", "github_url":"https://github.com/\(slug)"]
         if let presentation { fields["presentation"] = presentation }
+        if let githubID { fields["github_id"] = githubID }
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: fields))
     }
     private func job(_ state: String, delay: Int = 250, preview: RepoPreview? = nil) throws -> WalkthroughJob {
@@ -249,6 +250,19 @@ private actor PollDelays {
             XCTAssertEqual(subject.preview?.slug, "o/r")
             XCTAssertFalse(subject.preview?.isWalkthrough ?? true)
             XCTAssertNotNil(subject.walkthroughMessage)
+        }
+    }
+    func testReusedSlugCannotReplaceSourceWithAnotherNumericRepository() async throws {
+        for (sourceID, readyID, accepted): (Int64?, Int64?, Bool) in [(42, 43, false), (42, 42, true), (nil, 42, true), (42, nil, true)] {
+            let api = WalkthroughAPI(source: try repo(githubID: sourceID))
+            let subject = DetailStore(api: api)
+            let loading = Task { await subject.load(try! RepoAddress("o/r")) }
+            await api.waitForJob(1)
+            await api.resolve(0, .success(try job("ready", preview: repo(presentation: "walkthrough", githubID: readyID))))
+            await loading.value
+            XCTAssertEqual(subject.preview?.isWalkthrough, accepted)
+            XCTAssertEqual(subject.preview?.githubId, accepted ? readyID : sourceID)
+            XCTAssertEqual(subject.walkthroughMessage == nil, accepted)
         }
     }
     func testCancellingViewTaskDuringPollWaitPreservesSourceWithoutError() async throws {

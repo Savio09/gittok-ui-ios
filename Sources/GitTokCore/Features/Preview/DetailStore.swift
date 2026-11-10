@@ -81,6 +81,7 @@ import Observation
     private func prepareWalkthrough(_ address: RepoAddress, token: UUID) async {
         guard generation == token, !Task.isCancelled else { return }
         guard let expectedSlug = preview?.slug else { return }
+        let expectedGitHubID = preview?.githubId
         walkthroughProgress = "Preparing the walkthrough…"
         do {
             var job = try await api.startWalkthrough(address)
@@ -88,7 +89,8 @@ import Observation
             while true {
                 try Task.checkCancellation()
                 guard generation == token else { return }
-                if job.state == "ready", let accepted = job.preview, accepted.isWalkthrough, accepted.slug.lowercased() == expectedSlug.lowercased() {
+                if job.state == "ready", let accepted = job.preview, accepted.isWalkthrough, accepted.slug.lowercased() == expectedSlug.lowercased(),
+                   expectedGitHubID == nil || accepted.githubId == nil || expectedGitHubID == accepted.githubId {
                     preview = accepted
                     isPreparingWalkthrough = false
                     walkthroughProgress = nil
