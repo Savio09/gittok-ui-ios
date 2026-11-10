@@ -2,7 +2,7 @@
   "version": 1,
   "schema": "GitTok additive evidence API; evidence_status and evidence_mode",
   "backend_repository": "https://github.com/Savio09/gittok-ios-backend",
-  "backend_revision": "69b94cf2e41b7088b238c7d8d0d8f84d4c6a5ccf",
+  "backend_revision": "3f380a0d3f9b9b59a8a69963ca072b117803181f",
   "fixtures": [
     {
       "path": "Tests/GitTokCoreTests/Fixtures/charmbracelet__glow.preview.json",
@@ -51,6 +51,41 @@
       "sha256": "894978926153ab35604b7899b0241b229f758a70878c34872f56d99835828b1c",
       "backend_path": "internal/analysis/testdata/g17/rack__rack.preview.json",
       "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-source-report.json",
+      "sha256": "a0d4b132ff5344576f3ecff8e7a8468f46077cd338f74c0f5c7e94c552acc82f",
+      "backend_path": "internal/walkthrough/testdata/source-context/source-report.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-walkthrough-limited.json",
+      "sha256": "ddbc54afeffaf0f11dc78893150cb0b220ceba15ecf6b383ec010b3d0d338c3b",
+      "backend_path": "internal/walkthrough/testdata/source-context/walkthrough-limited.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-walkthrough-metadata.json",
+      "sha256": "49b4a4d04349f7e1df28424bf3d24f57bc4bc8710bbd8cbd395df219d136d750",
+      "backend_path": "internal/walkthrough/testdata/source-context/walkthrough-metadata.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-walkthrough-mismatched.json",
+      "sha256": "ddbc54afeffaf0f11dc78893150cb0b220ceba15ecf6b383ec010b3d0d338c3b",
+      "backend_path": "internal/walkthrough/testdata/source-context/walkthrough-mismatched.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-walkthrough-selected.json",
+      "sha256": "86184e7aeeed128974551bfc9e1ef26cf0354c7552372cf07e519b9ef73c3180",
+      "backend_path": "internal/walkthrough/testdata/source-context/walkthrough-selected.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
     }
   ],
   "synthetic_scenarios": {

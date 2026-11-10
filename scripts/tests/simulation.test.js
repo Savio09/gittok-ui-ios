@@ -66,3 +66,22 @@ test('walkthrough jobs progress through the scripted protocol only', async () =>
   assert.equal(ready.preview.sections[0].evidence_mode, 'not_executed');
   assert.equal(ready.preview.sections[0].storyboard.version, 1);
 });
+
+test('source context survives the source-to-ready HTTP transition unchanged', async () => {
+  const read = name => JSON.parse(readFileSync(path.join(fixtures, name)));
+  const source = read('context-source-report.json');
+  const expected = read('context-walkthrough-selected.json');
+  const endpoint = `${base}/source-context`;
+  assert.deepEqual((await (await fetch(`${endpoint}/v1/feed`)).json()).items, [source]);
+  assert.deepEqual(await (await fetch(`${endpoint}/v1/repos/${source.slug}/preview`)).json(), source);
+  const response = await fetch(`${endpoint}/v1/repos/${source.slug}/walkthrough`, {method: 'POST'});
+  assert.equal(response.status, 202);
+  const queued = await response.json();
+  const poll = `${endpoint}/v1/walkthroughs/${queued.id}`;
+  assert.equal((await (await fetch(poll)).json()).state, 'writing');
+  const ready = await (await fetch(poll)).json();
+  assert.equal(ready.state, 'ready');
+  assert.deepEqual(ready.preview, expected);
+  assert.equal(ready.preview.source_context.metadata_observed_at, '2026-11-01T11:59:59Z');
+  assert.equal(ready.preview.sections.length, 3);
+});

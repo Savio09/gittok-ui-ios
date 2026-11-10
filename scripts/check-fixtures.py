@@ -11,6 +11,11 @@ parser.add_argument('--backend', type=Path, help='Explicit backend checkout; nev
 args = parser.parse_args()
 contract = json.loads((root / 'scripts/fixture-contract.json').read_text())
 assert contract['version'] == 1, 'Unsupported fixture manifest version'
+required = set()
+seen = set()
+if args.backend:
+    for directory, pattern in [('internal/preview/testdata/g18', '*.json'), ('internal/analysis/testdata/g17', '*.preview.json'), ('internal/walkthrough/testdata/source-context', '*.json')]:
+        required.update(str(p.relative_to(args.backend)) for p in (args.backend / directory).glob(pattern))
 for entry in contract['fixtures']:
     fixture = root / entry['path']
     data = fixture.read_bytes()
@@ -20,6 +25,11 @@ for entry in contract['fixtures']:
         assert preview['evidence_mode'] == 'not_executed', f'{fixture.name}: capture must not imply execution'
         assert preview['kind_evidence_status'] in ('supported', 'inferred', 'unknown'), fixture.name
     if args.backend and 'backend_path' in entry:
-        source = args.backend / entry['backend_path']
+        producer = entry['backend_path']
+        assert producer in required and producer not in seen, f'{fixture.name}: unexpected or duplicate producer mapping'
+        seen.add(producer)
+        source = args.backend / producer
         assert source.read_bytes() == data, f'{fixture.name}: backend contract drift at {source}'
+if args.backend:
+    assert required and seen == required, 'Fixture mappings must cover every backend producer'
 print(f"Verified {len(contract['fixtures'])} captured fixtures" + (' against backend sources' if args.backend else ' against reviewed hashes'))

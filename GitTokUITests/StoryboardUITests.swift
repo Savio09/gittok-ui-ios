@@ -74,6 +74,34 @@ import XCTest
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "folio-handoff-and-before-clone"; attachment.lifetime = .keepAlways; add(attachment)
     }
+    func testGoSourceContextRemainsAccessibleAlongsideNarration() {
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = "http://127.0.0.1:18580/gittok/source-context"
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.source-context.\(UUID().uuidString)"
+        app.launchEnvironment["GITTOK_NARRATION_DRIVER"] = "manual"
+        app.launchForReturningUser()
+        let repository = app.buttons["repo.owner/project"]
+        XCTAssertTrue(repository.waitForExistence(timeout: 15)); repository.tap()
+        XCTAssertTrue(app.staticTexts["storyboard.caption"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["preview.position"].label, "1 / 5")
+        let handoff = app.staticTexts["detail.handoff"]
+        reveal(handoff, in: app); XCTAssertTrue(handoff.isHittable)
+        let setup = app.staticTexts["detail.before-clone"]
+        reveal(setup, in: app); XCTAssertTrue(setup.isHittable)
+        XCTAssertTrue(app.staticTexts["A static command declaration in the repository root."].exists)
+        let observed = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Repository information observed:")).firstMatch
+        XCTAssertTrue(observed.exists)
+        let commands = app.buttons["Inspect the declared setup commands →"]
+        reveal(commands, in: app); XCTAssertTrue(commands.isHittable)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "go-source-context-before-clone"; attachment.lifetime = .keepAlways; add(attachment)
+        commands.tap()
+        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Declares command dev"].exists)
+        XCTAssertTrue(app.staticTexts["Not executed"].exists)
+        app.buttons["Close dialog"].tap()
+        XCTAssertEqual(app.staticTexts["preview.position"].label, "1 / 5")
+    }
     func testConcreteVisualsAndSavedStorySurviveReopen() {
         let app = launch(); open(app)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "storyboard.visual.concept").firstMatch.exists)

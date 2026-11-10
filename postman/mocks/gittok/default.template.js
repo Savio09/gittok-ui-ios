@@ -14,7 +14,7 @@ const load = name => fixtures[name];
 const names = ['preview.inferred.json', 'pocketbase__pocketbase.preview.json', 'charmbracelet__glow.preview.json', 'rack__rack.preview.json'];
 const previews = new Map(names.map(name => { const p = load(name); return [p.id, p]; }));
 const cards = [...previews.values()].map(p => { const { sections, ...card } = p; return card; });
-const modes = new Set(['empty','unavailable','malformed','slow','paginated','captured','presentation','walkthrough','visual-walkthrough','walkthrough-failed']);
+const modes = new Set(['empty','unavailable','malformed','slow','paginated','captured','presentation','walkthrough','visual-walkthrough','source-context','walkthrough-failed']);
 http.createServer((req,res) => {
  const u = new URL(req.url, 'http://localhost');
  const parts = u.pathname.split('/').filter(Boolean);
@@ -24,12 +24,15 @@ http.createServer((req,res) => {
  const mode = modes.has(parts[0]) ? parts.shift() : 'default';
  const route = '/' + parts.join('/');
  const send = (code,body) => { res.writeHead(code, {'Content-Type':'application/json','Cache-Control':'no-store'}); res.end(JSON.stringify(body)); console.log(JSON.stringify({method:req.method,path:u.pathname,status:code,mode})); };
- if(mode === 'walkthrough' || mode === 'visual-walkthrough' || mode === 'walkthrough-failed') {
-  const selectedWalkthrough = mode === 'visual-walkthrough' ? visualWalkthroughFixture : walkthroughFixture;
+ if(mode === 'walkthrough' || mode === 'visual-walkthrough' || mode === 'source-context' || mode === 'walkthrough-failed') {
+  const selectedWalkthrough = mode === 'source-context'
+   ? {source: load('context-source-report.json'), ready: load('context-walkthrough-selected.json')}
+   : mode === 'visual-walkthrough' ? visualWalkthroughFixture : walkthroughFixture;
+  const repositoryRoute = '/v1/repos/' + selectedWalkthrough.source.slug;
   if(route === '/v1/feed' && req.method === 'GET') return send(200,{items:[selectedWalkthrough.source]});
-  if(route === '/v1/repos/example/row-report/preview' && req.method === 'GET') return send(200,selectedWalkthrough.source);
+  if(route === repositoryRoute + '/preview' && req.method === 'GET') return send(200,selectedWalkthrough.source);
   const id='0123456789abcdef0123456789abcdef';
-  if(route === '/v1/repos/example/row-report/walkthrough' && req.method === 'POST') { if(mode === 'walkthrough-failed') return send(200,{id,state:'failed',poll_after_ms:0,message:'A source-grounded walkthrough could not be completed.'}); walkthroughPolls.set(id,0); return send(202,{id,state:'queued',poll_after_ms:250}); }
+  if(route === repositoryRoute + '/walkthrough' && req.method === 'POST') { if(mode === 'walkthrough-failed') return send(200,{id,state:'failed',poll_after_ms:0,message:'A source-grounded walkthrough could not be completed.'}); walkthroughPolls.set(id,0); return send(202,{id,state:'queued',poll_after_ms:250}); }
   if(route === '/v1/walkthroughs/'+id && req.method === 'GET') {
    const count=walkthroughPolls.get(id)||0;walkthroughPolls.set(id,count+1);
    return count===0 ? send(200,{id,state:'writing',stage:'writing',poll_after_ms:250}) : send(200,{id,state:'ready',poll_after_ms:0,preview:selectedWalkthrough.ready});
