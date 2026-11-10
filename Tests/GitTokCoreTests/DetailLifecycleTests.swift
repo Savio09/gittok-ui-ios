@@ -122,3 +122,20 @@ private actor InterruptedSourceAPI: RepositoryAPI {
         }
     }
 }
+
+private struct AuthFailureAPI: RepositoryAPI {
+    let failure: APIError
+    func feed(cursor: String?) async throws -> Feed { Feed(items: [], nextCursor: nil) }
+    func preview(_ address: RepoAddress) async throws -> RepoPreview { try await TabPreviewAPI().preview(address) }
+    func startWalkthrough(_ address: RepoAddress) async throws -> WalkthroughJob { throw failure }
+}
+@MainActor extension DetailLifecycleTests {
+    func testAccountFailureKeepsSourcePreviewAndExplainsRecovery() async throws {
+        for failure in [APIError.authenticationRequired, .untrustedAuthenticationOrigin] {
+            let store = DetailStore(api: AuthFailureAPI(failure: failure))
+            await store.loadIfNeeded(try RepoAddress("o/r"))
+            XCTAssertNotNil(store.preview)
+            XCTAssertEqual(store.walkthroughMessage, failure.localizedDescription)
+        }
+    }
+}

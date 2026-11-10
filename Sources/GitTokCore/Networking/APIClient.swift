@@ -1,9 +1,12 @@
 import Foundation
 
 public enum APIError: LocalizedError, Equatable, Sendable {
+    case authenticationRequired, untrustedAuthenticationOrigin
     case invalidBaseURL, invalidRepository, invalidSearch, invalidResponse, http(Int, String), decoding, transport(String)
     public var errorDescription: String? {
         switch self {
+        case .authenticationRequired: "Sign in to generate or reopen an account walkthrough."
+        case .untrustedAuthenticationOrigin: "Walkthrough authentication is not configured for this backend. Public browsing is still available."
         case .invalidBaseURL: "Enter an HTTP or HTTPS server address without credentials, query, or fragment."
         case .invalidRepository: "Enter a GitHub repository as owner/repository."
         case .invalidSearch: "Enter a search up to 256 bytes without control characters."
@@ -29,7 +32,9 @@ extension RepositoryAPI {
 public struct APIClient: RepositoryAPI, Sendable {
     public let baseURL: URL
     private let session: URLSession
-    public init(baseURL: URL, session: URLSession? = nil) {
+    private let authentication: APIAuthentication?
+    public init(baseURL: URL, session: URLSession? = nil, authentication: APIAuthentication? = nil) {
+        self.authentication = authentication
         self.baseURL = baseURL
         if let session { self.session = session } else {
             let configuration = URLSessionConfiguration.ephemeral
@@ -64,15 +69,15 @@ public struct APIClient: RepositoryAPI, Sendable {
         try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("preview"))
     }
     public func startWalkthrough(_ address: RepoAddress) async throws -> WalkthroughJob {
-        try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("walkthrough"), method: "POST")
+        try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("walkthrough"), method: "POST", protected: true)
     }
     public func walkthrough(_ id: String) async throws -> WalkthroughJob {
         guard !id.isEmpty, id.utf8.count <= 200, id.unicodeScalars.allSatisfy(CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_").contains) else { throw APIError.invalidResponse }
-        return try await get(baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(id))
+        return try await get(baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(id), protected: true)
     }
-    // Apple async URL loading: https://developer.apple.com/documentation/foundation/urlsession/data(for:delegate:)
+    // BoundedResponse cancels streams before they exceed the decoded byte ceiling.
     private struct ErrorBody: Decodable { let error: String }
-    private func get<T: Decodable & Sendable>(_ url: URL, method: String = "GET") async throws -> T {
+    private func get<T: Decodable & Sendable>(_ url: URL, method: String = "GET", protected: Bool = false) async throws -> T {
         var request = URLRequest(url: url)
         request.httpMethod = method
         if method == "POST" {
@@ -81,19 +86,23 @@ public struct APIClient: RepositoryAPI, Sendable {
         }
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if protected, let authentication {
+            request.setValue(try await authentication.authorization(for: url), forHTTPHeaderField: "Authorization")
+        }
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do { (data, response) = try await BoundedResponse.load(session: session, request: request) }
         catch {
             if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            if let error = error as? APIError { throw error }
             throw APIError.transport((error as? URLError)?.code == .timedOut ? "The server took too long. Try again." : "Could not reach the backend. Check its address and that the server is running.")
         }
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if protected, response.statusCode == 401 { throw APIError.authenticationRequired }
         guard (200..<300).contains(response.statusCode) else {
             let message = (try? JSONDecoder().decode(ErrorBody.self, from: data).error) ?? "Request failed. Try again."
             throw APIError.http(response.statusCode, String(message.prefix(400)))
         }
-        guard data.count <= 8 * 1024 * 1024 else { throw APIError.invalidResponse }
         do { return try Wire.decoder().decode(T.self, from: data) }
         catch { throw APIError.decoding }
     }

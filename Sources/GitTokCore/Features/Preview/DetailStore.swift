@@ -116,7 +116,12 @@ import Observation
         } catch {
             guard generation == token, !Task.isCancelled, !(error is CancellationError) else { return }
             isPreparingWalkthrough = false
-            walkthroughMessage = Self.unavailableMessage
+            if let failure = error as? APIError,
+               failure == .authenticationRequired || failure == .untrustedAuthenticationOrigin {
+                walkthroughMessage = failure.localizedDescription
+            } else {
+                walkthroughMessage = Self.unavailableMessage
+            }
             walkthroughProgress = nil
         }
     }

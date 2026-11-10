@@ -47,6 +47,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>GitTok connects to the backend you choose on your local network to load public repository previews.</string>
+	<key>GITTOK_AUTH_ORIGIN</key>
+	<string>$(GITTOK_AUTH_ORIGIN)</string>
 	<key>CLERK_PUBLISHABLE_KEY</key>
 	<string>$(CLERK_PUBLISHABLE_KEY)</string>
 	<key>CFBundleURLTypes</key>

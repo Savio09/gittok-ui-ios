@@ -1,2 +1,3 @@
-// Optional machine-local Clerk publishable key and signing team. No secret keys.
+// Optional local publishable key, trusted API origin (GITTOK_AUTH_ORIGIN), and signing team. No secret keys.
+// URL example: GITTOK_AUTH_ORIGIN = https:/$()/api.example.com
 #include? "Clerk.local.xcconfig"

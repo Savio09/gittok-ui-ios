@@ -27,8 +27,21 @@ import GitTokCore
         guard let user = clerk?.user else { return .guest }
         return .account(instance: instance, userID: user.id)
     }
+    var sessionID: String? { clerk?.session?.id }
     var signedIn: Bool { clerk?.user != nil }
     var displayName: String { clerk?.user?.firstName ?? "Your account" }
+    /// Bind a token request to the account that created the API client. A session
+    /// transition while Clerk refreshes must not authorize the old screen.
+    func token(for expectedOwner: PreferenceOwner, sessionID expectedSession: String?) async throws -> String? {
+        try Task.checkCancellation()
+        guard let expectedSession, sessionID == expectedSession, signedIn, owner == expectedOwner, !signingOut, let clerk else {
+            throw APIError.authenticationRequired
+        }
+        let token = try await clerk.auth.getToken()
+        try Task.checkCancellation()
+        guard sessionID == expectedSession, signedIn, owner == expectedOwner, !signingOut else { throw CancellationError() }
+        return token
+    }
     func signOut() async {
         guard !signingOut, let clerk else { return }
         signingOut = true; error = nil

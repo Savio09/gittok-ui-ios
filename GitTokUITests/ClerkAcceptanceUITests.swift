@@ -10,6 +10,9 @@ import XCTest
         let app = XCUIApplication()
         app.launchEnvironment["GITTOK_BASE_URL"] = "http://127.0.0.1:18580/gittok"
         app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
+        if let origin = ProcessInfo.processInfo.environment["GITTOK_LIVE_AUTH_ORIGIN"] {
+            app.launchEnvironment["GITTOK_AUTH_ORIGIN"] = origin
+        }
         app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.live-auth.\(UUID().uuidString)"
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 15)); app.tabBars.buttons["You"].tap()
@@ -37,6 +40,12 @@ import XCTest
         if app.buttons["clerk.auth.signIn.continue"].isHittable { app.buttons["clerk.auth.signIn.continue"].tap() }
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 15)); app.tabBars.buttons["You"].tap()
         XCTAssertTrue(app.buttons["account.sign-out"].waitForExistence(timeout: 15), app.debugDescription)
+        if ProcessInfo.processInfo.environment["GITTOK_LIVE_AUTH_ORIGIN"] != nil {
+            app.tabBars.buttons["Discover"].tap()
+            let repository = app.buttons["repo.cli/cli"]
+            XCTAssertTrue(repository.waitForExistence(timeout: 15)); repository.tap()
+            XCTAssertTrue(app.buttons["claim.Why this is a CLI"].waitForExistence(timeout: 15))
+        }
         app.tabBars.buttons["Saved"].tap()
         XCTAssertTrue(app.staticTexts["Keep something good."].waitForExistence(timeout: 10))
         app.terminate(); app.launch()

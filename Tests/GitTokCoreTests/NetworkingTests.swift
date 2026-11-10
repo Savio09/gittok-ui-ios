@@ -112,3 +112,66 @@ final class NetworkingTests: XCTestCase {
     }
 
 }
+
+extension NetworkingTests {
+    func testSessionTokenOnlyReachesProtectedTrustedRequests() async throws {
+        let base = StubProtocol.register { request in
+            if request.url!.path == "/v1/feed" {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                return (200, Data(#"{"items":[]}"#.utf8))
+            }
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture.session.token")
+            return (202, Data(#"{"id":"job-1","state":"queued","poll_after_ms":1000}"#.utf8))
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        let auth = APIAuthentication(trustedOrigin: base) { "fixture.session.token" }
+        let api = APIClient(baseURL: base, session: URLSession(configuration: configuration), authentication: auth)
+        _ = try await api.feed(cursor: nil)
+        _ = try await api.startWalkthrough(RepoAddress("o/r"))
+        _ = try await api.walkthrough("job-1")
+    }
+    func testEditedBackendCannotRequestOrReceiveSessionToken() async {
+        let base = StubProtocol.register { _ in XCTFail("Untrusted request dispatched"); return (500, Data()) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        let auth = APIAuthentication(trustedOrigin: URL(string:"https://trusted.test")!) {
+            XCTFail("Untrusted origin requested token"); return "fixture.session.token"
+        }
+        let api = APIClient(baseURL:base, session:URLSession(configuration:configuration),authentication:auth)
+        do { _ = try await api.startWalkthrough(RepoAddress("o/r")); XCTFail("Expected origin rejection") }
+        catch { XCTAssertEqual(error as? APIError, .untrustedAuthenticationOrigin) }
+    }
+    func testAuthenticationOriginAndTokenBounds() async {
+        for origin in ["http://api.test", "https://api.test/path", "https://user:password@api.test", "https://api.test?query=1"] {
+            let auth=APIAuthentication(trustedOrigin:URL(string:origin)!) { XCTFail("Invalid configured origin requested token"); return "token" }
+            do { _ = try await auth.authorization(for:URL(string:"https://api.test/v1/walkthroughs/job")!);XCTFail("Expected origin rejection") }
+            catch {XCTAssertEqual(error as? APIError,.untrustedAuthenticationOrigin)}
+        }
+        for token in [nil, "", "bad\r\nheader", String(repeating:"a",count:16*1024+1)] as [String?] {
+            let auth=APIAuthentication(trustedOrigin:URL(string:"https://api.test")!) { token }
+            do { _ = try await auth.authorization(for:URL(string:"https://api.test/v1/walkthroughs/job")!);XCTFail("Expected token rejection") }
+            catch {XCTAssertEqual(error as? APIError,.authenticationRequired)}
+        }
+    }
+}
+
+extension NetworkingTests {
+    func testProtectedUnauthorizedResponseExplainsSignIn() async throws {
+        let api = client { _ in (401, Data(#"{"error":"Unauthorized"}"#.utf8)) }
+        do { _ = try await api.walkthrough("receipt"); XCTFail("Expected sign-in error") }
+        catch { XCTAssertEqual(error as? APIError, .authenticationRequired) }
+    }
+    func testTrustedOriginComparesSchemeHostAndEffectivePort() async throws {
+        let auth = APIAuthentication(trustedOrigin: URL(string: "https://API.test")!) { "fixture.token" }
+        let trusted = try await auth.authorization(for: URL(string: "https://api.test:443/v1/walkthroughs/x")!) // gitleaks:allow -- reserved .test URL, not a credential
+        XCTAssertEqual(trusted, "Bearer fixture.token")
+        for raw in ["http://api.test/x", "https://api.test:444/x", "https://api.test.attacker.test/x", "https://api.test@attacker.test/x"] {
+            do { _ = try await auth.authorization(for: URL(string: raw)!); XCTFail("Unexpected trust: \(raw)") }
+            catch { XCTAssertEqual(error as? APIError, .untrustedAuthenticationOrigin) }
+        }
+        let local = APIAuthentication(trustedOrigin: URL(string: "http://127.0.0.1:8080")!, allowHTTPForLoopback: true) { "fixture.token" }
+        let localToken = try await local.authorization(for: URL(string: "http://127.0.0.1:8080/v1/walkthroughs/x")!)
+        XCTAssertEqual(localToken, "Bearer fixture.token")
+    }
+}
