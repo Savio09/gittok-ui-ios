@@ -15,7 +15,6 @@ struct FolioAppShell: View {
     @State private var preferences: DiscoveryPreferences
     @State private var tab = AppTab.discover
     @State private var personalized = false
-    @State private var query = ""
     @State private var filter = "All"
     @State private var paths: [AppTab: [RepositoryRoute]] = [:]
     @State private var sheetOrigin = AppTab.discover
@@ -42,13 +41,13 @@ struct FolioAppShell: View {
         #endif
         _showOnboarding = State(initialValue: !profile.hasCompletedOnboarding && !skipOnboarding)
     }
-    private var results: [RepoPreview] { DiscoveryQuery.results(feed.items, query: query, filter: filter, interests: preferences.interests, personalized: personalized) }
+    private var results: [RepoPreview] { DiscoveryQuery.results(feed.items, query: "", filter: filter, interests: preferences.interests, personalized: personalized) }
     private var languages: [String] { Array(Set(feed.items.compactMap(\.language).filter { !$0.isEmpty })).sorted() }
 
     var body: some View {
         TabView(selection: $tab) {
             navigation(for: .discover) {
-                FolioDiscoverView(store: feed, results: results, personalized: $personalized, filter: $filter, query: $query, languages: languages,
+                FolioDiscoverView(store: feed, results: results, personalized: $personalized, filter: $filter, languages: languages,
                     onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onFilters: { present(.filters) }, onSettings: { present(.settings) }, onOpen: open)
             }.tabItem { Label("Discover", systemImage: "safari").accessibilityIdentifier("nav.discover") }.tag(AppTab.discover)
             navigation(for: .saved) {
@@ -83,7 +82,7 @@ struct FolioAppShell: View {
         .onChange(of: account.isPresented) { _, presented in
             if presented && !showOnboarding && !editingProfile { account.isPresented = false; present(.account) }
         }
-        .onChange(of: preferences.resetID) { _, _ in personalized = false; filter = "All"; query = ""; select(.discover); toast = "Preferences reset" }
+        .onChange(of: preferences.resetID) { _, _ in personalized = false; filter = "All"; select(.discover); toast = "Preferences reset" }
         .onChange(of: preferences.saved.map(\.slug)) { old, new in toast = new.count > old.count ? "Saved to your shortlist" : "Removed from saved projects" }
         .overlay(alignment: .bottom) {
             if let toast { Label(toast, systemImage: "checkmark").font(.caption).padding(14).foregroundStyle(Folio.paper).background(Folio.ink, in: Capsule()).padding(.bottom, 76).accessibilityIdentifier("save.feedback") }

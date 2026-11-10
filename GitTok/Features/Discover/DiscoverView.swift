@@ -6,7 +6,6 @@ struct FolioDiscoverView: View {
     let results: [RepoPreview]
     @Binding var personalized: Bool
     @Binding var filter: String
-    @Binding var query: String
     let languages: [String]
     let onSearch: () -> Void
     let onProfile: () -> Void
@@ -30,9 +29,6 @@ struct FolioDiscoverView: View {
                     masthead
                     Text("Popular new repositories · created in the last 30 days · 20+ stars. Live pages may change.")
                         .font(.caption2).foregroundStyle(Folio.secondary).padding(.bottom, 16).accessibilityIdentifier("feed.selection")
-                    if !query.isEmpty {
-                        HStack { Text("Search: \(query)"); Spacer(); Button { query = "" } label: { Image(systemName: "xmark.circle") }.accessibilityLabel("Clear search").frame(width: 44, height: 44) }.font(.caption).foregroundStyle(Folio.secondary)
-                    }
                     if store.isLoading && store.items.isEmpty {
                         ProgressView("Opening the collection…").padding(.vertical, 44).frame(maxWidth: .infinity).accessibilityIdentifier("feed.loading")
                     }
@@ -45,8 +41,8 @@ struct FolioDiscoverView: View {
                     }
                     if !store.isLoading && store.error == nil && results.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
-                            StateMessage(title: store.items.isEmpty ? "A quiet shelf" : "No matching projects", message: store.items.isEmpty ? "There are no projects in this collection yet. Refresh later or open a repository by name." : "Try another filter, clear your search, or explore a repository by name.", symbol: "magnifyingglass")
-                            Button("Show all projects") { query = ""; filter = "All" }.buttonStyle(FolioButtonStyle(secondary: true))
+                            StateMessage(title: store.items.isEmpty ? "A quiet shelf" : "No matching projects", message: store.items.isEmpty ? "There are no projects in this collection yet. Refresh later or open a repository by name." : "Try another filter or search for a repository.", symbol: "magnifyingglass")
+                            Button("Show all projects") { filter = "All" }.buttonStyle(FolioButtonStyle(secondary: true))
                             Button("Open a repository", action: onSearch).font(.footnote).frame(minHeight: 44).accessibilityIdentifier("lookup.open")
                         }.padding(.vertical, 30)
                     }
@@ -60,7 +56,7 @@ struct FolioDiscoverView: View {
                             HStack { Text("Load more projects"); Spacer(); if store.isLoadingMore { ProgressView() } else { Image(systemName: "arrow.down") } }
                         }.buttonStyle(FolioButtonStyle(secondary: true)).disabled(store.isLoading || store.isLoadingMore).padding(.vertical, 18).accessibilityIdentifier("feed.more")
                     }
-                    Text(personalized ? "Ordered locally using project language, type, and description. Search and filters cover loaded projects." : "Source previews help you decide what to explore. A source review does not verify that software runs.")
+                    Text(personalized ? "Ordered locally using project language, type, and description. Filters cover loaded projects; search queries public GitHub repositories." : "Source previews help you decide what to explore. A source review does not verify that software runs.")
                         .font(.caption2).foregroundStyle(Folio.secondary).padding(.vertical, 24)
                 }.padding(.horizontal, 20)
             }.frame(maxWidth: 600).frame(maxWidth: .infinity)
