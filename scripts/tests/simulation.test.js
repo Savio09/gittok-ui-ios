@@ -1,0 +1,68 @@
+// Real loopback HTTP, including the exact copied backend payloads. No packages or credentials.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const net = require('node:net');
+let child, base;
+const fixtures = path.resolve(__dirname, '../../Tests/GitTokCoreTests/Fixtures');
+before(async () => {
+  const socket = net.createServer();
+  await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
+  const port = socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  base = `http://127.0.0.1:${port}/gittok`;
+  child = spawn(process.execPath, [path.resolve(__dirname, '../../postman/mocks/gittok/default.js')], {
+    env: { PATH: process.env.PATH, PORT: String(port), GITTOK_TEST_PORT: String(port), GITTOK_DIRECT_ROUTING: '1' },
+    stdio: ['ignore', 'ignore', 'inherit']
+  });
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (child.exitCode !== null) throw new Error('Simulation exited before readiness');
+    try { if ((await fetch(`${base}/healthz`)).ok) return; } catch {}
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error('Simulation did not start');
+});
+after(async () => {
+  if (child && child.exitCode === null) {
+    child.kill('SIGTERM');
+    await new Promise(resolve => child.once('exit', resolve));
+  }
+});
+test('captured source bodies are the canonical Swift fixture bytes decoded as JSON', async () => {
+  for (const [slug, name] of [['cli/cli', 'preview.inferred.json'], ['pocketbase/pocketbase', 'pocketbase__pocketbase.preview.json'], ['charmbracelet/glow', 'charmbracelet__glow.preview.json'], ['rack/rack', 'rack__rack.preview.json']]) {
+    const response = await fetch(`${base}/v1/repos/${slug}/preview`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), JSON.parse(readFileSync(path.join(fixtures, name))));
+  }
+  const feed = await fetch(`${base}/captured/v1/feed`);
+  assert.deepEqual(await feed.json(), JSON.parse(readFileSync(path.join(fixtures, 'feed.captured.json'))));
+});
+test('faults, unsupported routes and malformed payloads remain explicit', async () => {
+  assert.equal((await fetch(`${base}/unavailable/v1/feed`)).status, 503);
+  assert.equal(await (await fetch(`${base}/malformed/v1/feed`)).text(), '{broken');
+  assert.deepEqual(await (await fetch(`${base}/empty/v1/feed`)).json(), { items: [] });
+  assert.equal((await fetch(`${base}/undefined`)).status, 501);
+  assert.equal((await fetch(`${base}/v1/feed`, { method: 'POST' })).status, 501);
+});
+test('search retry and cursor state stays separate from discovery', async () => {
+  assert.equal((await fetch(`${base}/v1/repos/search?q=retry-isolation`)).status, 503);
+  const results = await (await fetch(`${base}/v1/repos/search?q=retry-isolation`)).json();
+  assert.equal(results.items[0].slug, 'example/unlisted-project');
+  const second = await (await fetch(`${base}/v1/repos/search?q=retry-isolation&cursor=${results.next_cursor}`)).json();
+  assert.equal(second.items.length, 2);
+  const feed = await (await fetch(`${base}/v1/feed`)).json();
+  assert.equal(feed.items.some(item => item.slug === 'example/unlisted-project'), false);
+});
+test('walkthrough jobs progress through the scripted protocol only', async () => {
+  const start = await fetch(`${base}/visual-walkthrough/v1/repos/example/row-report/walkthrough`, { method: 'POST' });
+  assert.equal(start.status, 202);
+  const queued = await start.json();
+  const poll = `${base}/visual-walkthrough/v1/walkthroughs/${queued.id}`;
+  assert.equal((await (await fetch(poll)).json()).state, 'writing');
+  const ready = await (await fetch(poll)).json();
+  assert.equal(ready.state, 'ready');
+  assert.equal(ready.preview.sections[0].evidence_mode, 'not_executed');
+  assert.equal(ready.preview.sections[0].storyboard.version, 1);
+});

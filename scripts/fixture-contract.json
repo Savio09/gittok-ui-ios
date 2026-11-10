@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "schema": "GitTok additive evidence API; evidence_status and evidence_mode",
+  "backend_repository": "https://github.com/Savio09/gittok-ios-backend",
+  "backend_revision": "69b94cf2e41b7088b238c7d8d0d8f84d4c6a5ccf",
+  "fixtures": [
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/charmbracelet__glow.preview.json",
+      "sha256": "8add995478ee49a3efebc05951a9d9cd3cb4fbf67d0139ae789bc50ae1f403d5",
+      "backend_path": "internal/analysis/testdata/g17/charmbracelet__glow.preview.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/feed.captured.json",
+      "sha256": "96398e21595ca3bfa5ac734b37ab6d3c6651a6b7595082b2f188bf0613d6a07c",
+      "provenance": "Historical Go HTTP handler export; relative age metrics reflect capture time, not current time",
+      "producer": "internal/feed/evidence_test.go:TestEvidenceHTTPFeedFromCapturedMetadata"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/feed.metadata.json",
+      "sha256": "024dfde3ef7503951f59c3b7b53d7785850fad19991c911da99a7e69dc6fe4b6",
+      "backend_path": "internal/preview/testdata/g18/feed.metadata.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/pocketbase__pocketbase.preview.json",
+      "sha256": "ff518563e0b2daef988581a968074ed254acb3cc982b94dd0613953d4cb3d0a7",
+      "backend_path": "internal/preview/testdata/g18/pocketbase__pocketbase.preview.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/preview.inferred.json",
+      "sha256": "2527e0457054202a1ca25404236f4a028bedff149d2bd9934a55279471483ce6",
+      "backend_path": "internal/preview/testdata/g18/preview.inferred.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/preview.partial.json",
+      "sha256": "26e17732abf425c79e487dfca35d97ae7da5bcaaa844cfb7a23f3b4b3a338e2f",
+      "backend_path": "internal/preview/testdata/g18/preview.partial.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/preview.unknown.json",
+      "sha256": "68aacbf2be3a6404523fe1657dce2942557b0a12933ac4d71c1366c3ec7c3d61",
+      "backend_path": "internal/preview/testdata/g18/preview.unknown.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/rack__rack.preview.json",
+      "sha256": "894978926153ab35604b7899b0241b229f758a70878c34872f56d99835828b1c",
+      "backend_path": "internal/analysis/testdata/g17/rack__rack.preview.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    }
+  ],
+  "synthetic_scenarios": {
+    "source": "postman/mocks/gittok/default.js",
+    "purpose": "Client presentation/search transport only; never model or repository execution evidence"
+  }
+}

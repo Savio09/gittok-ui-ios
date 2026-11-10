@@ -1,0 +1,169 @@
+{
+  "info": {
+    "name": "GitTok local HTTP contract checks",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:18080/gittok",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Four snapshot cards",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/v1/feed"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Four real snapshot identities',()=>pm.expect(pm.response.json().items.map(x=>x.id)).to.have.members(['cli/cli','pocketbase/pocketbase','charmbracelet/glow','rack/rack']));",
+              "pm.test('Explicit evidence and execution',()=>pm.response.json().items.forEach(x=>{pm.expect(['supported','inferred','unknown']).to.include(x.kind_evidence_status);pm.expect(x.evidence_mode).to.eql('not_executed');}));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "CLI evidence",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/v1/repos/cli/cli/preview"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Kind is inferred',()=>pm.expect(pm.response.json().kind_evidence_status).to.eql('inferred'));",
+              "pm.test('Multi-source classification is uncertain',()=>{const c=pm.response.json().sections.flatMap(x=>x.claims||[]).find(x=>x.label.startsWith('Why this is'));pm.expect(c.evidence_status).to.eql('inferred');pm.expect(c.confidence).to.eql('uncertain');pm.expect(c.additional_sources.length).to.be.above(0);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Unknown repository",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/v1/repos/missing/repository/preview"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unavailable is an explicit 404',()=>{pm.response.to.have.status(404);pm.expect(pm.response.json().error).to.eql('repository unavailable');});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Empty feed",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/empty/v1/feed"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Empty is a successful empty collection',()=>{pm.response.to.have.status(200);pm.expect(pm.response.json().items).to.eql([]);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "GitHub unavailable",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/unavailable/v1/feed"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Failure is not a fake feed',()=>{pm.response.to.have.status(503);pm.expect(pm.response.json().error).to.eql('GitHub temporarily unavailable');pm.expect(pm.response.headers.get('Retry-After')).to.eql('2');});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Malformed success",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/malformed/v1/feed"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Malformed success exercises decoding failure',()=>{pm.response.to.have.status(200);pm.expect(()=>pm.response.json()).to.throw();});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Pagination first page",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/paginated/v1/feed"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Mock pagination exposes opaque continuation',()=>{pm.expect(pm.response.json().items.length).to.eql(2);pm.expect(pm.response.json().next_cursor).to.eql('page-two');});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Pagination continuation",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/paginated/v1/feed?cursor=page-two"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Continuation completes mock collection',()=>{pm.expect(pm.response.json().items.length).to.eql(2);pm.expect(pm.response.json().next_cursor).to.eql(undefined);});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

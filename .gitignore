@@ -9,3 +9,10 @@ xcuserdata/
 
 .clerk/
 Config/Clerk.local.xcconfig
+
+# Local verification artifacts and restored Postman dependencies.
+.local/
+.test-results/
+postman/.dependencies/
+# Explicit counterpart checkout used only by the CI contract gate.
+.contract/
