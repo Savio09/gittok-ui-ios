@@ -31,6 +31,7 @@ import Observation
             hasCompletedOnboarding = snapshot.onboardingVersion >= 1
             onboardingDisposition = snapshot.disposition ?? (hasCompletedOnboarding ? .completed : .notStarted)
             onboardingDraft = snapshot.draft
+            if saved.count != snapshot.saved.count { persist() }
         } else if owner == .guest, defaults.data(forKey: key) == nil,
                   let old = defaults.data(forKey: "gittok.folio.preferences.v1"),
                   let legacy = try? JSONDecoder().decode(LegacySnapshot.self, from: old) {
@@ -41,8 +42,23 @@ import Observation
         }
     }
     private static func uniqueSaved(_ repos: [RepoPreview]) -> [RepoPreview] {
+        // An identified snapshot supersedes legacy snapshots at the same slug.
+        // Two identified repositories can legitimately reuse a slug over time.
+        let knownSlugs = Set(repos.filter { $0.savedGitHubID != nil }.map { $0.slug.lowercased() })
         var seen: Set<String> = []
-        return repos.filter { seen.insert($0.slug.lowercased()).inserted }
+        // Historical toggles appended later snapshots; retain the newest alias.
+        return repos.reversed().filter { repo in
+            guard repo.savedGitHubID != nil || !knownSlugs.contains(repo.slug.lowercased()) else { return false }
+            return seen.insert(repo.savedIdentity).inserted
+        }.reversed()
+    }
+    private func savedIndex(for repo: RepoPreview) -> Int? {
+        if let id = repo.savedGitHubID, let index = saved.firstIndex(where: { $0.savedGitHubID == id }) { return index }
+        return saved.firstIndex { existing in
+            // A conflicting immutable identity must never fall back to a reused name.
+            (existing.savedGitHubID == nil || repo.savedGitHubID == nil)
+                && existing.slug.caseInsensitiveCompare(repo.slug) == .orderedSame
+        }
     }
     public func saveOnboardingDraft(_ draft: OnboardingDraft) { onboardingDraft = draft; persist() }
     public func discardOnboardingDraft() { onboardingDraft = nil; persist() }
@@ -55,18 +71,19 @@ import Observation
         profile = DeveloperProfile(); hasCompletedOnboarding = false; onboardingDisposition = .notStarted; onboardingDraft = nil
         persist()
     }
-    public func isSaved(_ slug: String) -> Bool {
-        saved.contains { $0.slug.caseInsensitiveCompare(slug) == .orderedSame }
-    }
+    public func isSaved(_ repo: RepoPreview) -> Bool { savedIndex(for: repo) != nil }
     public func toggleSaved(_ repo: RepoPreview) {
-        if isSaved(repo.slug) { saved.removeAll { $0.slug.caseInsensitiveCompare(repo.slug) == .orderedSame } }
+        if let index = savedIndex(for: repo) { saved.remove(at: index) }
         else { saved.append(repo) }
         persist()
     }
     /// Cards may use a saved snapshot; a freshly fetched detail replaces that snapshot.
     public func updateSaved(_ repo: RepoPreview) {
-        guard let index = saved.firstIndex(where: { $0.slug.caseInsensitiveCompare(repo.slug) == .orderedSame }) else { return }
+        guard let index = savedIndex(for: repo) else { return }
+        // Do not let a legacy response erase the identity learned from GitHub.
+        guard saved[index].savedGitHubID == nil || repo.savedGitHubID != nil else { return }
         saved[index] = repo
+        saved = Self.uniqueSaved(saved)
         persist()
     }
     public func toggleInterest(_ raw: String) {
@@ -123,4 +140,10 @@ public enum DiscoveryQuery {
     private static func normalized(_ value: String) -> String {
         value.lowercased().replacingOccurrences(of: "-", with: " ")
     }
+}
+
+extension RepoPreview {
+    fileprivate var savedGitHubID: Int64? { githubId.flatMap { $0 > 0 ? $0 : nil } }
+    /// Stable row identity for a shortlist that can contain historical slug reuse.
+    public var savedIdentity: String { savedGitHubID.map { "github:\($0)" } ?? "slug:\(slug.lowercased())" }
 }

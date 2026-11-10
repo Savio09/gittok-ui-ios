@@ -4,7 +4,6 @@ import GitTokCore
 struct DetailView: View {
     let address: RepoAddress
     let openEvidenceOnLoad: Bool
-    let onLoaded: (RepoPreview) -> Void
     let onSkip: (() -> Void)?
     let isActive: Bool
     @State private var store: DetailStore
@@ -16,8 +15,8 @@ struct DetailView: View {
     @Environment(DiscoveryPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
 
-    init(address: RepoAddress, api: any RepositoryAPI, openEvidenceOnLoad: Bool = false, isActive: Bool = true, onLoaded: @escaping (RepoPreview) -> Void = { _ in }, onSkip: (() -> Void)? = nil) {
-        self.address = address; self.openEvidenceOnLoad = openEvidenceOnLoad; self.isActive = isActive; self.onLoaded = onLoaded; self.onSkip = onSkip
+    init(address: RepoAddress, api: any RepositoryAPI, openEvidenceOnLoad: Bool = false, isActive: Bool = true, onSkip: (() -> Void)? = nil) {
+        self.address = address; self.openEvidenceOnLoad = openEvidenceOnLoad; self.isActive = isActive; self.onSkip = onSkip
         _store = State(initialValue: DetailStore(api: api))
     }
     var body: some View {
@@ -79,7 +78,7 @@ struct DetailView: View {
     }
     private func previewChanged() {
         if let repo = store.preview {
-            preferences.updateSaved(repo); onLoaded(repo)
+            preferences.updateSaved(repo)
             if openEvidenceOnLoad && !openedInitialEvidence {
                 openedInitialEvidence = true
                 evidence = EvidencePresentation(repo: repo)
@@ -201,7 +200,7 @@ struct DetailView: View {
             if let url = SafeURL.link(repo.githubUrl) {
                 Link(destination: url) { HStack { Text("Open repository"); Spacer(); Image(systemName: "arrow.up.right") } }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("detail.github")
             }
-            Button { preferences.toggleSaved(repo) } label: { Label(preferences.isSaved(repo.slug) ? "Saved for later" : "Save for later", systemImage: preferences.isSaved(repo.slug) ? "bookmark.fill" : "bookmark").frame(maxWidth: .infinity) }.buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("detail.save")
+            Button { preferences.toggleSaved(repo) } label: { Label(preferences.isSaved(repo) ? "Saved for later" : "Save for later", systemImage: preferences.isSaved(repo) ? "bookmark.fill" : "bookmark").frame(maxWidth: .infinity) }.buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("detail.save")
             Button { if let onSkip { onSkip() } else { dismiss() } } label: { Label("Skip this project", systemImage: "arrow.right") }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44).accessibilityIdentifier("detail.skip")
         }
     }

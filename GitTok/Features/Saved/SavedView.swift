@@ -20,7 +20,7 @@ struct FolioSavedView: View {
                             Button(action: onExplore) { HStack { Text("Explore projects"); Spacer(); Image(systemName: "arrow.right") } }.buttonStyle(FolioButtonStyle())
                         }.padding(.vertical, 36)
                     }
-                    ForEach(preferences.saved, id: \.slug) { repo in
+                    ForEach(preferences.saved, id: \.savedIdentity) { repo in
                         HStack(spacing: 4) {
                             Button { onOpen(repo) } label: {
                                 HStack(alignment: .top, spacing: 10) {
