@@ -70,7 +70,7 @@ import XCTest
         let setup = app.staticTexts["detail.before-clone"]
         reveal(setup, in: app)
         XCTAssertTrue(setup.isHittable, "Setup and repository notes remain available alongside the narrative handoff.")
-        XCTAssertTrue(app.staticTexts["Setup notes"].exists)
+        XCTAssertTrue(app.staticTexts["Declared setup"].exists)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "folio-handoff-and-before-clone"; attachment.lifetime = .keepAlways; add(attachment)
     }
@@ -88,10 +88,10 @@ import XCTest
         reveal(handoff, in: app); XCTAssertTrue(handoff.isHittable)
         let setup = app.staticTexts["detail.before-clone"]
         reveal(setup, in: app); XCTAssertTrue(setup.isHittable)
-        XCTAssertTrue(app.staticTexts["A static command declaration in the repository root."].exists)
+        XCTAssertTrue(app.staticTexts["setup.summary"].exists)
         let observed = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Repository information observed:")).firstMatch
         XCTAssertTrue(observed.exists)
-        let commands = app.buttons["Inspect the declared setup commands →"]
+        let commands = app.buttons["Inspect setup sources →"]
         reveal(commands, in: app); XCTAssertTrue(commands.isHittable)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "go-source-context-before-clone"; attachment.lifetime = .keepAlways; add(attachment)

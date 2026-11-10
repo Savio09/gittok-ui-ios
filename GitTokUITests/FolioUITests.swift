@@ -108,12 +108,22 @@ import XCTest
             next.tap()
         }
         XCTAssertEqual(title.label, "Declared stack")
+        XCTAssertGreaterThanOrEqual(title.frame.minY, app.buttons["BackButton"].frame.maxY, "Explicit source-page navigation returns to the readable page beginning.")
+        XCTAssertTrue(title.isHittable)
+        XCTAssertLessThan(title.frame.maxY, app.frame.maxY - 100)
         XCTAssertTrue(app.staticTexts["preview.reading-mode"].exists)
         XCTAssertFalse(app.buttons["preview.play"].exists)
-        let source = app.buttons["preview.sources"]
-        for _ in 0..<6 { if source.isHittable { break }; app.swipeDown() }
+        let source = app.buttons["source.fact.0"]
+        for _ in 0..<8 {
+            if source.isHittable && source.frame.minY > app.buttons["BackButton"].frame.maxY && source.frame.maxY < app.frame.maxY - 100 { break }
+            if source.frame.minY <= app.buttons["BackButton"].frame.maxY { app.swipeDown() } else { app.swipeUp() }
+        }
+        XCTAssertTrue(source.isHittable)
+        XCTAssertGreaterThan(source.frame.minY, app.buttons["BackButton"].frame.maxY)
+        XCTAssertLessThan(source.frame.maxY, app.frame.maxY - 100)
         source.tap()
-        XCTAssertTrue(app.staticTexts["Declares github.com/spf13/cobra"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Declares github.com/spf13/cobra"].exists)
         app.buttons["Close dialog"].tap()
         XCTAssertEqual(title.label, "Declared stack")
     }

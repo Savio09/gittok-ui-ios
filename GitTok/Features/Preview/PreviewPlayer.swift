@@ -7,6 +7,7 @@ struct PreviewPlayer: View {
     let repo: RepoPreview
     let onEvidence: (String?) -> Void
     var active = true
+    var onSourcePageChange: () -> Void = {}
     @State private var selected = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,7 +25,7 @@ struct PreviewPlayer: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 5) {
                             ForEach(Array(pages.enumerated()), id: \.element.id) { position, item in
-                                Button { selected = position } label: {
+                                Button { selectPage(position) } label: {
                                     Capsule().fill(position <= index ? Folio.tint(for: repo.kind) : Folio.paper.opacity(0.25)).frame(width: max(30, min(90, 300 / CGFloat(pages.count))), height: 3).frame(minWidth: 44, minHeight: 44)
                                 }.id(item.id).accessibilityLabel("Preview segment \(position + 1) of \(pages.count)").accessibilityAddTraits(position == index ? .isSelected : [])
                             }
@@ -45,11 +46,10 @@ struct PreviewPlayer: View {
                     if !page.claims.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             if !repo.isWalkthrough {
-                                ForEach(Array(page.claims.prefix(2).enumerated()), id: \.offset) { _, claim in
-                                    Label(claim.label, systemImage: "link").font(.footnote).foregroundStyle(Folio.paper.opacity(0.9))
-                                }
+                                SourceClaimSummaries(page: page, onEvidence: onEvidence).id(page.id)
+                            } else {
+                                Button { onEvidence(page.evidenceIDs.first) } label: { Text("Read the supporting sources →").font(.caption.weight(.semibold)).foregroundStyle(Folio.paper).frame(minHeight: 44) }.accessibilityIdentifier("preview.sources")
                             }
-                            Button { onEvidence(page.evidenceIDs.first) } label: { Text("Read the supporting sources →").font(.caption.weight(.semibold)).foregroundStyle(Folio.paper).frame(minHeight: 44) }.accessibilityIdentifier("preview.sources")
                         }
                     }
                     if page.media == nil || !page.body.isEmpty || !page.claims.isEmpty {
@@ -75,7 +75,12 @@ struct PreviewPlayer: View {
     }
     private func advance() {
         guard !pages.isEmpty else { return }
-        selected = (index + 1) % pages.count
+        selectPage((index + 1) % pages.count)
+    }
+    private func selectPage(_ position: Int) {
+        guard position != index else { return }
+        selected = position
+        if !repo.isWalkthrough { onSourcePageChange() }
     }
 }
 

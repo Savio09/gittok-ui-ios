@@ -78,6 +78,46 @@ final class GitTokUITests: XCTestCase {
         }
         capture(app, "04-all-additional-sources")
     }
+    func testSourcePreviewExplainsPurposeWithoutOpeningEvidence() {
+        let app = launch()
+        let repo = app.buttons["repo.cli/cli"]
+        XCTAssertTrue(repo.waitForExistence(timeout: 15)); reveal(repo, in: app); repo.tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
+        let purpose = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "GitHub CLI, or the gh CLI, is GitHub on the command line.")).firstMatch
+        reveal(purpose, in: app)
+        XCTAssertTrue(purpose.isHittable, "The attributed README description must be readable before opening an evidence sheet.")
+        XCTAssertFalse(app.staticTexts["Evidence, not guesswork."].exists)
+        capture(app, "source-preview-readable-purpose")
+    }
+    func testExpandedSourceFactOpensItsOwnEvidence() {
+        let app = launch()
+        let repo = app.buttons["repo.cli/cli"]
+        XCTAssertTrue(repo.waitForExistence(timeout: 15)); reveal(repo, in: app); repo.tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
+        let next = app.buttons["preview.next"]
+        reveal(next, in: app); next.tap()
+        XCTAssertEqual(app.staticTexts["preview.title"].label, "Declared stack")
+        let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More source facts")).firstMatch
+        reveal(more, in: app)
+        XCTAssertTrue(more.isHittable); more.tap()
+        let source = app.buttons["source.fact.2"]
+        reveal(source, in: app); XCTAssertTrue(source.isHittable); source.tap()
+        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["GitHub primary language"].exists)
+        XCTAssertTrue(app.staticTexts["GitHub reports language as \"Go\"."].exists)
+    }
+    func testSetupSummaryShowsDeclarationAndItsOwnSource() {
+        let app = launch("/source-context")
+        let repo = app.buttons["repo.owner/project"]
+        XCTAssertTrue(repo.waitForExistence(timeout: 15)); repo.tap()
+        XCTAssertTrue(app.staticTexts["storyboard.caption"].waitForExistence(timeout: 10))
+        let setup = app.staticTexts["detail.before-clone"]
+        reveal(setup, in: app); XCTAssertTrue(setup.isHittable)
+        let declaration = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "declares field \"scripts → dev\" as \"vite\"")).firstMatch
+        XCTAssertTrue(declaration.exists, "Show the actual declared command, not generic evidence-support boilerplate.")
+        XCTAssertTrue(app.staticTexts["package.json"].exists, "Setup source must come from its declaration, not the first narrative claim.")
+        capture(app, "source-context-concrete-setup")
+    }
     func testEmptyCollectionAndHTTPFailureAreActionable() {
         var app = launch("/empty")
         XCTAssertTrue(app.staticTexts["A quiet shelf"].waitForExistence(timeout: 10))

@@ -6,6 +6,35 @@ final class PreviewContentTests: XCTestCase {
         let base: [String: Any] = ["id":"o/r", "owner":"o", "name":"r", "slug":"o/r", "kind":"other", "description":"", "github_url":"https://github.com/o/r"]
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: base.merging(fields) { _, new in new }))
     }
+    func testSetupSummarySourceAndEvidenceStayOnTheSameClaim() throws {
+        let narrative: [String: Any] = ["label":"Handoff", "source":["kind":"file", "ref":"CONTRIBUTING.md"], "explanation":"Read the contribution guide."]
+        let commands: [[String: Any]] = ["web/package.json", "tools/package.json"].map { path in
+            ["label":"Declared build", "source":["kind":"file", "ref":path], "explanation":"\(path) declares vite build.", "supports":"A generic declaration.", "evidence_status":"supported"]
+        }
+        let repo = try preview(["sections":[["kind":"handoff", "title":"Next", "claims":[narrative]]], "source_context":["scope":"selected_source", "commit":String(repeating:"a", count:40), "sections":[["kind":"setup", "title":"Commands", "claims":commands]]]])
+        XCTAssertEqual(repo.setupSummary, "web/package.json declares vite build.")
+        XCTAssertEqual(repo.setupSource?.ref, "web/package.json")
+        XCTAssertEqual(repo.setupEvidenceEntry?.id, repo.evidenceEntries[1].id)
+        XCTAssertNotEqual(repo.setupEvidenceEntry?.id, repo.evidenceEntries[2].id)
+        XCTAssertEqual(repo.setupEvidenceEntry?.claim.status, .supported)
+    }
+    func testSetupFallbackPreservesExactExcerptThenBodyWithoutInventingAFile() throws {
+        var claim: [String: Any] = ["label":"Command", "source":["kind":"metadata", "ref":"description"], "explanation":"  ", "excerpt":"  make test\n", "supports":"Generic evidence wording"]
+        func make(_ claim: [String: Any]) throws -> RepoPreview {
+            try preview(["sections":[["kind":"setup", "title":"Setup", "body":"Read the platform-specific setup notes.", "claims":[claim]]]])
+        }
+        XCTAssertEqual(try make(claim).setupSummary, "  make test\n")
+        XCTAssertNil(try make(claim).setupSource)
+        XCTAssertEqual(try make(claim).setupEvidenceEntry?.claim.status, .unknown)
+        claim["excerpt"] = "\n "
+        XCTAssertEqual(try make(claim).setupSummary, "Read the platform-specific setup notes.")
+        XCTAssertNil(try preview([:]).setupSummary)
+        XCTAssertNil(try preview([:]).setupEvidenceEntry)
+        let bodyOnly = try preview(["sections":[["kind":"setup", "title":"Setup", "body":"Declared setup is unavailable."]]])
+        XCTAssertEqual(bodyOnly.setupSummary, "Declared setup is unavailable.")
+        XCTAssertNil(bodyOnly.setupSource)
+        XCTAssertNil(bodyOnly.setupEvidenceEntry)
+    }
     func testZeroOneAndManyPreviewPagesFollowActualContent() throws {
         XCTAssertTrue(try preview([:]).previewPages.isEmpty)
         XCTAssertEqual(try preview(["description":"Actual provider description"]).previewPages.count, 1)

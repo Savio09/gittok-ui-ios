@@ -20,7 +20,7 @@ struct DetailView: View {
         _store = State(initialValue: DetailStore(api: api))
     }
     var body: some View {
-        VStack(spacing: 0) {
+        ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if store.isLoading {
@@ -46,7 +46,11 @@ struct DetailView: View {
                                 Button("Resume walkthrough") { loadAttempt += 1 }.font(.caption.weight(.semibold)).frame(minHeight: 44).accessibilityIdentifier("walkthrough.resume")
                             }
                         }
-                        PreviewPlayer(repo: repo, onEvidence: { evidence = EvidencePresentation(repo: repo, selectedID: $0) }, active: isActive && evidence == nil)
+                        PreviewPlayer(repo: repo, onEvidence: { evidence = EvidencePresentation(repo: repo, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
+                            // Explicit reading navigation starts the next source page below the fixed header.
+                            // https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)
+                            scroll.scrollTo("detail.preview-player", anchor: .top)
+                        }).id("detail.preview-player")
                         identity(repo)
                         interestContext(repo)
                         sourceContext(repo)
@@ -162,8 +166,7 @@ struct DetailView: View {
         }.padding(15).background(Folio.surface, in: RoundedRectangle(cornerRadius: 4)).overlay(RoundedRectangle(cornerRadius: 4).stroke(Folio.rule))
     }
     private func beforeYouClone(_ repo: RepoPreview) -> some View {
-        let setup = repo.setupSection
-        let firstFile = repo.evidenceEntries.flatMap { $0.claim.allSources }.first(where: { $0.kind == "file" })
+        let setupEntry = repo.setupEvidenceEntry
         let notes = repo.coverageNotes
         return VStack(alignment: .leading, spacing: 14) {
             Text("Before you clone").font(.subheadline.weight(.semibold)).accessibilityIdentifier("detail.before-clone")
@@ -177,14 +180,14 @@ struct DetailView: View {
                         .font(.caption2).foregroundStyle(Folio.secondary)
                 }
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 10) { setupFact("Setup notes", setup?.claims?.first?.supports ?? setup?.body.flatMap { $0.isEmpty ? nil : $0 } ?? "Not established"); setupFact("Source to inspect", firstFile?.ref ?? "Open the repository") }
-                VStack(alignment: .leading, spacing: 10) { setupFact("Setup notes", setup?.claims?.first?.supports ?? setup?.body.flatMap { $0.isEmpty ? nil : $0 } ?? "Not established"); setupFact("Source to inspect", firstFile?.ref ?? "Open the repository") }
+            VStack(alignment: .leading, spacing: 10) {
+                setupFact("Declared setup", repo.setupSummary ?? "No setup information was found in the inspected sources.")
+                    .accessibilityIdentifier("setup.summary")
+                setupFact("Setup source", repo.setupSource?.ref ?? "No setup file was cited.")
             }
-            if let setup, !(setup.claims ?? []).isEmpty {
-                Button("Inspect the declared setup commands →") {
-                    let selected = repo.evidenceEntries.first { $0.sectionKind == "setup" }
-                    evidence = EvidencePresentation(repo: repo, selectedID: selected?.id)
+            if let setupEntry {
+                Button("Inspect setup sources →") {
+                    evidence = EvidencePresentation(repo: repo, selectedID: setupEntry.id)
                 }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44)
             }
             ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
@@ -203,7 +206,7 @@ struct DetailView: View {
         }
     }
     private func setupFact(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) { Text(label).font(.caption2).foregroundStyle(Folio.secondary); Text(value).font(.system(.caption, design: .monospaced)).fixedSize(horizontal: false, vertical: true) }
+        VStack(alignment: .leading, spacing: 8) { Text(label).font(.caption2).foregroundStyle(Folio.secondary); Text(value).font(.caption).fixedSize(horizontal: false, vertical: true) }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Folio.surface, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(Folio.rule))
     }
     private func decisionActions(_ repo: RepoPreview) -> some View {
