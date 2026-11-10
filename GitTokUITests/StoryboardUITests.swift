@@ -62,6 +62,18 @@ import XCTest
         XCTAssertEqual(position.label, secondPosition)
         XCTAssertEqual(app.buttons["preview.play"].label, "Resume narration")
     }
+    func testHandoffDoesNotHideBeforeYouClone() {
+        let app = launch(); open(app)
+        let handoff = app.staticTexts["detail.handoff"]
+        reveal(handoff, in: app)
+        XCTAssertTrue(handoff.isHittable)
+        let setup = app.staticTexts["detail.before-clone"]
+        reveal(setup, in: app)
+        XCTAssertTrue(setup.isHittable, "Setup and repository notes remain available alongside the narrative handoff.")
+        XCTAssertTrue(app.staticTexts["Setup notes"].exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "folio-handoff-and-before-clone"; attachment.lifetime = .keepAlways; add(attachment)
+    }
     func testConcreteVisualsAndSavedStorySurviveReopen() {
         let app = launch(); open(app)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "storyboard.visual.concept").firstMatch.exists)

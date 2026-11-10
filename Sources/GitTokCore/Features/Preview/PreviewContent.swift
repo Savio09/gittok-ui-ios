@@ -56,10 +56,13 @@ public struct PreviewPage: Identifiable, Sendable {
 extension RepoPreview {
     public var evidenceEntries: [EvidenceEntry] {
         var occurrences: [String: Int] = [:]
-        return identifiedSections.flatMap { identified in
+        return (identifiedSections + identify(sourceContext?.sections ?? [], context: true)).flatMap { identified in
             let section = identified.section
             return (section.claims ?? []).map { claim in
-                let base = claim.id.map { contentID([slug.lowercased(), identified.id, $0]) } ?? contentID([slug.lowercased(), section.kind, section.title, section.body ?? "", section.evidenceMode ?? "", claimKey(claim)])
+                let fallback = identified.context
+                    ? contentID([slug.lowercased(), identified.id, claimKey(claim)])
+                    : contentID([slug.lowercased(), section.kind, section.title, section.body ?? "", section.evidenceMode ?? "", claimKey(claim)])
+                let base = claim.id.map { contentID([slug.lowercased(), identified.id, $0]) } ?? fallback
                 let occurrence = occurrences[base, default: 0]; occurrences[base] = occurrence + 1
                 return EvidenceEntry(id: "\(base)|\(occurrence)", claim: claim, sectionTitle: section.title, sectionKind: section.kind, sectionID: identified.id, evidenceMode: section.evidenceMode)
             }
@@ -85,18 +88,27 @@ extension RepoPreview {
         }
         return pages
     }
-    private var identifiedSections: [(id: String, section: PreviewSection)] {
+    private var identifiedSections: [(id: String, section: PreviewSection, context: Bool)] {
+        identify(sections ?? [], context: false)
+    }
+    private func identify(_ sections: [PreviewSection], context: Bool) -> [(id: String, section: PreviewSection, context: Bool)] {
         var occurrences: [String: Int] = [:]
-        return (sections ?? []).map { section in
+        return sections.map { section in
             let key = [slug.lowercased(), section.kind, section.title, section.body ?? "", section.evidenceMode ?? ""] + (section.claims ?? []).map(claimKey) + (section.media.map(mediaKey) ?? []) + (section.storyboard.map(storyboardKey) ?? [])
-            let base = section.id.map { contentID([slug.lowercased(), "section", $0]) } ?? contentID(key)
+            let original = section.id.map { contentID([slug.lowercased(), "section", $0]) } ?? contentID(key)
+            let base = context ? contentID(["source_context", original]) : original
             let occurrence = occurrences[base, default: 0]; occurrences[base] = occurrence + 1
-            return (id: "\(base)|\(occurrence)", section: section)
+            return (id: "\(base)|\(occurrence)", section: section, context: context)
         }
     }
+    public var evidenceSections: [PreviewSection] { (sections ?? []) + (sourceContext?.sections ?? []) }
+    public var coverageNotes: [String] {
+        evidenceSections.filter { $0.kind == "decision" }.compactMap(\.body)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
     public var setupSection: PreviewSection? {
-        (sections ?? []).first { $0.kind == "setup" && !($0.claims ?? []).isEmpty }
-            ?? (sections ?? []).first { $0.kind == "setup" && !($0.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        evidenceSections.first { $0.kind == "setup" && !($0.claims ?? []).isEmpty }
+            ?? evidenceSections.first { $0.kind == "setup" && !($0.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
     public var starCount: String? { metrics?.first(where: { $0.key == "stars" })?.value }
     public var sourceCount: Int { Set(evidenceEntries.flatMap { $0.claim.allSources }.map { "\($0.ref)|\($0.lines ?? "")|\($0.url ?? "")" }).count }

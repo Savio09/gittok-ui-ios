@@ -117,4 +117,37 @@ final class PreviewContentTests: XCTestCase {
         XCTAssertEqual(before.evidenceEntries.first?.id, after.evidenceEntries.first?.id)
     }
 
+    func testLimitedContextKeepsBodyOnlyCoverageAndOriginalObservationTime() throws {
+        let sections: [[String: Any]] = [["kind": "setup", "title": "Setup notes", "body": "No command was established."], ["kind": "decision", "title": "Inspection limits", "body": "Only six source files were inspected."]]
+        let context: [String: Any] = ["scope": "story_sources", "commit": String(repeating: "a", count: 40), "captured_at": "2026-11-02T10:00:00Z", "metadata_observed_at": "2026-11-01T12:00:00.123Z", "sections": sections]
+        let repo = try preview(["source_context": context])
+        XCTAssertEqual(repo.setupSection?.body, "No command was established.")
+        XCTAssertEqual(repo.coverageNotes, ["Only six source files were inspected."])
+        XCTAssertEqual(repo.sourceContext?.scopeLabel, "Context is limited to the sources inspected for this walkthrough.")
+        XCTAssertEqual(repo.sourceContext?.metadataObservedDate?.timeIntervalSince1970 ?? 0, 1793534400.123, accuracy: 0.001)
+        XCTAssertTrue(repo.previewPages.isEmpty)
+        let reopened = try JSONDecoder().decode(RepoPreview.self, from: JSONEncoder().encode(repo))
+        XCTAssertEqual(reopened.sourceContext?.metadataObservedAt, "2026-11-01T12:00:00.123Z")
+        XCTAssertEqual(reopened.coverageNotes, repo.coverageNotes)
+        for timestamp: Any in [NSNull(), "invalid"] {
+            let unknown = try preview(["source_context": ["scope": "future_scope", "metadata_observed_at": timestamp, "sections": sections]])
+            XCTAssertEqual(unknown.sourceContext?.scopeLabel, "The scope of this source context is unknown.")
+            XCTAssertNil(unknown.sourceContext?.metadataObservedDate)
+            XCTAssertEqual(unknown.setupSection?.body, repo.setupSection?.body)
+        }
+        XCTAssertNil(try preview([:]).sourceContext)
+    }
+    func testContextClaimIdentityIsSeparateAndStableWithoutExplicitIDs() throws {
+        let claim: [String: Any] = ["label": "Same", "source": ["ref": "README.md"], "explanation": "Declared behavior"]
+        let section: [String: Any] = ["kind": "how", "title": "Shared heading", "claims": [claim]]
+        let old = try preview(["sections": [section]])
+        let composed = try preview(["sections": [section], "source_context": ["scope": "selected_source", "sections": [section]]])
+        let inserted = try preview(["sections": [section], "source_context": ["scope": "selected_source", "sections": [["kind": "setup", "title": "Other", "claims": [claim]], section]]])
+        XCTAssertEqual(composed.evidenceEntries.count, 2)
+        XCTAssertEqual(Set(composed.evidenceEntries.map(\.id)).count, 2)
+        XCTAssertEqual(composed.evidenceEntries.first?.id, old.evidenceEntries.first?.id)
+        XCTAssertEqual(composed.evidenceEntries.last?.id, inserted.evidenceEntries.last?.id)
+        XCTAssertEqual(composed.previewPages.first?.evidenceIDs, old.previewPages.first?.evidenceIDs)
+    }
+
 }

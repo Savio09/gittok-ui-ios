@@ -52,7 +52,8 @@ struct DetailView: View {
                         sourceContext(repo)
                         if let handoff = repo.sections?.first(where: { $0.kind == "handoff" }) {
                             nextInvestigation(repo, section: handoff)
-                        } else { beforeYouClone(repo) }
+                        }
+                        beforeYouClone(repo)
                         decisionActions(repo)
                     }
                 }.padding(.horizontal, 20).padding(.bottom, 28).frame(maxWidth: 600).frame(maxWidth: .infinity)
@@ -163,9 +164,19 @@ struct DetailView: View {
     private func beforeYouClone(_ repo: RepoPreview) -> some View {
         let setup = repo.setupSection
         let firstFile = repo.evidenceEntries.flatMap { $0.claim.allSources }.first(where: { $0.kind == "file" })
-        let notes = (repo.sections ?? []).filter { $0.kind == "decision" }.compactMap(\.body).filter { !$0.isEmpty }
+        let notes = repo.coverageNotes
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Before you clone").font(.subheadline.weight(.semibold))
+            Text("Before you clone").font(.subheadline.weight(.semibold)).accessibilityIdentifier("detail.before-clone")
+            if let context = repo.sourceContext {
+                Text(context.scopeLabel).font(.caption).foregroundStyle(Folio.secondary)
+                if let observed = context.metadataObservedDate {
+                    Text("Repository information observed: \(observed.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption2).foregroundStyle(Folio.secondary)
+                } else {
+                    Text("The observation time of the repository information is unavailable.")
+                        .font(.caption2).foregroundStyle(Folio.secondary)
+                }
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 10) { setupFact("Setup notes", setup?.claims?.first?.supports ?? setup?.body.flatMap { $0.isEmpty ? nil : $0 } ?? "Not established"); setupFact("Source to inspect", firstFile?.ref ?? "Open the repository") }
                 VStack(alignment: .leading, spacing: 10) { setupFact("Setup notes", setup?.claims?.first?.supports ?? setup?.body.flatMap { $0.isEmpty ? nil : $0 } ?? "Not established"); setupFact("Source to inspect", firstFile?.ref ?? "Open the repository") }

@@ -218,4 +218,25 @@ final class StoryboardTests: XCTestCase {
         XCTAssertEqual(beat.claim.excerpt, "render(input)")
         XCTAssertEqual(beat.claim.status, .inferred)
     }
+    func testSourceContextRetainsFactsWithoutChangingFilmOrEvidenceIdentities() throws {
+        let setup: [String: Any] = ["id": "scene-1", "kind": "setup", "title": "Declared setup", "body": "Use the declared toolchain.", "claims": [claim()]]
+        let context: [String: Any] = ["scope": "selected_source", "commit": String(repeating: "a", count: 40), "captured_at": "2026-11-01T12:00:00Z", "metadata_observed_at": "2026-11-01T11:59:00Z", "sections": [setup]]
+        for count in [1, 2, 12] {
+            let scenes = (1...count).map(section)
+            let old = try preview(scenes)
+            let composed = try preview(scenes, extra: ["source_context": context])
+            XCTAssertEqual(composed.evidenceEntries.count, old.evidenceEntries.count + 1)
+            XCTAssertEqual(composed.setupSection?.title, "Declared setup")
+            XCTAssertEqual(composed.previewPages.map(\.id), old.previewPages.map(\.id))
+            XCTAssertEqual(composed.storyboardBeats?.map(\.evidenceID), old.storyboardBeats?.map(\.evidenceID))
+            XCTAssertEqual(Array(composed.evidenceEntries.prefix(count)).map(\.id), old.evidenceEntries.map(\.id))
+            XCTAssertEqual(Set(composed.evidenceEntries.map(\.id)).count, count + 1)
+            let reopened = try JSONDecoder().decode(RepoPreview.self, from: JSONEncoder().encode(composed))
+            XCTAssertEqual(reopened.setupSection?.title, "Declared setup")
+            XCTAssertEqual(reopened.evidenceEntries.map(\.id), composed.evidenceEntries.map(\.id))
+        }
+        var broken = section(2); broken.removeValue(forKey: "storyboard")
+        XCTAssertNil(try preview([section(), broken], extra: ["source_context": context]).storyboardBeats)
+    }
+
 }
