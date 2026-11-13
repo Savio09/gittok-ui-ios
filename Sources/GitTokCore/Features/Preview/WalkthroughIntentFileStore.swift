@@ -117,6 +117,16 @@ final class IntentFileStore {
         if let candidate = transition.candidate { try commit(IntentSnapshotCodec.encode(candidate), replacing: baseline) }
         return transition.status
     }
+    func recordReceipt(scope: WalkthroughScope, request: WalkthroughRequest, key: WalkthroughActionKey,
+                       observation: WalkthroughReceiptObservation, now: Int64) throws -> WalkthroughReceiptStatus {
+        try requireUsable()
+        let baseline = try readBaseline()
+        defer { _ = Darwin.close(baseline.snapshotFD) }
+        try requireAcknowledged(baseline)
+        let transition = try baseline.snapshot.recordingReceipt(scope: scope, request: request, key: key, observation: observation, now: now)
+        if let candidate = transition.candidate { try commitReceipt(IntentSnapshotCodec.encode(candidate), replacing: baseline) }
+        return transition.status
+    }
     func close() throws {
         guard markerFD >= 0 else { return }
         let fd = markerFD; markerFD = -1
@@ -164,8 +174,18 @@ final class IntentFileStore {
         guard confirmed.identity == baseline.identity else { throw IntentFileStoreError.inconsistent }
         acknowledged = confirmed.identity
     }
-    /// Only empty initialization and typed prepare construct candidates for this publisher.
+    /// Admission/submission may cancel before replacement. Initialization already created its marker.
     private func commit(_ bytes: Data, replacing baseline: Baseline?) throws {
+        let publication = try validatePublication(bytes, replacing: baseline)
+        if baseline != nil { try Task.checkCancellation() }
+        try publish(bytes, replacing: baseline, publication: publication)
+    }
+    /// Fixed semantic entry for already-received receipt facts; no caller-selectable cancellation mode.
+    private func commitReceipt(_ bytes: Data, replacing baseline: Baseline) throws {
+        let publication = try validatePublication(bytes, replacing: baseline)
+        try publish(bytes, replacing: baseline, publication: publication)
+    }
+    private func validatePublication(_ bytes: Data, replacing baseline: Baseline?) throws -> (marker: IntentTransactionMarker, pendingBytes: Data) {
         let snapshot = try IntentSnapshotCodec.decode(bytes)
         if let baseline {
             try requireUsable()
@@ -178,11 +198,16 @@ final class IntentFileStore {
             guard try directories.entries() == ["transaction.json"] else { throw IntentFileStoreError.inconsistent }
             try directories.verifyFile(markerFD, name: "transaction.json")
         }
-        var marker = IntentTransactionMarker(schema: 1, storeID: snapshot.storeID, transactionID: UUID().uuidString,
+        let marker = IntentTransactionMarker(schema: 1, storeID: snapshot.storeID, transactionID: UUID().uuidString,
                                              sequence: snapshot.sequence, checksum: snapshot.checksum!, phase: .pending)
         let pendingBytes = try marker.encoded()
-        // Initialization already mutated by creating its marker; only prepare can still cancel.
-        if baseline != nil { try Task.checkCancellation() }
+        return (marker, pendingBytes)
+    }
+    /// Only the fixed typed transaction entries above can reach the shared mutating protocol.
+    private func publish(_ bytes: Data, replacing baseline: Baseline?,
+                         publication: (marker: IntentTransactionMarker, pendingBytes: Data)) throws {
+        var marker = publication.marker
+        let pendingBytes = publication.pendingBytes
         // Never clear uncertainty from read-back. Only completed barriers can unblock this owner.
         blocked = true
         try hooks.before(.markerPrivacy)

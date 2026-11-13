@@ -55,6 +55,12 @@ actor WalkthroughActions {
         let store = try requireStore()
         return try store.prepareSubmission(scope: scope, request: request, key: key, now: clock())
     }
+    /// Persist an already-received fact under its captured identity, even when its caller is cancelled.
+    func recordReceipt(scope: WalkthroughScope, request: WalkthroughRequest, key: WalkthroughActionKey,
+                       observation: WalkthroughReceiptObservation) throws -> WalkthroughReceiptStatus {
+        let store = try requireStore()
+        return try store.recordReceipt(scope: scope, request: request, key: key, observation: observation, now: clock())
+    }
     func close() throws {
         guard let store else { return }
         self.store = nil // Permanent even when descriptor close throws. Cancellation cannot skip cleanup.
