@@ -11,23 +11,62 @@ import Observation
     public private(set) var walkthroughProgress: String?
     public private(set) var walkthroughMessage: String?
     public private(set) var preparationPaused = false
+    private var coordinator: WalkthroughCoordinator?
+    private var routeID: UUID?
+    private var subscriptionID: UUID?
+    private var resolverGeneration = UUID()
+    private var sourcePreview: RepoPreview?
     private let api: any RepositoryAPI
     private var generation = UUID()
     private var loadedAddress: RepoAddress?
     public init(api: any RepositoryAPI) { self.api = api }
+    init(api: any RepositoryAPI, coordinator: WalkthroughCoordinator, routeID: UUID) {
+        self.api = api; self.coordinator = coordinator; self.routeID = routeID
+    }
+    private func unsubscribe() {
+        resolverGeneration = UUID()
+        if let subscriptionID { coordinator?.unsubscribe(subscriptionID) }
+        subscriptionID = nil
+        walkthroughProgress = nil; walkthroughMessage = nil; preparationPaused = false
+    }
+    private func subscribe(_ address: RepoAddress) {
+        guard subscriptionID == nil, let coordinator, let routeID, coordinator.matchesRoute(routeID, address: address) else { return }
+        let token = resolverGeneration
+        subscriptionID = coordinator.subscribe(routeID: routeID, source: sourcePreview) { [weak self] update in
+            guard let self, self.resolverGeneration == token, self.loadedAddress == address else { return }
+            switch update {
+            case .sourceOnly:
+                self.walkthroughProgress = nil; self.walkthroughMessage = nil; self.preparationPaused = false
+            case .preparing:
+                self.walkthroughProgress = "Checking saved walkthrough…"; self.walkthroughMessage = nil; self.preparationPaused = false
+            case .paused(let message):
+                self.walkthroughProgress = nil; self.walkthroughMessage = message; self.preparationPaused = true
+            case .ready(let preview):
+                self.preview = preview; self.walkthroughProgress = nil; self.walkthroughMessage = nil; self.preparationPaused = false
+            }
+        }
+    }
+    func resumeWalkthrough() {
+        guard let loadedAddress else { return }
+        if subscriptionID == nil { subscribe(loadedAddress) }
+        else if let subscriptionID { coordinator?.resume(subscriptionID: subscriptionID) }
+    }
     public func cancel() {
+        unsubscribe()
         generation = UUID()
         if isLoading && preview == nil { error = "Preview loading paused. Please try again." }
         isLoading = false; isRefreshing = false
     }
     public func loadIfNeeded(_ address: RepoAddress) async {
-        guard loadedAddress != address else { return }
+        guard loadedAddress != address else { if !Task.isCancelled { subscribe(address) }; return }
         await load(address)
     }
     public func load(_ address: RepoAddress) async {
         guard !Task.isCancelled else { return }
-        if loadedAddress != address { preview = nil }
+        if loadedAddress != address { unsubscribe(); preview = nil; sourcePreview = nil }
+        if let coordinator, let routeID, !coordinator.matchesRoute(routeID, address: address) { unsubscribe() }
         loadedAddress = address
+        subscribe(address)
         let token = UUID(); generation = token
         error = nil; refreshError = nil
         // DetailView checks blocking flags before preview. A refresh keeps retained source usable.
@@ -43,7 +82,8 @@ import Observation
             let repo = try await api.preview(address)
             try Task.checkCancellation()
             guard generation == token else { return }
-            preview = repo
+            preview = repo; sourcePreview = repo
+            if let subscriptionID { coordinator?.updateSource(subscriptionID: subscriptionID, source: repo) }
         } catch {
             guard generation == token, !Task.isCancelled, !(error is CancellationError) else { return }
             if preview == nil { self.error = error.localizedDescription }

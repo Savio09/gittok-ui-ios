@@ -1,0 +1,105 @@
+import Foundation
+
+/// Built from trusted configuration and a captured account session, never browsing preferences.
+struct WalkthroughResolverSession: Sendable {
+    let owner: PreferenceOwner
+    let sessionID: String
+    let endpoint: WalkthroughEndpoint
+    let scope: WalkthroughScope
+    let epoch: UUID
+    let eligible: Bool
+    let token: @Sendable () async throws -> String?
+    init(owner: PreferenceOwner, sessionID: String, endpoint: WalkthroughEndpoint, deployment: String, realm: String,
+         epoch: UUID = UUID(), eligible: Bool = true, token: @escaping @Sendable () async throws -> String?) throws {
+        guard !sessionID.isEmpty else { throw WalkthroughIntentError.invalidIdentity }
+        self.owner = owner; self.sessionID = sessionID; self.endpoint = endpoint; self.epoch = epoch
+        self.eligible = eligible; self.token = token
+        scope = try WalkthroughScope(owner: owner, configuredBaseURL: endpoint.baseURL, deployment: deployment, realm: realm,
+                                     allowHTTPForLoopback: endpoint.scheme == "http")
+    }
+}
+struct WalkthroughRoute: Sendable {
+    let id: UUID
+    let generation: UUID
+    let scope: WalkthroughScope
+    let request: WalkthroughRequest
+    init(id: UUID = UUID(), generation: UUID = UUID(), scope: WalkthroughScope, request: WalkthroughRequest) {
+        self.id = id; self.generation = generation; self.scope = scope; self.request = request
+    }
+    var selection: WalkthroughSelection { WalkthroughSelection(scope: scope, request: request) }
+}
+struct WalkthroughFirstOpenCommand: Sendable {
+    let id = UUID()
+    let route: WalkthroughRoute
+    init(route: WalkthroughRoute) { self.route = route }
+}
+enum WalkthroughUpdate: Sendable {
+    case sourceOnly, preparing, paused(String), ready(RepoPreview)
+}
+/// Concrete deterministic inputs for this resolver, not a replaceable storage/transport framework.
+struct WalkthroughResolverEnvironment: Sendable {
+    var wall: @Sendable () throws -> Int64 = {
+        guard let value = Int64(exactly: (Date().timeIntervalSince1970 * 1000).rounded(.towardZero)) else { throw WalkthroughIntentError.arithmeticOverflow }
+        return value
+    }
+    var monotonic: @Sendable () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
+    var sleep: @Sendable (Int64) async throws -> Void = { try await Task.sleep(for: .milliseconds($0)) }
+    var makeKey: WalkthroughActions.KeyFactory = { try WalkthroughActionKey(UUID().uuidString) }
+    var beforeFileOperation: WalkthroughActions.FileOperationHook = { _ in }
+    var urlSession: URLSession?
+    var beforeReopenStore: @Sendable () async -> Void = {}
+    var afterDispatchGate: @Sendable () async throws -> Void = {}
+    var afterReceiptEOF: @Sendable () -> Void = {}
+    var afterReceiptCompletion: @Sendable () -> Void = {}
+}
+struct WalkthroughSelection: Hashable, Sendable {
+    let scope: WalkthroughScope
+    let request: WalkthroughRequest
+}
+struct WalkthroughActionIdentity: Hashable, Sendable {
+    let selection: WalkthroughSelection
+    let key: WalkthroughActionKey
+}
+struct WalkthroughSourceIdentity: Equatable, Sendable {
+    let slug: String
+    let githubID: Int64?
+    init(_ source: RepoPreview, request: WalkthroughRequest) throws {
+        slug = try ReceiptWireValidation.slug(source.slug)
+        guard slug == request.owner + "/" + request.name, source.githubId == nil || source.githubId! > 0 else {
+            throw WalkthroughReceiptWireFailure.binding
+        }
+        githubID = source.githubId
+    }
+    func matches(_ saved: StoredWalkthroughIntent) -> Bool {
+        guard let savedID = saved.githubID, let githubID else { return true }
+        return savedID == UInt64(githubID)
+    }
+}
+@MainActor final class WalkthroughOperation {
+    let id = UUID()
+    let selection: WalkthroughSelection
+    let session: WalkthroughResolverSession
+    let source: WalkthroughSourceIdentity
+    let commands: [WalkthroughFirstOpenCommand]
+    let deadline: Int64
+    var subscribers: Set<UUID> = []
+    var action: WalkthroughActionIdentity?
+    var posting = false
+    var retiring = false
+    var task: Task<Void, Never>?
+    var watchdog: Task<Void, Never>?
+    init(selection: WalkthroughSelection, session: WalkthroughResolverSession, source: WalkthroughSourceIdentity,
+         commands: [WalkthroughFirstOpenCommand], deadline: Int64) {
+        self.selection = selection; self.session = session; self.source = source; self.commands = commands; self.deadline = deadline
+    }
+}
+@MainActor final class WalkthroughActionMemory {
+    var saved: StoredWalkthroughIntent
+    var receiptID: WalkthroughReceiptID?
+    var pending: WalkthroughReceiptObservation?
+    var quarantined = false
+    var replayCeiling: Int64
+    init(saved: StoredWalkthroughIntent, ceiling: Int64) {
+        self.saved = saved; receiptID = saved.receiptID; replayCeiling = ceiling
+    }
+}

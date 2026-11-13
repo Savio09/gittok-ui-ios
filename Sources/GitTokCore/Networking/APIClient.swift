@@ -34,6 +34,7 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     public let baseURL: URL
     private let session: URLSession
     private let authentication: APIAuthentication?
+    private var beforeProtectedDispatch: (@Sendable () async throws -> Void)?
     private var protectedEndpoint: WalkthroughEndpoint?
     private var afterReceiptEOF: @Sendable () -> Void = {}
     private var afterReceiptCompletion: @Sendable () -> Void = {}
@@ -48,9 +49,11 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
         }
     }
     init(protectedEndpoint: WalkthroughEndpoint, session: URLSession? = nil, authentication: APIAuthentication,
+         beforeProtectedDispatch: @escaping @Sendable () async throws -> Void,
          afterReceiptEOF: @escaping @Sendable () -> Void = {}, afterReceiptCompletion: @escaping @Sendable () -> Void = {}) {
         self.init(baseURL: protectedEndpoint.baseURL, session: session, authentication: authentication)
         self.protectedEndpoint = protectedEndpoint
+        self.beforeProtectedDispatch = beforeProtectedDispatch
         self.afterReceiptEOF = afterReceiptEOF
         self.afterReceiptCompletion = afterReceiptCompletion
     }
@@ -104,6 +107,8 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(try await authentication.authorization(for: request.url!), forHTTPHeaderField: "Authorization")
+        guard let beforeProtectedDispatch else { throw APIError.untrustedAuthenticationOrigin }
+        try await beforeProtectedDispatch()
         try Task.checkCancellation()
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await BoundedResponse.loadReceiptCompletion(session: session, request: request, afterEOF: afterReceiptEOF, afterVerifiedCompletion: afterReceiptCompletion) }

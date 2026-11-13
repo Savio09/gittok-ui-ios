@@ -42,7 +42,7 @@ final class NetworkingTests: XCTestCase {
         let base = StubProtocol.register(proof: proof, handler)
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
         return APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: base), session: URLSession(configuration: config),
-            authentication: APIAuthentication(trustedOrigin: base) { "fixture.token" })
+            authentication: APIAuthentication(trustedOrigin: base) { "fixture.token" }, beforeProtectedDispatch: { try Task.checkCancellation() })
     }
     func testBrowsingConstructionCannotDispatchPaidRequest() async throws {
         let api = client { _ in XCTFail("browsing client dispatched paid request"); return (202, Data(#"{"id":"receipt","state":"queued"}"#.utf8)) }
@@ -157,7 +157,7 @@ extension NetworkingTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
         let auth = APIAuthentication(trustedOrigin: base) { "fixture.session.token" }
-        let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: base), session: URLSession(configuration: configuration), authentication: auth)
+        let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: base), session: URLSession(configuration: configuration), authentication: auth, beforeProtectedDispatch: { try Task.checkCancellation() })
         _ = try await api.feed(cursor: nil)
         _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: key)
         _ = try await api.walkthrough(WalkthroughReceiptID("job-1"))
@@ -246,7 +246,7 @@ extension NetworkingTests {
         }
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
         let api: any ProtectedWalkthroughAPI = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: base.appendingPathComponent("configured/api/")),
-            session: URLSession(configuration: config), authentication: APIAuthentication(trustedOrigin: base) { "fixture.token" })
+            session: URLSession(configuration: config), authentication: APIAuthentication(trustedOrigin: base) { "fixture.token" }, beforeProtectedDispatch: { try Task.checkCancellation() })
         for _ in 0..<2 { _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("O/R")), actionKey: key) }
         let receipt = try await api.walkthrough(WalkthroughReceiptID("receipt"))
         XCTAssertEqual(receipt.origin, .receiptGET)
@@ -273,12 +273,12 @@ extension NetworkingTests {
         let endpoint = try WalkthroughEndpoint(configuredBaseURL: base)
         for origin in [nil, URL(string: "https://different.test")] as [URL?] {
             let api = APIClient(protectedEndpoint: endpoint, session: URLSession(configuration: config),
-                authentication: APIAuthentication(trustedOrigin: origin) { XCTFail("invalid origin requested token"); return "fixture.token" })
+                authentication: APIAuthentication(trustedOrigin: origin) { XCTFail("invalid origin requested token"); return "fixture.token" }, beforeProtectedDispatch: { try Task.checkCancellation() })
             do { _ = try await api.walkthrough(WalkthroughReceiptID("receipt")); XCTFail("invalid origin accepted") }
             catch { XCTAssertEqual(error as? APIError, .untrustedAuthenticationOrigin) }
         }
         let api = APIClient(protectedEndpoint: endpoint, session: URLSession(configuration: config),
-            authentication: APIAuthentication(trustedOrigin: base) { XCTFail("invalid key requested token"); return "fixture.token" })
+            authentication: APIAuthentication(trustedOrigin: base) { XCTFail("invalid key requested token"); return "fixture.token" }, beforeProtectedDispatch: { try Task.checkCancellation() })
         do { _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: WalkthroughActionKey("short")); XCTFail("invalid key accepted") }
         catch { XCTAssertEqual(error as? WalkthroughIntentError, .invalidIdentity) }
     }
@@ -287,7 +287,7 @@ extension NetworkingTests {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
         let endpoint = try WalkthroughEndpoint(configuredBaseURL: base)
         let before = APIClient(protectedEndpoint: endpoint, session: URLSession(configuration: config),
-            authentication: APIAuthentication(trustedOrigin: base) { XCTFail("canceled operation requested token"); return "fixture.token" })
+            authentication: APIAuthentication(trustedOrigin: base) { XCTFail("canceled operation requested token"); return "fixture.token" }, beforeProtectedDispatch: { try Task.checkCancellation() })
         let canceled = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await before.walkthrough(WalkthroughReceiptID("receipt"))
@@ -296,7 +296,7 @@ extension NetworkingTests {
         catch { XCTAssertTrue(error is CancellationError) }
         let gate = TokenGate()
         let during = APIClient(protectedEndpoint: endpoint, session: URLSession(configuration: config),
-            authentication: APIAuthentication(trustedOrigin: base) { await gate.token() })
+            authentication: APIAuthentication(trustedOrigin: base) { await gate.token() }, beforeProtectedDispatch: { try Task.checkCancellation() })
         let acquiring = Task { try await during.walkthrough(WalkthroughReceiptID("receipt")) }
         await gate.waitUntilRequested(); acquiring.cancel(); await gate.resume()
         do { _ = try await acquiring.value; XCTFail("post-token cancellation ignored") }
@@ -364,7 +364,7 @@ extension NetworkingTests {
         let base = StubProtocol.register(proof: .missing) { _ in (202, Data(#"{"id":"receipt","state":"queued"}"#.utf8)) }
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
         let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: base), session: URLSession(configuration: config),
-            authentication: APIAuthentication(trustedOrigin: base) { "fixture.token" }, afterReceiptEOF: { withUnsafeCurrentTask { $0?.cancel() } })
+            authentication: APIAuthentication(trustedOrigin: base) { "fixture.token" }, beforeProtectedDispatch: { try Task.checkCancellation() }, afterReceiptEOF: { withUnsafeCurrentTask { $0?.cancel() } })
         let operation = Task { try await api.walkthrough(WalkthroughReceiptID("receipt")) }
         do { _ = try await operation.value; XCTFail("missing proof became receipt") }
         catch { XCTAssertEqual(error as? APIError, .invalidResponse) }

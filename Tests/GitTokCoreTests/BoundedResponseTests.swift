@@ -67,7 +67,7 @@ final class BoundedResponseTests: XCTestCase {
         let location = target.url.absoluteString + "/stolen"
         let origin = try ResponseServer { _ in Data("HTTP/1.1 307 Temporary Redirect\r\nLocation: \(location)\r\nContent-Length: 0\r\n\r\n".utf8) }; defer { origin.stop() }
         let auth = APIAuthentication(trustedOrigin: origin.url, allowHTTPForLoopback: true) { "fixture.session" }
-        let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: origin.url, allowHTTPForLoopback: true), authentication: auth)
+        let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: origin.url, allowHTTPForLoopback: true), authentication: auth, beforeProtectedDispatch: { try Task.checkCancellation() })
         do { _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: WalkthroughActionKey("0123456789abcdef")); XCTFail("Expected refused redirect") }
         catch { XCTAssertEqual(error as? APIError, .http(307, "Request failed. Try again.")) }
         XCTAssertEqual(origin.requests.count, 1)
@@ -130,7 +130,7 @@ extension BoundedResponseTests {
                 let reply = Data("HTTP/1.1 202 Accepted\r\nGitTok-Receipt-SHA256: \(IntentEncoding.digest(Data(body.utf8)))\r\n\(header)\r\n\r\n\(payload)".utf8)
                 let server = try ResponseServer { _ in reply }; defer { server.stop() }
                 let auth = APIAuthentication(trustedOrigin: server.url, allowHTTPForLoopback: true) { "fixture.token" }
-                let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: server.url, allowHTTPForLoopback: true), authentication: auth,
+                let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: server.url, allowHTTPForLoopback: true), authentication: auth, beforeProtectedDispatch: { try Task.checkCancellation() },
                     afterReceiptEOF: { withUnsafeCurrentTask { $0?.cancel() } })
                 let operation = Task {
                     let response = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: WalkthroughActionKey("0123456789abcdef"))
@@ -161,7 +161,7 @@ extension BoundedResponseTests {
         let server = try ResponseServer { _ in reply }; defer { server.stop() }
         let session = URLSession(configuration: .ephemeral); defer { session.invalidateAndCancel() }
         let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: server.url, allowHTTPForLoopback: true), session: session,
-            authentication: APIAuthentication(trustedOrigin: server.url, allowHTTPForLoopback: true) { "fixture.token" },
+            authentication: APIAuthentication(trustedOrigin: server.url, allowHTTPForLoopback: true) { "fixture.token" }, beforeProtectedDispatch: { try Task.checkCancellation() },
             afterReceiptEOF: { XCTFail("incomplete body claimed EOF") })
         let operation = Task { try await api.walkthrough(WalkthroughReceiptID("receipt")) }
         for _ in 0..<100 {
@@ -183,7 +183,7 @@ extension BoundedResponseTests {
         let reply = Data("HTTP/1.1 200 OK\r\nGitTok-Receipt-SHA256: \(IntentEncoding.digest(Data(body.utf8)))\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8)
         let server = try ResponseServer { _ in reply }; defer { server.stop() }
         let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: server.url, allowHTTPForLoopback: true),
-            authentication: APIAuthentication(trustedOrigin: server.url, allowHTTPForLoopback: true) { "fixture.token" },
+            authentication: APIAuthentication(trustedOrigin: server.url, allowHTTPForLoopback: true) { "fixture.token" }, beforeProtectedDispatch: { try Task.checkCancellation() },
             afterReceiptCompletion: { withUnsafeCurrentTask { $0?.cancel() } })
         let operation = Task { try await api.walkthrough(WalkthroughReceiptID("receipt")) }
         let result = try await operation.value
@@ -246,7 +246,7 @@ extension BoundedResponseTests {
         for cancelAtEOF in [false, true] {
             let server = try ResponseServer { _ in response }; defer { server.stop() }
             let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: server.url, allowHTTPForLoopback: true),
-                authentication: APIAuthentication(trustedOrigin: server.url, allowHTTPForLoopback: true) { "fixture.token" },
+                authentication: APIAuthentication(trustedOrigin: server.url, allowHTTPForLoopback: true) { "fixture.token" }, beforeProtectedDispatch: { try Task.checkCancellation() },
                 afterReceiptEOF: { if cancelAtEOF { withUnsafeCurrentTask { $0?.cancel() } } })
             let operation = Task { try await api.walkthrough(WalkthroughReceiptID("receipt")) }
             let receipt = try await operation.value

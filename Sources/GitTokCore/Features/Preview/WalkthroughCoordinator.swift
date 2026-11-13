@@ -1,0 +1,368 @@
+import Foundation
+
+/// One observation per explicit run. Owns workers through capture and physical retirement.
+@MainActor final class WalkthroughCoordinator {
+    private struct RouteEntry { let route: WalkthroughRoute; var command: WalkthroughFirstOpenCommand? }
+    private struct Subscription {
+        let routeID: UUID
+        var source: WalkthroughSourceIdentity?
+        var requested = true
+        let receive: @MainActor (WalkthroughUpdate) -> Void
+    }
+    private let location: IntentStoreLocation
+    private let environment: WalkthroughResolverEnvironment
+    private var store: WalkthroughActions?
+    private var session: WalkthroughResolverSession?
+    private var routes: [UUID: RouteEntry] = [:]
+    private var subscriptions: [UUID: Subscription] = [:]
+    private var operations: [WalkthroughSelection: WalkthroughOperation] = [:]
+    private var memory: [WalkthroughActionIdentity: WalkthroughActionMemory] = [:]
+    private var highWater: Int64 = .min
+    private var blocked = false
+    private var closed = false
+    private var recovering = false
+    private var recoveryTask: Task<Void, Error>?
+    private var closingTask: Task<Void, Error>?
+
+    private init(location: IntentStoreLocation, environment: WalkthroughResolverEnvironment, store: WalkthroughActions) {
+        self.location = location; self.environment = environment; self.store = store
+    }
+    static func initializeEmpty(at location: IntentStoreLocation, environment: WalkthroughResolverEnvironment = .init()) async throws -> WalkthroughCoordinator {
+        let store = try await WalkthroughActions.initializeEmpty(at: location, clock: environment.wall, makeKey: environment.makeKey, beforeFileOperation: environment.beforeFileOperation)
+        return WalkthroughCoordinator(location: location, environment: environment, store: store)
+    }
+    static func openExisting(at location: IntentStoreLocation, environment: WalkthroughResolverEnvironment = .init()) async throws -> WalkthroughCoordinator {
+        let store = try await WalkthroughActions.openExisting(at: location, clock: environment.wall, makeKey: environment.makeKey, beforeFileOperation: environment.beforeFileOperation)
+        return WalkthroughCoordinator(location: location, environment: environment, store: store)
+    }
+    func installSession(_ newSession: WalkthroughResolverSession?) {
+        guard !closed else { return }
+        if session?.epoch == newSession?.epoch, session?.eligible == newSession?.eligible,
+           session?.scope == newSession?.scope, session?.sessionID == newSession?.sessionID { return }
+        for operation in operations.values { retire(operation) }
+        session = newSession
+        for id in routes.keys where routes[id]?.route.scope != newSession?.scope { routes[id]?.command = nil }
+        if newSession?.eligible == true {
+            for id in subscriptions.keys { subscriptions[id]?.requested = true }
+            kickAll()
+        }
+    }
+    func registerRoute(_ route: WalkthroughRoute, firstOpen: WalkthroughFirstOpenCommand?) {
+        guard !closed else { return }
+        if routes[route.id] != nil { dismissRoute(route.id) }
+        let valid = firstOpen.map { $0.route.id == route.id && $0.route.generation == route.generation && $0.route.selection == route.selection } ?? false
+        routes[route.id] = RouteEntry(route: route, command: valid && route.scope == session?.scope ? firstOpen : nil)
+    }
+    func matchesRoute(_ id: UUID, address: RepoAddress) -> Bool {
+        guard let route = routes[id]?.route, let request = try? WalkthroughRequest(address) else { return false }
+        return route.request == request
+    }
+    func subscribe(routeID: UUID, source: RepoPreview?, receive: @escaping @MainActor (WalkthroughUpdate) -> Void) -> UUID {
+        let id = UUID()
+        guard !closed, let route = routes[routeID]?.route else { receive(.sourceOnly); return id }
+        let identity = source.flatMap { try? WalkthroughSourceIdentity($0, request: route.request) }
+        subscriptions[id] = Subscription(routeID: routeID, source: identity, receive: receive)
+        kick(route.selection)
+        return id
+    }
+    func updateSource(subscriptionID: UUID, source: RepoPreview) {
+        guard var sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route else { return }
+        let identity = try? WalkthroughSourceIdentity(source, request: route.request)
+        if identity != sub.source, let operation = operations[route.selection] { retire(operation) }
+        sub.source = identity; subscriptions[subscriptionID] = sub
+        kick(route.selection)
+    }
+    func resume(subscriptionID: UUID) {
+        guard let sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route else { return }
+        subscriptions[subscriptionID]?.requested = true; kick(route.selection)
+    }
+    func unsubscribe(_ id: UUID) {
+        guard let sub = subscriptions.removeValue(forKey: id), let route = routes[sub.routeID]?.route,
+              let operation = operations[route.selection], participants(operation).isEmpty else { return }
+        retire(operation)
+    }
+    func dismissRoute(_ id: UUID) {
+        for token in subscriptions.filter({ $0.value.routeID == id }).keys { unsubscribe(token) }
+        routes.removeValue(forKey: id)
+    }
+    private func participants(_ operation: WalkthroughOperation) -> [UUID] {
+        subscriptions.compactMap { id, sub in
+            guard operation.subscribers.contains(id), let route = routes[sub.routeID]?.route,
+                  route.selection == operation.selection, sub.source == operation.source else { return nil }
+            return id
+        }
+    }
+    private func kickAll() { for selection in Set(routes.values.map(\.route.selection)) { kick(selection) } }
+    private func kick(_ selection: WalkthroughSelection) {
+        guard !closed, !blocked, !recovering, let session, session.eligible, session.scope == selection.scope else { return }
+        let eligible = subscriptions.filter { _, sub in routes[sub.routeID]?.route.selection == selection && sub.source != nil }
+        guard let first = eligible.first(where: { $0.value.requested }), let source = first.value.source else { return }
+        if let operation = operations[selection] {
+            if !operation.retiring {
+                for (id, sub) in eligible where sub.source == operation.source {
+                    operation.subscribers.insert(id); subscriptions[id]?.requested = false
+                }
+            }
+            return
+        }
+        let (deadline, overflow) = environment.monotonic().addingReportingOverflow(180_000)
+        guard !overflow else { return }
+        let commands = eligible.values.compactMap { routes[$0.routeID]?.command }
+        let operation = WalkthroughOperation(selection: selection, session: session, source: source, commands: commands, deadline: deadline)
+        operation.subscribers = Set(eligible.filter { $0.value.source == source }.keys)
+        operations[selection] = operation // Reserve before actor hopping, including admission.
+        for id in participants(operation) { subscriptions[id]?.requested = false }
+        operation.task = Task { await self.run(operation) }
+        armWatchdog(operation, deadline: operation.deadline)
+        Task {
+            await operation.task?.value // Actual worker completion includes receipt capture.
+            operation.watchdog?.cancel()
+            guard self.operations[selection]?.id == operation.id else { return }
+            self.operations.removeValue(forKey: selection)
+            self.kick(selection)
+        }
+    }
+    private func armWatchdog(_ operation: WalkthroughOperation, deadline: Int64) {
+        operation.watchdog?.cancel()
+        let remaining = deadline.subtractingReportingOverflow(environment.monotonic())
+        guard !remaining.overflow else { retire(operation); return }
+        let delay = max(0, remaining.partialValue)
+        operation.watchdog = Task {
+            do {
+                try await self.environment.sleep(delay)
+                guard !Task.isCancelled, self.operations[operation.selection]?.id == operation.id else { return }
+                self.retire(operation)
+            } catch {}
+        }
+    }
+    private func retire(_ operation: WalkthroughOperation) {
+        operation.retiring = true; operation.task?.cancel()
+    }
+    private func check(_ operation: WalkthroughOperation) throws {
+        try Task.checkCancellation()
+        guard !closed, !blocked, !recovering, !operation.retiring, session?.epoch == operation.session.epoch,
+              session?.scope == operation.selection.scope, session?.sessionID == operation.session.sessionID,
+              session?.eligible == true, !participants(operation).isEmpty,
+              environment.monotonic() < operation.deadline else { throw CancellationError() }
+        if let action = operation.action, let entry = memory[action] {
+            guard !entry.quarantined, entry.pending == nil, operation.source.matches(entry.saved) else { throw WalkthroughReceiptWireFailure.binding }
+            if operation.posting {
+                let now = try environment.wall()
+                guard now >= highWater, now < entry.saved.replayUntil, environment.monotonic() < entry.replayCeiling else { throw CancellationError() }
+            }
+        }
+    }
+    private func observe(_ watermark: Int64) {
+        highWater = max(highWater, watermark)
+        let now = try? environment.wall(), monotonic = environment.monotonic()
+        var shortened = Set<WalkthroughActionIdentity>()
+        for (action, entry) in memory {
+            let remaining = entry.saved.replayUntil.subtractingReportingOverflow(highWater)
+            let ceiling = monotonic.addingReportingOverflow(max(0, remaining.partialValue))
+            let bounded = remaining.overflow || ceiling.overflow ? monotonic : ceiling.partialValue
+            if bounded < entry.replayCeiling { entry.replayCeiling = bounded; shortened.insert(action) }
+        }
+        for operation in operations.values where operation.posting && !operation.retiring {
+            guard let action = operation.action, let entry = memory[action] else { continue }
+            if now == nil || now! < highWater || highWater >= entry.saved.replayUntil || monotonic >= entry.replayCeiling {
+                retire(operation)
+            } else if shortened.contains(action) {
+                armWatchdog(operation, deadline: min(operation.deadline, entry.replayCeiling))
+            }
+        }
+    }
+    private func remember(_ saved: StoredWalkthroughIntent, operation: WalkthroughOperation) throws -> WalkthroughActionMemory {
+        observe(saved.wallHighWater)
+        let action = WalkthroughActionIdentity(selection: operation.selection, key: saved.key)
+        let remaining = saved.replayUntil.subtractingReportingOverflow(max(saved.wallHighWater, try environment.wall()))
+        // Charge selection/admission wait against the first conservative replay ceiling too.
+        let started = operation.deadline - 180_000
+        let ceiling = started.addingReportingOverflow(max(0, remaining.partialValue))
+        guard !remaining.overflow, !ceiling.overflow else { throw WalkthroughIntentError.arithmeticOverflow }
+        if let entry = memory[action] {
+            if let id = saved.receiptID, let remembered = entry.receiptID, id != remembered { entry.quarantined = true }
+            entry.saved = saved; entry.receiptID = entry.receiptID ?? saved.receiptID
+            entry.replayCeiling = min(entry.replayCeiling, ceiling.partialValue)
+        } else {
+            guard memory.count < IntentSnapshotCodec.maximumRecords else { throw WalkthroughIntentError.capacity }
+            memory[action] = WalkthroughActionMemory(saved: saved, ceiling: ceiling.partialValue)
+        }
+        operation.action = action
+        return memory[action]!
+    }
+    private func consume(_ operation: WalkthroughOperation) {
+        for command in operation.commands {
+            if routes[command.route.id]?.route.generation == command.route.generation,
+               routes[command.route.id]?.command?.id == command.id { routes[command.route.id]?.command = nil }
+        }
+    }
+    private func emit(_ update: WalkthroughUpdate, operation: WalkthroughOperation) {
+        if case .preparing = update {} else { operation.retiring = true }
+        for id in participants(operation) {
+            // A recipient may synchronously change session, routes or another subscription.
+            guard session?.epoch == operation.session.epoch, session?.scope == operation.selection.scope,
+                  session?.sessionID == operation.session.sessionID, session?.owner == operation.session.owner, !closed else { return }
+            guard let sub = subscriptions[id], sub.source == operation.source,
+                  routes[sub.routeID]?.route.selection == operation.selection else { continue }
+            if case .ready = update {
+                guard !Task.isCancelled, !blocked, !recovering, session?.eligible == true,
+                      environment.monotonic() < operation.deadline else { return }
+            }
+            sub.receive(update)
+        }
+    }
+    private func isIntentRefusal(_ error: Error) -> Bool {
+        guard let error = error as? WalkthroughIntentError else { return false }
+        return [.capacity, .arithmeticOverflow, .invalidIdentity].contains(error)
+    }
+    private func blockStorage() {
+        blocked = true
+        for operation in operations.values { retire(operation) }
+    }
+    private func storageFailure(_ error: Error) {
+        if error is CancellationError || error is WalkthroughSubmissionError || error is WalkthroughReceiptError || isIntentRefusal(error) { return }
+        blockStorage()
+    }
+    private func captureFailure(_ error: Error, entry: WalkthroughActionMemory) {
+        if error is WalkthroughReceiptError {
+            entry.pending = nil // Conclusively invalid metadata is not retryable I/O evidence.
+        } else if !isIntentRefusal(error) {
+            // Capture ignores caller cancellation: any unexpected failure remains uncertain.
+            blockStorage(); return
+        }
+        // Valid facts refused by a pure storage bound remain retained, never overwritten by GET.
+        entry.quarantined = true
+    }
+    private func run(_ operation: WalkthroughOperation) async {
+        emit(.preparing, operation: operation)
+        do {
+            try check(operation)
+            guard let store else { throw IntentFileStoreError.closed }
+            let selection = operation.selection
+            var saved: StoredWalkthroughIntent?
+            do {
+                saved = try await store.readCurrent(scope: selection.scope, request: selection.request)
+                if saved == nil {
+                    try check(operation)
+                    guard operation.commands.contains(where: { routes[$0.route.id]?.command?.id == $0.id }) else {
+                        emit(.sourceOnly, operation: operation); return
+                    }
+                    guard memory.count < IntentSnapshotCodec.maximumRecords else { throw WalkthroughIntentError.capacity }
+                    saved = try await store.prepare(scope: selection.scope, request: selection.request)
+                }
+            } catch { storageFailure(error); throw error }
+            consume(operation) // A completed admission remains acknowledged even after cancellation.
+            let entry = try remember(saved!, operation: operation)
+            try check(operation)
+            if entry.receiptID == nil {
+                operation.posting = true
+                let status: WalkthroughSubmissionStatus
+                do { status = try await store.prepareSubmission(scope: selection.scope, request: selection.request, key: entry.saved.key) }
+                catch { storageFailure(error); throw error }
+                switch status {
+                case .recorded(let record):
+                    observe(record.wallHighWater)
+                    armWatchdog(operation, deadline: min(operation.deadline, entry.replayCeiling))
+                case .expired(let watermark), .clockRollback(let watermark):
+                    observe(watermark); emit(.paused("This saved action cannot be submitted now."), operation: operation); return
+                }
+            }
+            try check(operation)
+            let context = operation.session
+            let authentication = APIAuthentication(trustedOrigin: context.endpoint.originURL, allowHTTPForLoopback: context.endpoint.scheme == "http") {
+                try await self.check(operation)
+                let token = try await context.token()
+                try await self.check(operation)
+                return token
+            }
+            let api = APIClient(protectedEndpoint: context.endpoint, session: environment.urlSession, authentication: authentication,
+                beforeProtectedDispatch: {
+                    try await self.check(operation)
+                    try await self.environment.afterDispatchGate()
+                }, afterReceiptEOF: environment.afterReceiptEOF, afterReceiptCompletion: environment.afterReceiptCompletion)
+            let expectedReceipt = entry.receiptID
+            let response: WalkthroughReceiptResponse
+            if let expectedReceipt { response = try await api.walkthrough(expectedReceipt) }
+            else { response = try await api.startWalkthrough(selection.request, actionKey: entry.saved.key) }
+            // No cancellation/eligibility check between complete evidence and installation/capture.
+            operation.posting = false
+            guard let fact = response.captureObservation else { throw APIError.invalidResponse }
+            if let known = entry.receiptID, known != fact.receiptID { entry.quarantined = true; throw WalkthroughReceiptError.conflictingReceipt }
+            entry.receiptID = fact.receiptID; entry.pending = fact
+            let captured: WalkthroughReceiptStatus
+            do { captured = try await store.recordReceipt(scope: selection.scope, request: selection.request, key: entry.saved.key, observation: fact) }
+            catch { captureFailure(error, entry: entry); throw error }
+            switch captured {
+            case .staleObservation:
+                entry.pending = nil // Conclusive same-ID refusal, not uncertain storage.
+                emit(.paused("The saved receipt needs a fresh observation."), operation: operation); return
+            case .recorded(let acknowledged):
+                entry.pending = nil
+                _ = try remember(acknowledged, operation: operation)
+            }
+            try check(operation)
+            if entry.saved.state == .ready, response.observation?.disposition == .ready {
+                let preview = try response.validatePresentationBinding(.init(savedReceiptID: entry.receiptID, savedGitHubID: entry.saved.githubID,
+                    currentSourceSlug: operation.source.slug, currentSourceGitHubID: operation.source.githubID))
+                emit(.ready(preview), operation: operation)
+            } else { emit(.paused("Receipt saved. Resume to check it again."), operation: operation) }
+        } catch {
+            emit(.paused(blocked ? "Walkthrough storage is unavailable. Reopen it before continuing." : "Walkthrough observation paused. Source remains available."), operation: operation)
+        }
+    }
+    func reopenExisting() async throws {
+        guard !closed, !recovering else { throw IntentFileStoreError.closed }
+        try Task.checkCancellation()
+        recovering = true; blocked = true
+        let task = Task { try await self.performReopen() }
+        recoveryTask = task
+        defer { recovering = false; recoveryTask = nil }
+        try await task.value
+    }
+    private func performReopen() async throws {
+        for operation in operations.values { retire(operation) }
+        let tasks = operations.values.compactMap(\.task)
+        for task in tasks { await task.value }
+        let previous = store; store = nil
+        try await previous?.close()
+        await environment.beforeReopenStore()
+        guard !closed else { throw IntentFileStoreError.closed }
+        let reopened = try await WalkthroughActions.openExisting(at: location, clock: environment.wall, makeKey: environment.makeKey, beforeFileOperation: environment.beforeFileOperation)
+        if closed { try await reopened.close(); throw IntentFileStoreError.closed }
+        store = reopened
+        for (action, entry) in memory {
+            guard !entry.quarantined, let fact = entry.pending else { continue }
+            let status: WalkthroughReceiptStatus
+            do { status = try await reopened.recordReceipt(scope: action.selection.scope, request: action.selection.request, key: action.key, observation: fact) }
+            catch {
+                captureFailure(error, entry: entry)
+                if entry.quarantined { continue }
+                throw error
+            }
+            switch status {
+            case .recorded(let saved): entry.saved = saved; observe(saved.wallHighWater)
+            case .staleObservation: break
+            }
+            entry.pending = nil
+        }
+        guard !closed else { throw IntentFileStoreError.closed }
+        for id in subscriptions.keys { subscriptions[id]?.requested = false }
+        blocked = false // Explicit resume is still required; reopening never dispatches.
+    }
+    func close() async throws {
+        if let closingTask { return try await closingTask.value }
+        closed = true; blocked = true
+        for operation in operations.values { retire(operation) }
+        let pendingRecovery = recoveryTask
+        let task = Task {
+            let recoveryResult = await pendingRecovery?.result
+            let tasks = self.operations.values.compactMap(\.task)
+            for task in tasks { await task.value }
+            let previous = self.store; self.store = nil
+            try await previous?.close()
+            if case .failure(let error) = recoveryResult, error as? IntentFileStoreError != .closed { throw error }
+        }
+        closingTask = task // Every caller joins physical cleanup, even a cancelled waiter.
+        try await task.value
+    }
+}

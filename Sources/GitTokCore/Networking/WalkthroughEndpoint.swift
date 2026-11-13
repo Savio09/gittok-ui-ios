@@ -8,6 +8,12 @@ struct WalkthroughEndpoint: Equatable, Sendable {
     let path: String
     let baseURL: URL
 
+    var originURL: URL {
+        var origin = URLComponents()
+        origin.scheme = scheme; origin.host = host; origin.port = port
+        return origin.url! // The same components were validated during construction.
+    }
+
     init(configuredBaseURL: URL, allowHTTPForLoopback: Bool = false) throws {
         guard let url = URLComponents(url: configuredBaseURL, resolvingAgainstBaseURL: false),
               let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
