@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Bound decoded bytes as they arrive, including error bodies and responses
@@ -5,7 +6,31 @@ import Foundation
 /// https://developer.apple.com/documentation/foundation/urlsession/asyncbytes
 // Internal limit injection lets transport tests use small real HTTP streams.
 enum BoundedResponse {
-    static func load(session: URLSession, request: URLRequest, limit: Int = 8 * 1024 * 1024) async throws -> (Data, URLResponse) {
+    /// Exact origin payload proof survives late cancellation; this does not persist or publish it.
+    static func loadReceiptCompletion(session: URLSession, request: URLRequest, limit: Int = 8 * 1024 * 1024,
+                                      afterEOF: @Sendable () -> Void = {},
+                                      afterVerifiedCompletion: @Sendable () -> Void = {}) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await readThroughEOF(session: session, request: request, limit: limit, afterEOF: afterEOF)
+        // Error statuses retain their bounded HTTP body, but can never supply receipt identity.
+        guard response.statusCode == 200 || response.statusCode == 202 else { return (data, response) }
+        // Foundation can tolerate truncated framing. Prove the exact decoded origin payload,
+        // including serialization whitespace, before extracting any ID. No cancellation check
+        // may discard a complete matching payload or replace an actual proof failure.
+        guard let proof = response.value(forHTTPHeaderField: "GitTok-Receipt-SHA256"), proof.utf8.count == 64,
+              proof.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              proof == SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() else { throw APIError.invalidResponse }
+        afterVerifiedCompletion()
+        return (data, response)
+    }
+    static func load(session: URLSession, request: URLRequest, limit: Int = 8 * 1024 * 1024,
+                     afterEOF: @Sendable () -> Void = {}) async throws -> (Data, URLResponse) {
+        let completed = try await readThroughEOF(session: session, request: request, limit: limit, afterEOF: afterEOF)
+        try Task.checkCancellation()
+        return completed
+    }
+    // Internal default-inert hook establishes the actual EOF boundary in cancellation tests.
+    private static func readThroughEOF(session: URLSession, request: URLRequest, limit: Int,
+                                       afterEOF: @Sendable () -> Void) async throws -> (Data, HTTPURLResponse) {
         guard limit > 0 else { throw APIError.invalidResponse }
         try Task.checkCancellation()
         let (bytes, response) = try await session.bytes(for: request, delegate: APIRequestDelegate())
@@ -14,7 +39,7 @@ enum BoundedResponse {
             // Cancel on every early exit, including invalid headers and limits.
             defer { bytes.task.cancel() }
             try Task.checkCancellation()
-            guard response is HTTPURLResponse, response.expectedContentLength <= Int64(limit) else {
+            guard let response = response as? HTTPURLResponse, response.expectedContentLength <= Int64(limit) else {
                 throw APIError.invalidResponse
             }
             var data = Data()
@@ -24,7 +49,7 @@ enum BoundedResponse {
                 data.append(byte)
                 if data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
             }
-            try Task.checkCancellation()
+            afterEOF()
             return (data, response)
         } onCancel: {
             bytes.task.cancel()

@@ -21,18 +21,22 @@ public protocol RepositoryAPI: Sendable {
     func feed(cursor: String?) async throws -> Feed
     func search(query: String, cursor: String?) async throws -> Feed
     func preview(_ address: RepoAddress) async throws -> RepoPreview
-    func startWalkthrough(_ address: RepoAddress) async throws -> WalkthroughJob
-    func walkthrough(_ id: String) async throws -> WalkthroughJob
 }
 extension RepositoryAPI {
     public func search(query: String, cursor: String?) async throws -> Feed { throw APIError.http(501, "Repository search is unavailable on this backend.") }
-    public func startWalkthrough(_ address: RepoAddress) async throws -> WalkthroughJob { throw APIError.http(501, "Walkthrough unavailable") }
-    public func walkthrough(_ id: String) async throws -> WalkthroughJob { throw APIError.http(501, "Walkthrough unavailable") }
 }
-public struct APIClient: RepositoryAPI, Sendable {
+/// Internal evidence boundary; callers still require durable admission and live operation fences.
+protocol ProtectedWalkthroughAPI: Sendable {
+    func startWalkthrough(_ request: WalkthroughRequest, actionKey: WalkthroughActionKey) async throws -> WalkthroughReceiptResponse
+    func walkthrough(_ receiptID: WalkthroughReceiptID) async throws -> WalkthroughReceiptResponse
+}
+public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     public let baseURL: URL
     private let session: URLSession
     private let authentication: APIAuthentication?
+    private var protectedEndpoint: WalkthroughEndpoint?
+    private var afterReceiptEOF: @Sendable () -> Void = {}
+    private var afterReceiptCompletion: @Sendable () -> Void = {}
     public init(baseURL: URL, session: URLSession? = nil, authentication: APIAuthentication? = nil) {
         self.authentication = authentication
         self.baseURL = baseURL
@@ -42,6 +46,13 @@ public struct APIClient: RepositoryAPI, Sendable {
             configuration.timeoutIntervalForResource = 30
             self.session = URLSession(configuration: configuration)
         }
+    }
+    init(protectedEndpoint: WalkthroughEndpoint, session: URLSession? = nil, authentication: APIAuthentication,
+         afterReceiptEOF: @escaping @Sendable () -> Void = {}, afterReceiptCompletion: @escaping @Sendable () -> Void = {}) {
+        self.init(baseURL: protectedEndpoint.baseURL, session: session, authentication: authentication)
+        self.protectedEndpoint = protectedEndpoint
+        self.afterReceiptEOF = afterReceiptEOF
+        self.afterReceiptCompletion = afterReceiptCompletion
     }
     public static func validatedBaseURL(_ value: String) throws -> URL {
         guard let url = SafeURL.link(value.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -68,42 +79,64 @@ public struct APIClient: RepositoryAPI, Sendable {
     public func preview(_ address: RepoAddress) async throws -> RepoPreview {
         try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("preview"))
     }
-    public func startWalkthrough(_ address: RepoAddress) async throws -> WalkthroughJob {
-        try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("walkthrough"), method: "POST", protected: true)
+    func startWalkthrough(_ request: WalkthroughRequest, actionKey: WalkthroughActionKey) async throws -> WalkthroughReceiptResponse {
+        let endpoint = try requireProtectedEndpoint()
+        let url = endpoint.baseURL.appendingPathComponent("v1/repos").appendingPathComponent(request.owner).appendingPathComponent(request.name).appendingPathComponent("walkthrough")
+        var outgoing = URLRequest(url: url)
+        outgoing.httpMethod = "POST"; outgoing.httpBody = Data("{}".utf8)
+        outgoing.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        outgoing.setValue(actionKey.rawValue, forHTTPHeaderField: "Idempotency-Key")
+        return try await receipt(outgoing, origin: .postResponse)
     }
-    public func walkthrough(_ id: String) async throws -> WalkthroughJob {
-        guard !id.isEmpty, id.utf8.count <= 200, id.unicodeScalars.allSatisfy(CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_").contains) else { throw APIError.invalidResponse }
-        return try await get(baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(id), protected: true)
+    func walkthrough(_ receiptID: WalkthroughReceiptID) async throws -> WalkthroughReceiptResponse {
+        let endpoint = try requireProtectedEndpoint()
+        let url = endpoint.baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(receiptID.rawValue)
+        return try await receipt(URLRequest(url: url), origin: .receiptGET)
     }
-    // BoundedResponse cancels streams before they exceed the decoded byte ceiling.
-    private struct ErrorBody: Decodable { let error: String }
-    private func get<T: Decodable & Sendable>(_ url: URL, method: String = "GET", protected: Bool = false) async throws -> T {
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        if method == "POST" {
-            request.httpBody = Data("{}".utf8)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
+    private func requireProtectedEndpoint() throws -> WalkthroughEndpoint {
+        guard authentication != nil else { throw APIError.authenticationRequired }
+        guard let protectedEndpoint else { throw APIError.untrustedAuthenticationOrigin }
+        return protectedEndpoint
+    }
+    private func receipt(_ outgoing: URLRequest, origin: WalkthroughReceiptOrigin) async throws -> WalkthroughReceiptResponse {
+        guard let authentication else { throw APIError.authenticationRequired }
+        var request = outgoing
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if protected, let authentication {
-            request.setValue(try await authentication.authorization(for: url), forHTTPHeaderField: "Authorization")
+        request.setValue(try await authentication.authorization(for: request.url!), forHTTPHeaderField: "Authorization")
+        try Task.checkCancellation()
+        let data: Data, response: HTTPURLResponse
+        do { (data, response) = try await BoundedResponse.loadReceiptCompletion(session: session, request: request, afterEOF: afterReceiptEOF, afterVerifiedCompletion: afterReceiptCompletion) }
+        catch {
+            if let failure = error as? APIError { throw failure }
+            throw transportError(error)
         }
+        // Verified complete payload is evidence even after cancellation. Durable handoff belongs to the owner.
+        if response.statusCode == 401 { throw APIError.authenticationRequired }
+        guard response.statusCode == 200 || response.statusCode == 202 else { throw httpError(response.statusCode, data: data) }
+        return WalkthroughReceiptDecoder.decode(data, statusCode: response.statusCode, origin: origin)
+    }
+    private struct ErrorBody: Decodable { let error: String }
+    private func get<T: Decodable & Sendable>(_ url: URL) async throws -> T {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         let data: Data, response: URLResponse
         do { (data, response) = try await BoundedResponse.load(session: session, request: request) }
-        catch {
-            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
-            if let error = error as? APIError { throw error }
-            throw APIError.transport((error as? URLError)?.code == .timedOut ? "The server took too long. Try again." : "Could not reach the backend. Check its address and that the server is running.")
-        }
+        catch { throw transportError(error) }
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
-        if protected, response.statusCode == 401 { throw APIError.authenticationRequired }
-        guard (200..<300).contains(response.statusCode) else {
-            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data).error) ?? "Request failed. Try again."
-            throw APIError.http(response.statusCode, String(message.prefix(400)))
-        }
+        guard (200..<300).contains(response.statusCode) else { throw httpError(response.statusCode, data: data) }
         do { return try Wire.decoder().decode(T.self, from: data) }
         catch { throw APIError.decoding }
+    }
+    private func transportError(_ error: Error) -> Error {
+        if Task.isCancelled || (error as? URLError)?.code == .cancelled { return CancellationError() }
+        if let error = error as? APIError { return error }
+        return APIError.transport((error as? URLError)?.code == .timedOut ? "The server took too long. Try again." : "Could not reach the backend. Check its address and that the server is running.")
+    }
+    private func httpError(_ code: Int, data: Data) -> APIError {
+        let message = (try? JSONDecoder().decode(ErrorBody.self, from: data).error) ?? "Request failed. Try again."
+        return .http(code, String(message.prefix(400)))
     }
 }

@@ -31,24 +31,11 @@ public struct WalkthroughScope: Hashable, Sendable {
                 allowHTTPForLoopback: Bool = false) throws {
         guard case let .account(instance, userID) = owner,
               Self.bounded(instance, 256), Self.bounded(userID, 256),
-              Self.bounded(deployment, 1024), Self.bounded(realm, 1024),
-              let url = URLComponents(url: configuredBaseURL, resolvingAgainstBaseURL: false),
-              let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
-              !host.isEmpty, host.utf8.count <= 253,
-              IntentEncoding.ascii(host, alphabet: IntentEncoding.alphanumeric + ".-:[]"),
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { throw WalkthroughIntentError.invalidIdentity }
-        let loopback = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
-        guard scheme == "https" || (scheme == "http" && allowHTTPForLoopback && loopback) else { throw WalkthroughIntentError.invalidIdentity }
-        let port = url.port ?? (scheme == "https" ? 443 : 80)
-        var path = url.percentEncodedPath
-        guard !path.contains("//") else { throw WalkthroughIntentError.invalidIdentity }
-        if path.hasSuffix("/") { path.removeLast() }
-        guard (1...65535).contains(port),
-              IntentEncoding.ascii(path, alphabet: IntentEncoding.alphanumeric + "/-._~"),
-              !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
-              path.utf8.count + deployment.utf8.count + realm.utf8.count <= 1024 else { throw WalkthroughIntentError.invalidIdentity }
+              Self.bounded(deployment, 1024), Self.bounded(realm, 1024) else { throw WalkthroughIntentError.invalidIdentity }
+        let endpoint = try WalkthroughEndpoint(configuredBaseURL: configuredBaseURL, allowHTTPForLoopback: allowHTTPForLoopback)
+        guard endpoint.path.utf8.count + deployment.utf8.count + realm.utf8.count <= 1024 else { throw WalkthroughIntentError.invalidIdentity }
         // Versioned structured encoding prevents ambiguous delimiter concatenation.
-        digest = IntentEncoding.digest(try IntentEncoding.encode(["walkthrough-scope-v1", instance, userID, scheme, host, String(port), path, deployment, realm]))
+        digest = IntentEncoding.digest(try IntentEncoding.encode(["walkthrough-scope-v1", instance, userID, endpoint.scheme, endpoint.host, String(endpoint.port), endpoint.path, deployment, realm]))
     }
     private static func bounded(_ value: String, _ limit: Int) -> Bool {
         !value.isEmpty && value.utf8.count <= limit && !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)

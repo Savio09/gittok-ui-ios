@@ -3,20 +3,28 @@ import XCTest
 
 private final class StubProtocol: URLProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (Int, Data)
+    enum Proof: Sendable { case automatic, missing, value(String) }
     static let lock = NSLock()
     nonisolated(unsafe) static var handlers: [String: Handler] = [:]
-    static func register(_ handler: @escaping Handler) -> URL {
+    nonisolated(unsafe) static var proofs: [String: Proof] = [:]
+    static func register(proof: Proof = .automatic, _ handler: @escaping Handler) -> URL {
         let host = "\(UUID().uuidString.lowercased()).test"
-        lock.withLock { handlers[host] = handler }
+        lock.withLock { handlers[host] = handler; proofs[host] = proof }
         return URL(string: "https://\(host)")!
     }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         do {
-            let handler = Self.lock.withLock { Self.handlers[request.url!.host!]! }
+            let (handler, proof) = Self.lock.withLock { (Self.handlers[request.url!.host!]!, Self.proofs[request.url!.host!]!) }
             let (status, data) = try handler(request)
-            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+            var headers = ["Content-Type": "application/json"]
+            switch proof {
+            case .automatic: headers["GitTok-Receipt-SHA256"] = IntentEncoding.digest(data)
+            case .missing: break
+            case .value(let value): headers["GitTok-Receipt-SHA256"] = value
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
@@ -28,6 +36,29 @@ final class NetworkingTests: XCTestCase {
     private func client(_ handler: @escaping StubProtocol.Handler) -> APIClient {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
         return APIClient(baseURL: StubProtocol.register(handler), session: URLSession(configuration: config))
+    }
+    private let key = try! WalkthroughActionKey("0123456789abcdef")
+    private func protectedClient(proof: StubProtocol.Proof = .automatic, _ handler: @escaping StubProtocol.Handler) throws -> APIClient {
+        let base = StubProtocol.register(proof: proof, handler)
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        return APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: base), session: URLSession(configuration: config),
+            authentication: APIAuthentication(trustedOrigin: base) { "fixture.token" })
+    }
+    func testBrowsingConstructionCannotDispatchPaidRequest() async throws {
+        let api = client { _ in XCTFail("browsing client dispatched paid request"); return (202, Data(#"{"id":"receipt","state":"queued"}"#.utf8)) }
+        do { _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: key); XCTFail("missing protected authority accepted") }
+        catch { XCTAssertEqual(error as? APIError, .authenticationRequired) }
+    }
+    @MainActor func testDetailLoadingUsesPublicSourceOnly() async throws {
+        let api = client { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertTrue(request.url!.path.hasSuffix("/preview"))
+            if request.httpMethod == "POST" { return (200, Data(#"{"id":"receipt","state":"failed"}"#.utf8)) }
+            return (200, Data(#"{"id":"o/r","owner":"o","name":"r","slug":"o/r","kind":"other","description":"source","github_url":"https://github.com/o/r"}"#.utf8))
+        }
+        let store = DetailStore(api: api)
+        await store.load(try RepoAddress("o/r"))
+        XCTAssertNotNil(store.preview); XCTAssertNil(store.walkthroughMessage); XCTAssertFalse(store.preparationPaused)
     }
     func testRepositorySearchEncodesQueryAndCursorAsSeparateParameters() async throws {
         let api = client { request in
@@ -88,27 +119,27 @@ final class NetworkingTests: XCTestCase {
     }
 
     func testWalkthroughStartPostsEmptyJSONAndAcceptsQueuedResponse() async throws {
-        let api = client { request in
+        let api = try protectedClient { request in
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.url?.path, "/v1/repos/o/r/walkthrough")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
-            return (202, Data(#"{"id":"job-1","state":"queued","stage":"Reading sources","poll_after_ms":700}"#.utf8))
+            return (202, Data(#"{"id":"job-1","state":"queued","stage":"reading","poll_after_ms":700}"#.utf8))
         }
-        let job = try await api.startWalkthrough(RepoAddress("o/r"))
-        XCTAssertEqual(job.id, "job-1")
-        XCTAssertEqual(job.state, "queued")
-        XCTAssertEqual(job.pollAfterMs, 700)
+        let job = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: key)
+        XCTAssertEqual(job.receiptID?.rawValue, "job-1")
+        XCTAssertEqual(job.observation?.disposition, .queued)
+        XCTAssertEqual(job.presentation?.pollAfterMilliseconds, 700)
     }
     func testWalkthroughLookupDecodesTerminalStateAndOptionalFields() async throws {
-        let api = client { request in
+        let api = try protectedClient { request in
             XCTAssertEqual(request.httpMethod, "GET")
             XCTAssertEqual(request.url?.path, "/v1/walkthroughs/job-1")
             return (200, Data(#"{"id":"job-1","state":"interrupted","poll_after_ms":0,"message":"The worker restarted."}"#.utf8))
         }
-        let job = try await api.walkthrough("job-1")
-        XCTAssertEqual(job.state, "interrupted")
-        XCTAssertNil(job.preview)
-        XCTAssertEqual(job.message, "The worker restarted.")
+        let job = try await api.walkthrough(WalkthroughReceiptID("job-1"))
+        XCTAssertEqual(job.observation?.disposition, .interrupted)
+        XCTAssertNil(job.presentation?.preview)
+        XCTAssertEqual(job.presentation?.message, "The worker restarted.")
     }
 
 }
@@ -126,10 +157,10 @@ extension NetworkingTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
         let auth = APIAuthentication(trustedOrigin: base) { "fixture.session.token" }
-        let api = APIClient(baseURL: base, session: URLSession(configuration: configuration), authentication: auth)
+        let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: base), session: URLSession(configuration: configuration), authentication: auth)
         _ = try await api.feed(cursor: nil)
-        _ = try await api.startWalkthrough(RepoAddress("o/r"))
-        _ = try await api.walkthrough("job-1")
+        _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: key)
+        _ = try await api.walkthrough(WalkthroughReceiptID("job-1"))
     }
     func testEditedBackendCannotRequestOrReceiveSessionToken() async {
         let base = StubProtocol.register { _ in XCTFail("Untrusted request dispatched"); return (500, Data()) }
@@ -139,7 +170,7 @@ extension NetworkingTests {
             XCTFail("Untrusted origin requested token"); return "fixture.session.token"
         }
         let api = APIClient(baseURL:base, session:URLSession(configuration:configuration),authentication:auth)
-        do { _ = try await api.startWalkthrough(RepoAddress("o/r")); XCTFail("Expected origin rejection") }
+        do { _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: key); XCTFail("Expected origin rejection") }
         catch { XCTAssertEqual(error as? APIError, .untrustedAuthenticationOrigin) }
     }
     func testAuthenticationOriginAndTokenBounds() async {
@@ -158,8 +189,8 @@ extension NetworkingTests {
 
 extension NetworkingTests {
     func testProtectedUnauthorizedResponseExplainsSignIn() async throws {
-        let api = client { _ in (401, Data(#"{"error":"Unauthorized"}"#.utf8)) }
-        do { _ = try await api.walkthrough("receipt"); XCTFail("Expected sign-in error") }
+        let api = try protectedClient { _ in (401, Data(#"{"error":"Unauthorized"}"#.utf8)) }
+        do { _ = try await api.walkthrough(WalkthroughReceiptID("receipt")); XCTFail("Expected sign-in error") }
         catch { XCTAssertEqual(error as? APIError, .authenticationRequired) }
     }
     func testTrustedOriginComparesSchemeHostAndEffectivePort() async throws {
@@ -173,5 +204,183 @@ extension NetworkingTests {
         let local = APIAuthentication(trustedOrigin: URL(string: "http://127.0.0.1:8080")!, allowHTTPForLoopback: true) { "fixture.token" }
         let localToken = try await local.authorization(for: URL(string: "http://127.0.0.1:8080/v1/walkthroughs/x")!)
         XCTAssertEqual(localToken, "Bearer fixture.token")
+    }
+}
+
+private actor TokenGate {
+    private var continuation: CheckedContinuation<String?, Never>?
+    func token() async -> String? { await withCheckedContinuation { continuation = $0 } }
+    func waitUntilRequested() async { while continuation == nil { await Task.yield() } }
+    func resume() { continuation?.resume(returning: "fixture.token"); continuation = nil }
+}
+extension NetworkingTests {
+    private static func requestBody(_ request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open(); defer { stream.close() }
+        var result = Data(), buffer = [UInt8](repeating: 0, count: 128)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { return result }
+            result.append(contentsOf: buffer.prefix(count))
+        }
+    }
+    func testConfiguredPrefixExactKeyBodyAndReceiptGETHasNoKey() async throws {
+        let base = StubProtocol.register { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/json")
+            if request.httpMethod == "POST" {
+                XCTAssertEqual(request.url?.path, "/configured/api/v1/repos/o/r/walkthrough")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Idempotency-Key"), "0123456789abcdef")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture.token")
+                XCTAssertEqual(Self.requestBody(request), Data("{}".utf8))
+            } else if request.url!.path.hasSuffix("/feed") {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "Idempotency-Key"))
+                return (200, Data(#"{"items":[]}"#.utf8))
+            } else {
+                XCTAssertEqual(request.url?.path, "/configured/api/v1/walkthroughs/receipt")
+                XCTAssertNil(request.value(forHTTPHeaderField: "Idempotency-Key"))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture.token")
+            }
+            return (200, Data(#"{"id":"receipt","state":"queued"}"#.utf8))
+        }
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        let api: any ProtectedWalkthroughAPI = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: base.appendingPathComponent("configured/api/")),
+            session: URLSession(configuration: config), authentication: APIAuthentication(trustedOrigin: base) { "fixture.token" })
+        for _ in 0..<2 { _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("O/R")), actionKey: key) }
+        let receipt = try await api.walkthrough(WalkthroughReceiptID("receipt"))
+        XCTAssertEqual(receipt.origin, .receiptGET)
+        _ = try await (api as! APIClient).feed(cursor: nil)
+    }
+    func testBrowsingConstructorWithMatchingAuthStillCannotAuthorizePaidRequests() async throws {
+        let base = StubProtocol.register { request in
+            XCTAssertEqual(request.url?.path, "/configured/api/v1/feed")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization")); XCTAssertNil(request.value(forHTTPHeaderField: "Idempotency-Key"))
+            return (200, Data(#"{"items":[]}"#.utf8))
+        }
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        let api = APIClient(baseURL: base.appendingPathComponent("configured/api"), session: URLSession(configuration: config),
+            authentication: APIAuthentication(trustedOrigin: base) { XCTFail("browsing requested token"); return "fixture.token" })
+        _ = try await api.feed(cursor: nil)
+        do { _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: key); XCTFail("browsing paid POST") }
+        catch { XCTAssertEqual(error as? APIError, .untrustedAuthenticationOrigin) }
+        do { _ = try await api.walkthrough(WalkthroughReceiptID("receipt")); XCTFail("browsing protected GET") }
+        catch { XCTAssertEqual(error as? APIError, .untrustedAuthenticationOrigin) }
+    }
+    func testProtectedOriginAndKeyRefuseBeforeTokenOrNetwork() async throws {
+        let base = StubProtocol.register { _ in XCTFail("invalid authority dispatched"); return (500, Data()) }
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        let endpoint = try WalkthroughEndpoint(configuredBaseURL: base)
+        for origin in [nil, URL(string: "https://different.test")] as [URL?] {
+            let api = APIClient(protectedEndpoint: endpoint, session: URLSession(configuration: config),
+                authentication: APIAuthentication(trustedOrigin: origin) { XCTFail("invalid origin requested token"); return "fixture.token" })
+            do { _ = try await api.walkthrough(WalkthroughReceiptID("receipt")); XCTFail("invalid origin accepted") }
+            catch { XCTAssertEqual(error as? APIError, .untrustedAuthenticationOrigin) }
+        }
+        let api = APIClient(protectedEndpoint: endpoint, session: URLSession(configuration: config),
+            authentication: APIAuthentication(trustedOrigin: base) { XCTFail("invalid key requested token"); return "fixture.token" })
+        do { _ = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: WalkthroughActionKey("short")); XCTFail("invalid key accepted") }
+        catch { XCTAssertEqual(error as? WalkthroughIntentError, .invalidIdentity) }
+    }
+    func testCancellationBeforeAndDuringTokenAcquisitionNeverDispatches() async throws {
+        let base = StubProtocol.register { _ in XCTFail("canceled token dispatched"); return (500, Data()) }
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        let endpoint = try WalkthroughEndpoint(configuredBaseURL: base)
+        let before = APIClient(protectedEndpoint: endpoint, session: URLSession(configuration: config),
+            authentication: APIAuthentication(trustedOrigin: base) { XCTFail("canceled operation requested token"); return "fixture.token" })
+        let canceled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await before.walkthrough(WalkthroughReceiptID("receipt"))
+        }
+        do { _ = try await canceled.value; XCTFail("pre-token cancellation ignored") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        let gate = TokenGate()
+        let during = APIClient(protectedEndpoint: endpoint, session: URLSession(configuration: config),
+            authentication: APIAuthentication(trustedOrigin: base) { await gate.token() })
+        let acquiring = Task { try await during.walkthrough(WalkthroughReceiptID("receipt")) }
+        await gate.waitUntilRequested(); acquiring.cancel(); await gate.resume()
+        do { _ = try await acquiring.value; XCTFail("post-token cancellation ignored") }
+        catch { XCTAssertTrue(error is CancellationError) }
+    }
+    func testOnly200And202ProduceReceiptEvidence() async throws {
+        for code in [200, 202, 201, 204, 206, 300, 400, 401, 404, 429, 500] {
+            let api = try protectedClient { _ in (code, Data(#"{"id":"receipt","state":"queued","error":"refused"}"#.utf8)) }
+            do {
+                let result = try await api.walkthrough(WalkthroughReceiptID("receipt"))
+                XCTAssertTrue([200, 202].contains(code)); XCTAssertEqual(result.receiptID?.rawValue, "receipt")
+            } catch {
+                XCTAssertFalse([200, 202].contains(code))
+                if code == 401 { XCTAssertEqual(error as? APIError, .authenticationRequired) }
+                else { guard case .http(let actual, _) = error as? APIError else { return XCTFail("wrong HTTP failure: \(error)") }; XCTAssertEqual(actual, code) }
+            }
+        }
+    }
+    func testReceiptDecoderEvidenceIsReturnedWithoutDTOConversion() async throws {
+        for code in [200, 202] {
+            for body in [#"{"id":"receipt","state":42}"#, #"{"id":"receipt","state":"ready","github_id":42,"preview":17}"#, #"{"id":"receipt","state":"new_state"}"#, "{"] {
+                let api = try protectedClient { _ in (code, Data(body.utf8)) }
+                let result = try await api.walkthrough(WalkthroughReceiptID("receipt"))
+                if body == "{" { XCTAssertNil(result.receiptID); XCTAssertNotNil(result.documentFailure) }
+                else {
+                    XCTAssertEqual(result.receiptID?.rawValue, "receipt"); XCTAssertNotNil(result.captureObservation)
+                    if body.contains("preview") {
+                        XCTAssertEqual(result.observation?.githubID, 42); XCTAssertEqual(result.observation?.disposition, .ready)
+                        XCTAssertNil(result.metadataFailure); XCTAssertNotNil(result.presentationFailure)
+                    } else if body.contains("new_state") { XCTAssertEqual(result.observation?.disposition, .unknownWireState) }
+                    else { XCTAssertEqual(result.captureObservation?.disposition, .identityOnly); XCTAssertNotNil(result.metadataFailure) }
+                }
+            }
+        }
+    }
+    func testReadyEvidenceRetainsExistingSlugAndNumericBindingChecks() throws {
+        for (slug, sourceID, previewID, accepted): (String, Int64?, Int64?, Bool) in [
+            ("new-owner/new-name", 42, 42, true), ("other/repo", 42, 42, false),
+            ("new-owner/new-name", 42, 43, false), ("new-owner/new-name", nil, 42, true), ("new-owner/new-name", 42, nil, true)
+        ] {
+            var preview: [String: Any] = ["id": slug, "owner": String(slug.split(separator: "/")[0]), "name": String(slug.split(separator: "/")[1]), "slug": slug, "kind": "other", "description": "source", "github_url": "https://github.com/" + slug, "presentation": "walkthrough"]
+            if let previewID { preview["github_id"] = previewID }
+            let data = try JSONSerialization.data(withJSONObject: ["id": "receipt", "state": "ready", "preview": preview])
+            let receipt = WalkthroughReceiptDecoder.decode(data, statusCode: 200, origin: .receiptGET)
+            let binding = WalkthroughReceiptBinding(savedReceiptID: nil, savedGitHubID: nil, currentSourceSlug: "new-owner/new-name", currentSourceGitHubID: sourceID)
+            if accepted { XCTAssertNoThrow(try receipt.validatePresentationBinding(binding)) }
+            else { XCTAssertThrowsError(try receipt.validatePresentationBinding(binding)) }
+        }
+    }
+}
+
+extension NetworkingTests {
+    func testProtectedReceiptProofRefusesBeforeDecoder() async throws {
+        let body = Data(#"{"id":"receipt","state":"queued"}"#.utf8), valid = IntentEncoding.digest(Data(#"{"id":"receipt","state":"queued"}"#.utf8))
+        let proofs: [StubProtocol.Proof] = [.missing, .value(""), .value(String(valid.dropLast())), .value(valid.uppercased()),
+            .value(String(repeating: "0", count: 64)), .value("g" + String(valid.dropFirst())), .value(valid + "," + valid),
+            .value(String(valid.prefix(32)) + " " + String(valid.suffix(32)))]
+        for proof in proofs {
+            let api = try protectedClient(proof: proof) { _ in (200, body) }
+            do { _ = try await api.walkthrough(WalkthroughReceiptID("receipt")); XCTFail("unproven receipt became evidence") }
+            catch { XCTAssertEqual(error as? APIError, .invalidResponse) }
+        }
+    }
+    func testProofFailureAfterEOFCancellationRemainsActualRefusal() async throws {
+        let base = StubProtocol.register(proof: .missing) { _ in (202, Data(#"{"id":"receipt","state":"queued"}"#.utf8)) }
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
+        let api = APIClient(protectedEndpoint: try WalkthroughEndpoint(configuredBaseURL: base), session: URLSession(configuration: config),
+            authentication: APIAuthentication(trustedOrigin: base) { "fixture.token" }, afterReceiptEOF: { withUnsafeCurrentTask { $0?.cancel() } })
+        let operation = Task { try await api.walkthrough(WalkthroughReceiptID("receipt")) }
+        do { _ = try await operation.value; XCTFail("missing proof became receipt") }
+        catch { XCTAssertEqual(error as? APIError, .invalidResponse) }
+    }
+}
+
+extension NetworkingTests {
+    func testProofIncludesSerializedWhitespaceRatherThanDecodedDTO() async throws {
+        let json = Data(#"{"id":"receipt","state":"queued"}"#.utf8)
+        var withNewline = json; withNewline.append(10)
+        let encoded = withNewline
+        let mismatched = try protectedClient(proof: .value(IntentEncoding.digest(json))) { _ in (200, encoded) }
+        do { _ = try await mismatched.walkthrough(WalkthroughReceiptID("receipt")); XCTFail("whitespace omitted from proof") }
+        catch { XCTAssertEqual(error as? APIError, .invalidResponse) }
+        let matching = try protectedClient { _ in (202, encoded) }
+        let response = try await matching.walkthrough(WalkthroughReceiptID("receipt"))
+        XCTAssertEqual(response.receiptID?.rawValue, "receipt")
     }
 }
