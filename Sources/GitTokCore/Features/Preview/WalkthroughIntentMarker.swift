@@ -2,7 +2,7 @@ import Foundation
 
 enum IntentFileStoreError: Error, Equatable {
     case uninitialized, alreadyInitialized, busy, invalidFiles, invalidEncoding
-    case inconsistent, pendingRecovery, unavailable, closed
+    case inconsistent, pendingRecovery, unavailable, closed, blocked
 }
 
 /// The marker inode is stable: replacing it would release the store's lock identity.

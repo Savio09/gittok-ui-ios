@@ -24,12 +24,17 @@ enum IntentFileOperation: CaseIterable {
     case renameSnapshot, snapshotPrivacy, snapshotFileSync, snapshotDirectorySync, snapshotFullSync, closeSnapshot
     case committedWrite, committedTruncate, committedFileSync, committedDirectorySync, committedFullSync, finalValidation
 }
+enum IntentConfirmationOperation: CaseIterable {
+    case snapshotFileSync, storeSync, supportSync, librarySync, snapshotFullSync, closeSnapshot
+    case markerFileSync, markerDirectorySync, markerFullSync, finalValidation
+}
 enum IntentFileLookup {
     case libraryOpen, libraryStat, supportOpen, supportStat, storeOpen, storeStat
     case markerOpen, markerStat, snapshotOpen, snapshotStat, temporaryStat
 }
 struct IntentFileHooks {
     var before: (IntentFileOperation) throws -> Void = { _ in }
+    var beforeConfirmation: (IntentConfirmationOperation) throws -> Void = { _ in }
     var lookupFailure: (IntentFileLookup) -> Int32? = { _ in nil }
 }
 
@@ -42,9 +47,21 @@ struct StoredWalkthroughIntent {
 /// Synchronous, non-Sendable resource. A future actor will be its sole owner.
 final class IntentFileStore {
     private let directories: IntentStoreDirectories
+    private let hooks: IntentFileHooks
     private var markerFD: Int32
-    private init(directories: IntentStoreDirectories, markerFD: Int32) {
-        self.directories = directories; self.markerFD = markerFD
+    private var blocked = false
+    private struct PairIdentity: Equatable {
+        let markerBytes: Data, snapshotBytes: Data
+        let device: dev_t, inode: ino_t
+    }
+    private struct Baseline {
+        let snapshotFD: Int32
+        let snapshot: IntentSnapshot
+        let identity: PairIdentity
+    }
+    private var acknowledged: PairIdentity?
+    private init(directories: IntentStoreDirectories, markerFD: Int32, hooks: IntentFileHooks) {
+        self.directories = directories; self.markerFD = markerFD; self.hooks = hooks
     }
     deinit { if markerFD >= 0 { _ = Darwin.close(markerFD) } }
 
@@ -52,7 +69,6 @@ final class IntentFileStore {
                                 hooks: IntentFileHooks = IntentFileHooks()) throws -> IntentFileStore {
         try Task.checkCancellation()
         let bytes = try IntentSnapshotCodec.encode(IntentSnapshot(storeID: storeID, now: now))
-        let snapshot = try IntentSnapshotCodec.decode(bytes)
         let directories = try IntentStoreDirectories(location, create: true, hooks: hooks)
         guard try directories.entries().isEmpty else {
             let existing = try openExisting(at: location, hooks: hooks)
@@ -60,44 +76,12 @@ final class IntentFileStore {
             throw IntentFileStoreError.alreadyInitialized
         }
         try hooks.before(.createMarker)
+        try Task.checkCancellation()
         let fd = openat(directories.store, "transaction.json", O_RDWR | O_CREAT | O_EXCL | O_EXLOCK | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw errno == EEXIST ? IntentFileStoreError.alreadyInitialized : .unavailable }
-        let store = IntentFileStore(directories: directories, markerFD: fd)
+        let store = IntentFileStore(directories: directories, markerFD: fd, hooks: hooks)
         // No store escapes on failure; deinit closes descriptors without removing artifacts.
-        guard try directories.entries() == ["transaction.json"] else { throw IntentFileStoreError.inconsistent }
-        try hooks.before(.markerPrivacy)
-        try store.privacy(fd: directories.store, name: nil, apply: true)
-        try store.privacy(fd: fd, name: "transaction.json", apply: true)
-        var marker = IntentTransactionMarker(schema: 1, storeID: snapshot.storeID, transactionID: UUID().uuidString,
-                                             sequence: 0, checksum: snapshot.checksum!, phase: .pending)
-        try store.write(try marker.encoded(), to: fd, writeStep: .pendingWrite, truncateStep: .pendingTruncate, hooks: hooks)
-        try store.sync(fd, fileStep: .pendingFileSync, directoryStep: .pendingStoreSync, fullStep: .pendingFullSync,
-                       initializeAncestors: true, hooks: hooks)
-        try hooks.before(.createTemporary)
-        var temporary = openat(directories.store, "snapshot.pending", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard temporary >= 0 else { throw IntentFileStoreError.unavailable }
-        defer { if temporary >= 0 { _ = Darwin.close(temporary) } }
-        try hooks.before(.temporaryPrivacy)
-        try store.privacy(fd: temporary, name: "snapshot.pending", apply: true)
-        try store.write(bytes, to: temporary, writeStep: .temporaryWrite, truncateStep: .temporaryTruncate, hooks: hooks)
-        try store.sync(temporary, fileStep: .temporaryFileSync, directoryStep: .temporaryDirectorySync, fullStep: .temporaryFullSync, hooks: hooks)
-        try directories.verifyFile(fd, name: "transaction.json")
-        try directories.verifyFile(temporary, name: "snapshot.pending")
-        guard try directories.entries() == ["transaction.json", "snapshot.pending"] else { throw IntentFileStoreError.inconsistent }
-        try hooks.before(.renameSnapshot)
-        guard renameat(directories.store, "snapshot.pending", directories.store, "snapshot.json") == 0 else { throw IntentFileStoreError.unavailable }
-        try hooks.before(.snapshotPrivacy)
-        try store.privacy(fd: temporary, name: "snapshot.json", apply: true)
-        try store.sync(temporary, fileStep: .snapshotFileSync, directoryStep: .snapshotDirectorySync, fullStep: .snapshotFullSync, hooks: hooks)
-        try hooks.before(.closeSnapshot)
-        let published = temporary; temporary = -1
-        guard Darwin.close(published) == 0 else { throw IntentFileStoreError.unavailable }
-        marker.phase = .committed
-        try store.write(try marker.encoded(), to: fd, writeStep: .committedWrite, truncateStep: .committedTruncate, hooks: hooks)
-        try store.privacy(fd: fd, name: "transaction.json", apply: false)
-        try store.sync(fd, fileStep: .committedFileSync, directoryStep: .committedDirectorySync, fullStep: .committedFullSync, hooks: hooks)
-        try hooks.before(.finalValidation)
-        _ = try store.readSnapshot()
+        try store.commit(bytes, replacing: nil)
         return store
     }
     static func openExisting(at location: IntentStoreLocation, hooks: IntentFileHooks = IntentFileHooks()) throws -> IntentFileStore {
@@ -105,9 +89,22 @@ final class IntentFileStore {
         let entries = try directories.entries()
         guard !entries.isEmpty else { throw IntentFileStoreError.uninitialized }
         guard entries.contains("transaction.json") else { throw IntentFileStoreError.inconsistent }
-        let store = IntentFileStore(directories: directories, markerFD: try directories.openFile("transaction.json", locked: true))
-        _ = try store.readSnapshot()
+        let store = IntentFileStore(directories: directories, markerFD: try directories.openFile("transaction.json", locked: true), hooks: hooks)
+        try store.confirmOpen()
         return store
+    }
+    func prepare(scope: WalkthroughScope, request: WalkthroughRequest, now: Int64,
+                 makeKey: () throws -> WalkthroughActionKey) throws -> StoredWalkthroughIntent {
+        try requireUsable()
+        let baseline = try readBaseline()
+        defer { _ = Darwin.close(baseline.snapshotFD) }
+        try requireAcknowledged(baseline)
+        if let selected = try selection(in: baseline.snapshot, scope: scope, request: request) { return selected }
+        let candidate = try baseline.snapshot.preparing(scope: scope, request: request, key: makeKey(), now: now)
+        let bytes = try IntentSnapshotCodec.encode(candidate)
+        let selected = try selection(in: candidate, scope: scope, request: request)!
+        try commit(bytes, replacing: baseline)
+        return selected
     }
     func close() throws {
         guard markerFD >= 0 else { return }
@@ -117,12 +114,112 @@ final class IntentFileStore {
         guard markerClosed else { throw IntentFileStoreError.unavailable }
     }
     func readCurrent(scope: WalkthroughScope, request: WalkthroughRequest) throws -> StoredWalkthroughIntent? {
-        let snapshot = try readSnapshot()
+        try requireUsable()
+        let baseline = try readBaseline()
+        defer { _ = Darwin.close(baseline.snapshotFD) }
+        try requireAcknowledged(baseline)
+        return try selection(in: baseline.snapshot, scope: scope, request: request)
+    }
+    private func requireUsable() throws {
+        guard markerFD >= 0 else { throw IntentFileStoreError.closed }
+        guard !blocked else { throw IntentFileStoreError.blocked }
+    }
+    private func requireAcknowledged(_ baseline: Baseline) throws {
+        guard baseline.identity == acknowledged else { throw IntentFileStoreError.inconsistent }
+    }
+    private func selection(in snapshot: IntentSnapshot, scope: WalkthroughScope, request: WalkthroughRequest) throws -> StoredWalkthroughIntent? {
         guard let row = snapshot.records.first(where: { $0.current && $0.scope == scope.digest && $0.owner == request.owner && $0.name == request.name }) else { return nil }
         return try StoredWalkthroughIntent(key: WalkthroughActionKey(row.key), phase: row.phase,
                                            receiptID: row.receiptID.map(WalkthroughReceiptID.init))
     }
-    private func readSnapshot() throws -> IntentSnapshot {
+    private func confirmOpen() throws {
+        let baseline = try readBaseline()
+        var fd = baseline.snapshotFD
+        defer { if fd >= 0 { _ = Darwin.close(fd) } }
+        try hooks.beforeConfirmation(.snapshotFileSync); try status { fsync(fd) }
+        try hooks.beforeConfirmation(.storeSync); try status { fsync(directories.store) }
+        try hooks.beforeConfirmation(.supportSync); try status { fsync(directories.support) }
+        try hooks.beforeConfirmation(.librarySync); try status { fsync(directories.library) }
+        try hooks.beforeConfirmation(.snapshotFullSync); try status { fcntl(fd, F_FULLFSYNC) }
+        try hooks.beforeConfirmation(.closeSnapshot)
+        let closing = fd; fd = -1
+        guard Darwin.close(closing) == 0 else { throw IntentFileStoreError.unavailable }
+        try hooks.beforeConfirmation(.markerFileSync); try status { fsync(markerFD) }
+        try hooks.beforeConfirmation(.markerDirectorySync); try status { fsync(directories.store) }
+        try hooks.beforeConfirmation(.markerFullSync); try status { fcntl(markerFD, F_FULLFSYNC) }
+        try hooks.beforeConfirmation(.finalValidation)
+        let confirmed = try readBaseline()
+        defer { _ = Darwin.close(confirmed.snapshotFD) }
+        guard confirmed.identity == baseline.identity else { throw IntentFileStoreError.inconsistent }
+        acknowledged = confirmed.identity
+    }
+    /// Only empty initialization and typed prepare construct candidates for this publisher.
+    private func commit(_ bytes: Data, replacing baseline: Baseline?) throws {
+        let snapshot = try IntentSnapshotCodec.decode(bytes)
+        if let baseline {
+            try requireUsable()
+            try directories.verifyFile(baseline.snapshotFD, name: "snapshot.json")
+            let current = try readBaseline()
+            defer { _ = Darwin.close(current.snapshotFD) }
+            try requireAcknowledged(current)
+            guard current.identity == baseline.identity else { throw IntentFileStoreError.inconsistent }
+        } else {
+            guard try directories.entries() == ["transaction.json"] else { throw IntentFileStoreError.inconsistent }
+            try directories.verifyFile(markerFD, name: "transaction.json")
+        }
+        var marker = IntentTransactionMarker(schema: 1, storeID: snapshot.storeID, transactionID: UUID().uuidString,
+                                             sequence: snapshot.sequence, checksum: snapshot.checksum!, phase: .pending)
+        let pendingBytes = try marker.encoded()
+        // Initialization already mutated by creating its marker; only prepare can still cancel.
+        if baseline != nil { try Task.checkCancellation() }
+        // Never clear uncertainty from read-back. Only completed barriers can unblock this owner.
+        blocked = true
+        try hooks.before(.markerPrivacy)
+        try privacy(fd: directories.store, name: nil, apply: baseline == nil)
+        try privacy(fd: markerFD, name: "transaction.json", apply: baseline == nil)
+        try write(pendingBytes, to: markerFD, writeStep: .pendingWrite, truncateStep: .pendingTruncate, hooks: hooks)
+        try sync(markerFD, fileStep: .pendingFileSync, directoryStep: .pendingStoreSync, fullStep: .pendingFullSync,
+                 initializeAncestors: baseline == nil, hooks: hooks)
+        try hooks.before(.createTemporary)
+        var temporary = openat(directories.store, "snapshot.pending", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard temporary >= 0 else { throw IntentFileStoreError.unavailable }
+        defer { if temporary >= 0 { _ = Darwin.close(temporary) } }
+        try hooks.before(.temporaryPrivacy)
+        try privacy(fd: temporary, name: "snapshot.pending", apply: true)
+        try write(bytes, to: temporary, writeStep: .temporaryWrite, truncateStep: .temporaryTruncate, hooks: hooks)
+        try sync(temporary, fileStep: .temporaryFileSync, directoryStep: .temporaryDirectorySync, fullStep: .temporaryFullSync, hooks: hooks)
+        try directories.verifyFile(markerFD, name: "transaction.json")
+        try directories.verifyFile(temporary, name: "snapshot.pending")
+        let expected: Set<String> = baseline == nil ? ["transaction.json", "snapshot.pending"] : ["transaction.json", "snapshot.pending", "snapshot.json"]
+        guard try directories.entries() == expected,
+              try read(markerFD, name: "transaction.json", limit: IntentTransactionMarker.maximumBytes) == pendingBytes else { throw IntentFileStoreError.inconsistent }
+        if let baseline {
+            guard try read(baseline.snapshotFD, name: "snapshot.json", limit: IntentSnapshotCodec.maximumBytes) == baseline.identity.snapshotBytes else { throw IntentFileStoreError.inconsistent }
+        }
+        try hooks.before(.renameSnapshot)
+        guard renameat(directories.store, "snapshot.pending", directories.store, "snapshot.json") == 0 else { throw IntentFileStoreError.unavailable }
+        try hooks.before(.snapshotPrivacy)
+        try privacy(fd: temporary, name: "snapshot.json", apply: true)
+        try sync(temporary, fileStep: .snapshotFileSync, directoryStep: .snapshotDirectorySync, fullStep: .snapshotFullSync, hooks: hooks)
+        try hooks.before(.closeSnapshot)
+        let publishedIdentity = try IntentStoreDirectories.information(temporary)
+        let published = temporary; temporary = -1
+        guard Darwin.close(published) == 0 else { throw IntentFileStoreError.unavailable }
+        marker.phase = .committed
+        let committedBytes = try marker.encoded()
+        try write(committedBytes, to: markerFD, writeStep: .committedWrite, truncateStep: .committedTruncate, hooks: hooks)
+        try privacy(fd: markerFD, name: "transaction.json", apply: false)
+        try sync(markerFD, fileStep: .committedFileSync, directoryStep: .committedDirectorySync, fullStep: .committedFullSync, hooks: hooks)
+        try hooks.before(.finalValidation)
+        let committed = try readBaseline()
+        defer { _ = Darwin.close(committed.snapshotFD) }
+        guard committed.identity.snapshotBytes == bytes, committed.identity.markerBytes == committedBytes,
+              committed.identity.device == publishedIdentity.st_dev, committed.identity.inode == publishedIdentity.st_ino else { throw IntentFileStoreError.inconsistent }
+        acknowledged = committed.identity
+        blocked = false
+    }
+    /// Caller owns the returned snapshot descriptor, including on validation-only reads.
+    private func readBaseline() throws -> Baseline {
         guard markerFD >= 0 else { throw IntentFileStoreError.closed }
         let entries = try directories.entries()
         try privacy(fd: directories.store, name: nil, apply: false)
@@ -131,14 +228,17 @@ final class IntentFileStore {
         let marker = try IntentTransactionMarker.decode(markerBytes)
         guard marker.phase == .committed, !entries.contains("snapshot.pending") else { throw IntentFileStoreError.pendingRecovery }
         let fd = try directories.openFile("snapshot.json")
-        defer { _ = Darwin.close(fd) }
-        try privacy(fd: fd, name: "snapshot.json", apply: false)
-        let snapshot: IntentSnapshot
-        do { snapshot = try IntentSnapshotCodec.decode(read(fd, name: "snapshot.json", limit: IntentSnapshotCodec.maximumBytes)) }
-        catch let error as IntentFileStoreError { throw error }
-        catch { throw IntentFileStoreError.invalidEncoding }
-        guard marker.matches(snapshot), try read(markerFD, name: "transaction.json", limit: IntentTransactionMarker.maximumBytes) == markerBytes else { throw IntentFileStoreError.inconsistent }
-        return snapshot
+        do {
+            try privacy(fd: fd, name: "snapshot.json", apply: false)
+            let snapshotBytes = try read(fd, name: "snapshot.json", limit: IntentSnapshotCodec.maximumBytes)
+            let snapshot: IntentSnapshot
+            do { snapshot = try IntentSnapshotCodec.decode(snapshotBytes) }
+            catch { throw IntentFileStoreError.invalidEncoding }
+            guard marker.matches(snapshot), try read(markerFD, name: "transaction.json", limit: IntentTransactionMarker.maximumBytes) == markerBytes else { throw IntentFileStoreError.inconsistent }
+            let info = try IntentStoreDirectories.information(fd)
+            return Baseline(snapshotFD: fd, snapshot: snapshot,
+                            identity: PairIdentity(markerBytes: markerBytes, snapshotBytes: snapshotBytes, device: info.st_dev, inode: info.st_ino))
+        } catch { _ = Darwin.close(fd); throw error }
     }
     private func read(_ fd: Int32, name: String, limit: Int) throws -> Data {
         try directories.verifyFile(fd, name: name)
