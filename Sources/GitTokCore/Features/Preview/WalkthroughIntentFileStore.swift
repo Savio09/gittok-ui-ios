@@ -38,10 +38,29 @@ struct IntentFileHooks {
     var lookupFailure: (IntentFileLookup) -> Int32? = { _ in nil }
 }
 
+/// Validated storage facts, never dispatch or presentation authorization.
 struct StoredWalkthroughIntent: Sendable {
+    let scope: WalkthroughScope
+    let request: WalkthroughRequest
     let key: WalkthroughActionKey
     let phase: WalkthroughActionPhase
     let receiptID: WalkthroughReceiptID?
+    let state: WalkthroughActionState?
+    let githubID: UInt64?
+    let replayUntil: Int64
+    let wallHighWater: Int64
+
+    init(row: IntentRecord, scope: WalkthroughScope, request: WalkthroughRequest, wallHighWater: Int64) throws {
+        guard row.scope == scope.digest, row.owner == request.owner, row.name == request.name else {
+            throw WalkthroughReceiptError.invalidBinding
+        }
+        try row.validate(snapshotSequence: row.sequence, wallHighWater: wallHighWater)
+        self.scope = scope; self.request = request
+        key = try WalkthroughActionKey(row.key); phase = row.phase
+        receiptID = try row.receiptID.map(WalkthroughReceiptID.init)
+        state = row.state; githubID = row.githubID
+        replayUntil = row.replayUntil; self.wallHighWater = wallHighWater
+    }
 }
 
 /// Synchronous, non-Sendable resource. A future actor will be its sole owner.
@@ -150,8 +169,7 @@ final class IntentFileStore {
     }
     private func selection(in snapshot: IntentSnapshot, scope: WalkthroughScope, request: WalkthroughRequest) throws -> StoredWalkthroughIntent? {
         guard let row = snapshot.records.first(where: { $0.current && $0.scope == scope.digest && $0.owner == request.owner && $0.name == request.name }) else { return nil }
-        return try StoredWalkthroughIntent(key: WalkthroughActionKey(row.key), phase: row.phase,
-                                           receiptID: row.receiptID.map(WalkthroughReceiptID.init))
+        return try StoredWalkthroughIntent(row: row, scope: scope, request: request, wallHighWater: snapshot.wallHighWater)
     }
     private func confirmOpen() throws {
         let baseline = try readBaseline()

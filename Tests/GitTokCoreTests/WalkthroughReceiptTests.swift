@@ -9,6 +9,7 @@ final class WalkthroughReceiptTests: XCTestCase {
     private let key = try! WalkthroughActionKey("0123456789abcdef")
     private let receiptID = try! WalkthroughReceiptID("receipt_A")
     private let dispositions: [(WalkthroughReceiptDisposition, WalkthroughActionState?)] = [
+        (.probe, .probe), (.publishing, .publishing), (.expired, .expired), (.cancelled, .cancelled),
         (.queued, .queued), (.reading, .reading), (.writing, .writing), (.reviewing, .reviewing),
         (.ready, .ready), (.failed, .failed), (.interrupted, .interrupted), (.concreteUnavailable, .unavailable),
         (.transientUnavailable, nil), (.unknownWireState, .unknown)
@@ -118,7 +119,7 @@ final class WalkthroughReceiptTests: XCTestCase {
     }
 
     func testCancelledLateCaptureKeepsOriginalScopeAndActualStorageOutcome() async throws {
-        for timing in ["entry", "clock", "markerPrivacy", "pendingTruncate", "finalValidation", "io"] {
+        for (timing, identityOnly) in ["entry", "clock", "markerPrivacy", "pendingTruncate", "finalValidation", "io"].flatMap({ timing in [false, true].map { (timing, $0) } }) {
             let location = try seed()
             let otherScope = try WalkthroughScope(owner: .account(instance: "example", userID: "other"), configuredBaseURL: URL(string: "https://example.com")!, deployment: "d", realm: "r")
             let otherKey = try WalkthroughActionKey("another-valid-key")
@@ -133,7 +134,7 @@ final class WalkthroughReceiptTests: XCTestCase {
                 }
                 if timing == "io", step == .pendingTruncate { throw IntentFileStoreError.unavailable }
             })
-            let scope = scope, request = request, key = key, fact = try observation(.reading, origin: .postResponse)
+            let scope = scope, request = request, key = key, fact = try identityOnly ? WalkthroughReceiptObservation(identityOnly: receiptID, origin: .postResponse) : observation(.reading, origin: .postResponse)
             let operation = Task { @MainActor in
                 if timing == "entry" { withUnsafeCurrentTask { $0?.cancel() } }
                 return try await owner.recordReceipt(scope: scope, request: request, key: key, observation: fact)
@@ -148,8 +149,11 @@ final class WalkthroughReceiptTests: XCTestCase {
                 XCTAssertEqual(error as? IntentFileStoreError, .unavailable)
             }
             if timing == "io" {
-                do { _ = try await owner.recordReceipt(scope: scope, request: request, key: key, observation: fact); XCTFail("failed owner reused") }
-                catch { XCTAssertEqual(error as? IntentFileStoreError, .blocked) }
+                let retry = Task { try await owner.recordReceipt(scope: scope, request: request, key: key, observation: fact) }
+                switch await retry.result {
+                case .success: XCTFail("failed owner reused")
+                case .failure(let error): XCTAssertEqual(error as? IntentFileStoreError, .blocked)
+                }
             } else {
                 let saved = try IntentSnapshotCodec.decode(bytes(location))
                 XCTAssertEqual(saved.records[0].receiptID, receiptID.rawValue)
@@ -186,12 +190,12 @@ final class WalkthroughReceiptTests: XCTestCase {
         }
     }
     func testKnownTerminalMatrixNeverRestartsAndUnavailableIsExplicit() throws {
-        for state in [WalkthroughActionState.ready, .failed, .interrupted, .unavailable] {
+        for state in [WalkthroughActionState.ready, .failed, .interrupted, .unavailable, .expired, .cancelled] {
             for (disposition, mappedState) in dispositions {
                 let original = try fixture(state: state)
                 let fact = try observation(disposition, reason: "observed", retryUntil: 10, githubID: 42)
                 if let incoming = mappedState, !incoming.isPending, incoming != .unknown,
-                   incoming != state, !(state == .ready && disposition == .concreteUnavailable) {
+                   incoming != state, !(state == .ready && [.concreteUnavailable, .expired].contains(disposition)) {
                     assertError(WalkthroughReceiptError.conflictingState,
                         try original.recordingReceipt(scope: scope, request: request, key: key, observation: fact, now: 101))
                 } else {
@@ -201,7 +205,7 @@ final class WalkthroughReceiptTests: XCTestCase {
                         XCTAssertNil(transition.candidate)
                     } else {
                         let next = try XCTUnwrap(transition.candidate)
-                        let expected: WalkthroughActionState = state == .ready && disposition == .concreteUnavailable ? .unavailable : state
+                        let expected: WalkthroughActionState = state == .ready && [.concreteUnavailable, .expired].contains(disposition) ? mappedState! : state
                         XCTAssertEqual(next.records[0].state, expected, "\(state):\(disposition)")
                         XCTAssertEqual(next.records[0].phase, .terminal)
                     }
@@ -324,10 +328,12 @@ final class WalkthroughReceiptTests: XCTestCase {
 
     func testEveryFirstReceiptAndRevocationFaultPreservesIdentityOrRefusesReopen() throws {
         let points = IntentFileOperation.allCases.filter { ![.createMarker, .pendingSupportSync, .pendingLibrarySync].contains($0) }
-        for revocation in [false, true] {
+        for scenario in ["first", "revocation", "identity", "expiry"] {
+            let revocation = ["revocation", "expiry"].contains(scenario)
             for failure in points {
                 let location = try seed(state: revocation ? .ready : nil)
-                let fact = try observation(revocation ? .concreteUnavailable : .ready, reason: "observed", retryUntil: 1, githubID: 42)
+                let finalState: WalkthroughActionState = scenario == "identity" ? .unknown : (scenario == "expiry" ? .expired : (revocation ? .unavailable : .ready))
+                let fact = try scenario == "identity" ? WalkthroughReceiptObservation(identityOnly: receiptID, origin: .postResponse) : observation(scenario == "expiry" ? .expired : (revocation ? .concreteUnavailable : .ready), reason: "observed", retryUntil: 1, githubID: 42)
                 var reached = false
                 let owner = try IntentFileStore.openExisting(at: location, hooks: IntentFileHooks(before: { step in
                     if step == failure { reached = true; throw IntentFileStoreError.unavailable }
@@ -350,7 +356,7 @@ final class WalkthroughReceiptTests: XCTestCase {
                     XCTAssertEqual(before?.receiptID, revocation || committed ? receiptID : nil)
                     if committed {
                         let snapshot = try IntentSnapshotCodec.decode(retained)
-                        XCTAssertEqual(snapshot.records[0].state, revocation ? .unavailable : .ready)
+                        XCTAssertEqual(snapshot.records[0].state, finalState)
                     }
                     let result = try recorded(reopened.recordReceipt(scope: scope, request: request, key: key, observation: fact, now: 101))
                     XCTAssertEqual(result.key, key); XCTAssertEqual(result.receiptID, receiptID)

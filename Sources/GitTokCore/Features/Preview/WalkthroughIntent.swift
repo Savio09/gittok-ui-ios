@@ -74,8 +74,8 @@ struct WalkthroughReason: Equatable, Sendable {
 
 enum WalkthroughActionPhase: String, Codable, Sendable { case prepared, possiblySubmitted, receipt, terminal }
 enum WalkthroughActionState: String, Codable, CaseIterable, Sendable {
-    case queued, reading, writing, reviewing, ready, failed, interrupted, unavailable, unknown
-    var isPending: Bool { [.queued, .reading, .writing, .reviewing].contains(self) }
+    case probe, queued, reading, writing, reviewing, publishing, ready, failed, interrupted, unavailable, expired, cancelled, unknown
+    var isPending: Bool { [.probe, .queued, .reading, .writing, .reviewing, .publishing].contains(self) }
 }
 
 enum IntentEncoding {

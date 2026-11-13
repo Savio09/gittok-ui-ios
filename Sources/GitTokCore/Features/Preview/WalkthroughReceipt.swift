@@ -7,20 +7,24 @@ enum WalkthroughReceiptOrigin: Sendable { case postResponse, receiptGET }
 
 /// A later reviewed wire mapper must distinguish durable invalidation from transient visibility failure.
 enum WalkthroughReceiptDisposition: Sendable, CaseIterable {
-    case queued, reading, writing, reviewing, ready, failed, interrupted
-    case concreteUnavailable, transientUnavailable, unknownWireState
+    case probe, queued, reading, writing, reviewing, publishing, ready, failed, interrupted, expired, cancelled
+    case concreteUnavailable, transientUnavailable, unknownWireState, identityOnly
 
     var storedState: WalkthroughActionState? {
         switch self {
+        case .probe: .probe
         case .queued: .queued
         case .reading: .reading
         case .writing: .writing
         case .reviewing: .reviewing
+        case .publishing: .publishing
         case .ready: .ready
         case .failed: .failed
         case .interrupted: .interrupted
+        case .expired: .expired
+        case .cancelled: .cancelled
         case .concreteUnavailable: .unavailable
-        case .transientUnavailable: nil
+        case .transientUnavailable, .identityOnly: nil
         case .unknownWireState: .unknown
         }
     }
@@ -33,9 +37,14 @@ struct WalkthroughReceiptObservation: Sendable {
     let retryUntil: Int64?
     let githubID: UInt64?
 
+    init(identityOnly receiptID: WalkthroughReceiptID, origin: WalkthroughReceiptOrigin) {
+        self.receiptID = receiptID; self.origin = origin; self.disposition = .identityOnly
+        self.reason = nil; self.retryUntil = nil; self.githubID = nil
+    }
+
     init(receiptID: WalkthroughReceiptID, origin: WalkthroughReceiptOrigin, disposition: WalkthroughReceiptDisposition,
          reason: String? = nil, retryUntil: Int64? = nil, githubID: UInt64? = nil) throws {
-        guard githubID == nil || (githubID! > 0 && githubID! <= UInt64(Int64.max)) else { throw WalkthroughIntentError.invalidIdentity }
+        guard disposition != .identityOnly, githubID == nil || (githubID! > 0 && githubID! <= UInt64(Int64.max)) else { throw WalkthroughIntentError.invalidIdentity }
         self.receiptID = receiptID; self.origin = origin; self.disposition = disposition
         self.reason = try reason.map(WalkthroughReason.init); self.retryUntil = retryUntil; self.githubID = githubID
     }
@@ -78,23 +87,26 @@ extension IntentSnapshot {
                     return IntentReceiptTransition(candidate: nil, status: .staleObservation)
                 } else if incoming == .unknown {
                     // Withhold presentation, but do not erase a known terminal disposition.
-                } else if row.state == .ready, incoming == .unavailable {
-                    updated.state = .unavailable
+                } else if row.state == .ready, incoming == .unavailable || incoming == .expired {
+                    updated.state = incoming
                 } else { throw WalkthroughReceiptError.conflictingState }
             } else {
                 updated.state = incoming
                 updated.phase = incoming.isPending ? .receipt : .terminal
             }
         }
-        // A transient visibility failure preserves saved state, including durable ready.
-        updated.reasonCode = observation.reason?.rawValue
-        updated.githubID = row.githubID ?? observation.githubID
-        if let retry = observation.retryUntil {
-            updated.serverRetryUntil = min(row.serverRetryUntil ?? retry, retry)
-            updated.replayUntil = min(row.replayUntil, updated.serverRetryUntil!)
+        // Identity-only capture cannot overwrite receipt metadata with absence.
+        // A transient visibility observation still follows normal metadata semantics.
+        if observation.disposition != .identityOnly {
+            updated.reasonCode = observation.reason?.rawValue
+            updated.githubID = row.githubID ?? observation.githubID
+            if let retry = observation.retryUntil {
+                updated.serverRetryUntil = min(row.serverRetryUntil ?? retry, retry)
+                updated.replayUntil = min(row.replayUntil, updated.serverRetryUntil!)
+            }
         }
         let observed = max(wallHighWater, now)
-        let status = WalkthroughReceiptStatus.recorded(StoredWalkthroughIntent(key: key, phase: updated.phase, receiptID: observation.receiptID))
+        let status = WalkthroughReceiptStatus.recorded(try StoredWalkthroughIntent(row: updated, scope: scope, request: request, wallHighWater: observed))
         let rowChanged = try IntentEncoding.encode(row) != IntentEncoding.encode(updated)
         guard rowChanged || observed != wallHighWater else { return IntentReceiptTransition(candidate: nil, status: status) }
         let (next, overflow) = sequence.addingReportingOverflow(1)

@@ -131,7 +131,7 @@ enum IntentSnapshotCodec {
             var result = row
             result.sequence = .max; result.createdAt = .min; result.replayUntil = .min
             result.phase = .possiblySubmitted; result.receiptID = String(repeating: "R", count: 200)
-            result.state = .unavailable; result.reasonCode = String(repeating: "\u{0000}", count: 128)
+            result.state = WalkthroughActionState.allCases.max { $0.rawValue.utf8.count < $1.rawValue.utf8.count }; result.reasonCode = String(repeating: "\u{0000}", count: 128)
             result.serverRetryUntil = .min; result.githubID = .max; result.current = false
             return result
         }
