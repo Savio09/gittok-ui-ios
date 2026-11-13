@@ -106,6 +106,17 @@ final class IntentFileStore {
         try commit(bytes, replacing: baseline)
         return selected
     }
+    func prepareSubmission(scope: WalkthroughScope, request: WalkthroughRequest, key: WalkthroughActionKey,
+                           now: Int64) throws -> WalkthroughSubmissionStatus {
+        try requireUsable()
+        try Task.checkCancellation()
+        let baseline = try readBaseline()
+        defer { _ = Darwin.close(baseline.snapshotFD) }
+        try requireAcknowledged(baseline)
+        let transition = try baseline.snapshot.preparingSubmission(scope: scope, request: request, key: key, now: now)
+        if let candidate = transition.candidate { try commit(IntentSnapshotCodec.encode(candidate), replacing: baseline) }
+        return transition.status
+    }
     func close() throws {
         guard markerFD >= 0 else { return }
         let fd = markerFD; markerFD = -1

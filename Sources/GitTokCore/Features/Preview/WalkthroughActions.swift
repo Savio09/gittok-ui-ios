@@ -49,6 +49,12 @@ actor WalkthroughActions {
         // No suspension between selection and commit; the next caller sees this outcome.
         return try store.prepare(scope: scope, request: request, now: clock(), makeKey: makeKey)
     }
+    func prepareSubmission(scope: WalkthroughScope, request: WalkthroughRequest,
+                           key: WalkthroughActionKey) throws -> WalkthroughSubmissionStatus {
+        try Task.checkCancellation()
+        let store = try requireStore()
+        return try store.prepareSubmission(scope: scope, request: request, key: key, now: clock())
+    }
     func close() throws {
         guard let store else { return }
         self.store = nil // Permanent even when descriptor close throws. Cancellation cannot skip cleanup.
