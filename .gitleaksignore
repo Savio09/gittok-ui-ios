@@ -1,0 +1,7 @@
+# Verified synthetic fixture values only; exact historical finding fingerprints.
+# These entries do not suppress a file, rule, or finding in a future commit.
+28d10229fe0037b95d69c3b862b6eab6f1450f48:Tests/GitTokCoreTests/WalkthroughSubmissionTests.swift:generic-api-key:116
+47cbe526ba0fcd23fddf90ec21eb52b13d762d2c:Tests/GitTokCoreTests/WalkthroughEndpointTests.swift:generic-api-key:11
+47cbe526ba0fcd23fddf90ec21eb52b13d762d2c:Tests/GitTokCoreTests/WalkthroughEndpointTests.swift:generic-api-key:14
+47cbe526ba0fcd23fddf90ec21eb52b13d762d2c:Tests/GitTokCoreTests/WalkthroughEndpointTests.swift:generic-api-key:8
+47cbe526ba0fcd23fddf90ec21eb52b13d762d2c:Tests/GitTokCoreTests/WalkthroughEndpointTests.swift:generic-api-key:9
