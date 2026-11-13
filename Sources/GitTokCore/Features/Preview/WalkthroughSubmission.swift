@@ -13,7 +13,9 @@ struct RecordedWalkthroughSubmission: Sendable, Equatable {
 }
 enum WalkthroughSubmissionStatus: Sendable, Equatable {
     case recorded(RecordedWalkthroughSubmission)
-    case expired, clockRollback
+    // Refusals expose the checked baseline/committed watermark, not dispatch permission.
+    case expired(wallHighWater: Int64)
+    case clockRollback(wallHighWater: Int64)
 }
 
 /// Only the file adapter consumes candidates; actor callers receive the status after acknowledgement.
@@ -38,9 +40,9 @@ extension IntentSnapshot {
         let status: WalkthroughSubmissionStatus
         if observed >= row.replayUntil {
             phase = row.phase // Expiry does not resolve an unknown outcome or create a terminal receipt.
-            status = .expired
+            status = .expired(wallHighWater: observed)
         } else if now < wallHighWater {
-            return IntentSubmissionTransition(candidate: nil, status: .clockRollback)
+            return IntentSubmissionTransition(candidate: nil, status: .clockRollback(wallHighWater: wallHighWater))
         } else {
             phase = .possiblySubmitted
             status = .recorded(try RecordedWalkthroughSubmission(

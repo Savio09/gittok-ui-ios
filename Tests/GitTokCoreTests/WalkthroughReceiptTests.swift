@@ -269,7 +269,7 @@ final class WalkthroughReceiptTests: XCTestCase {
     func testReceiptSurvivesExpiryAndRollbackWhileRetryCeilingOnlyShortens() throws {
         let location = try seed(), original = try IntentSnapshotCodec.decode(bytes(location)), deadline = original.records[0].replayUntil
         let owner = try IntentFileStore.openExisting(at: location)
-        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: deadline), .expired)
+        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: deadline), .expired(wallHighWater: deadline))
         _ = try recorded(owner.recordReceipt(scope: scope, request: request, key: key, observation: observation(.reading, reason: "pending", retryUntil: deadline - 1), now: 99))
         _ = try recorded(owner.recordReceipt(scope: scope, request: request, key: key, observation: observation(.reviewing), now: 98))
         var snapshot = try IntentSnapshotCodec.decode(bytes(location))

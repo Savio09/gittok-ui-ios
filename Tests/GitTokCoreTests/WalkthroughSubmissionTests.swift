@@ -40,6 +40,83 @@ final class WalkthroughSubmissionTests: XCTestCase {
                                                     file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertThrowsError(try action(), file: file, line: line) { XCTAssertEqual($0 as? E, expected, file: file, line: line) }
     }
+    private func refusalHighWater(_ status: WalkthroughSubmissionStatus) -> Int64? {
+        switch status {
+        case let .expired(watermark), let .clockRollback(watermark): watermark
+        case .recorded: nil
+        }
+    }
+    func testActorRefusalsReturnAcknowledgedHighWaterIncludingExpiredNoOpAfterReopen() async throws {
+        let location = try seed(), original = try bytes(location), marker = try bytes(location, "transaction.json")
+        let rollback = try await WalkthroughActions.openExisting(at: location, clock: { 99 })
+        let refused = try await rollback.prepareSubmission(scope: scope, request: request, key: key)
+        XCTAssertEqual(refusalHighWater(refused), 100)
+        XCTAssertEqual(try bytes(location), original); XCTAssertEqual(try bytes(location, "transaction.json"), marker)
+        try await rollback.close()
+
+        let observed = try IntentSnapshotCodec.decode(original).records[0].replayUntil + 7
+        let expiring = try await WalkthroughActions.openExisting(at: location, clock: { observed })
+        let expired = try await expiring.prepareSubmission(scope: scope, request: request, key: key)
+        XCTAssertEqual(refusalHighWater(expired), observed)
+        let acknowledged = try bytes(location), committed = try bytes(location, "transaction.json")
+        XCTAssertEqual(try IntentSnapshotCodec.decode(acknowledged).wallHighWater, observed)
+        try await expiring.close()
+
+        let reopened = try await WalkthroughActions.openExisting(at: location, clock: { 99 }, beforeFileOperation: { _ in XCTFail("expired no-op mutated") })
+        let stillExpired = try await reopened.prepareSubmission(scope: scope, request: request, key: key)
+        XCTAssertEqual(refusalHighWater(stillExpired), observed)
+        XCTAssertEqual(try bytes(location), acknowledged); XCTAssertEqual(try bytes(location, "transaction.json"), committed)
+        try await reopened.close()
+    }
+    func testActorFailedExpiryBarriersReturnNoAcknowledgement() async throws {
+        for failure in [IntentFileOperation.pendingFileSync, .committedFullSync] {
+            let location = try seed(), old = try IntentSnapshotCodec.decode(bytes(location)), observed = old.records[0].replayUntil + 7
+            let owner = try await WalkthroughActions.openExisting(at: location, clock: { observed }, beforeFileOperation: { point in
+                if point == failure { throw IntentFileStoreError.unavailable }
+            })
+            var acknowledgement: WalkthroughSubmissionStatus?
+            do { acknowledgement = try await owner.prepareSubmission(scope: scope, request: request, key: key); XCTFail("failed durability acknowledged") }
+            catch { XCTAssertEqual(error as? IntentFileStoreError, .unavailable) }
+            XCTAssertNil(acknowledgement)
+            do { _ = try await owner.readCurrent(scope: scope, request: request); XCTFail("uncertain owner remained usable") }
+            catch { XCTAssertEqual(error as? IntentFileStoreError, .blocked) }
+            try await owner.close()
+            if failure == .pendingFileSync {
+                assertError(IntentFileStoreError.pendingRecovery, try IntentFileStore.openExisting(at: location))
+            } else {
+                let reopened = try await WalkthroughActions.openExisting(at: location, clock: { 99 })
+                let acknowledged = try await reopened.prepareSubmission(scope: scope, request: request, key: key)
+                XCTAssertEqual(refusalHighWater(acknowledged), observed)
+                try await reopened.close()
+            }
+        }
+    }
+    func testActorExpiryFinalValidationCancellationKeepsAcknowledgedWatermark() async throws {
+        let location = try seed(), observed = try IntentSnapshotCodec.decode(bytes(location)).records[0].replayUntil + 7
+        let owner = try await WalkthroughActions.openExisting(at: location, clock: { observed }, beforeFileOperation: { point in
+            if point == .finalValidation { withUnsafeCurrentTask { $0?.cancel() } }
+        })
+        let scope = scope, request = request, key = key
+        let task = Task {
+            let acknowledged = try await owner.prepareSubmission(scope: scope, request: request, key: key)
+            XCTAssertTrue(Task.isCancelled)
+            return acknowledged
+        }
+        let result = try await task.value
+        XCTAssertEqual(refusalHighWater(result), observed)
+        XCTAssertEqual(try IntentSnapshotCodec.decode(bytes(location)).wallHighWater, observed)
+        try await owner.close()
+    }
+    func testHighWaterStatusDoesNotChangeCanonicalExpirySnapshot() throws {
+        let original = try IntentSnapshot(storeID: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, now: 100)
+            .preparing(scope: scope, request: request, key: key, now: 100)
+        let transition = try original.preparingSubmission(scope: scope, request: request, key: key, now: original.records[0].replayUntil + 7)
+        let encoded = try IntentSnapshotCodec.encode(XCTUnwrap(transition.candidate))
+        // Exact bytes captured from the pre-change reducer, including its checksum.
+        let originalBytes = Data(#"{"checksum":"d6a14b5fe6d6d464be0759b22cf4ffbcaa2121cb871e15575b882dea844bbe43","records":[{"createdAt":100,"current":true,"githubID":null,"key":"0123456789abcdef","name":"repo","owner":"owner","phase":"prepared","reasonCode":null,"receiptID":null,"replayUntil":604800100,"requestVersion":1,"scope":"6f5dc74c4856246a3aac90492641343f53dcdf3c401fb5373643c8565da42734","sequence":1,"serverRetryUntil":null,"state":null}],"schema":1,"sequence":2,"storeID":"00000000-0000-0000-0000-000000000001","wallHighWater":604800107}"#.utf8)
+        XCTAssertEqual(encoded, originalBytes)
+        XCTAssertEqual(try IntentSnapshotCodec.encode(IntentSnapshotCodec.decode(encoded)), encoded)
+    }
     func testPureTransitionPreservesAdmissionIdentityAndOtherRows() throws {
         let otherRequest = try WalkthroughRequest(RepoAddress("owner/other")), otherKey = try WalkthroughActionKey("another-valid-key")
         let original = try fixture().preparing(scope: scope, request: otherRequest, key: otherKey, now: 101)
@@ -55,20 +132,20 @@ final class WalkthroughSubmissionTests: XCTestCase {
         let sameTime = try candidate.preparingSubmission(scope: scope, request: request, key: key, now: 102)
         XCTAssertNil(sameTime.candidate); XCTAssertEqual(sameTime.status, transition.status)
         let rollback = try candidate.preparingSubmission(scope: scope, request: request, key: key, now: 101)
-        XCTAssertNil(rollback.candidate); XCTAssertEqual(rollback.status, .clockRollback)
+        XCTAssertNil(rollback.candidate); XCTAssertEqual(rollback.status, .clockRollback(wallHighWater: 102))
     }
     func testExpiredObservationIsDurableAndCannotReviveAfterRollbackAndReopen() throws {
         let location = try seed(), original = try IntentSnapshotCodec.decode(bytes(location)), deadline = original.records[0].replayUntil
         let owner = try IntentFileStore.openExisting(at: location)
-        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: deadline), .expired)
+        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: deadline), .expired(wallHighWater: deadline))
         let expiredBytes = try bytes(location), expired = try IntentSnapshotCodec.decode(expiredBytes)
         XCTAssertEqual(expired.wallHighWater, deadline); XCTAssertEqual(expired.sequence, original.sequence + 1)
         XCTAssertEqual(try IntentEncoding.encode(expired.records), try IntentEncoding.encode(original.records))
-        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: 100), .expired)
+        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: 100), .expired(wallHighWater: deadline))
         XCTAssertEqual(try bytes(location), expiredBytes)
         try owner.close()
         let reopened = try IntentFileStore.openExisting(at: location)
-        XCTAssertEqual(try reopened.prepareSubmission(scope: scope, request: request, key: key, now: 99), .expired)
+        XCTAssertEqual(try reopened.prepareSubmission(scope: scope, request: request, key: key, now: 99), .expired(wallHighWater: deadline))
         XCTAssertEqual(try bytes(location), expiredBytes)
         XCTAssertEqual(try reopened.readCurrent(scope: scope, request: request)?.key, key)
         try reopened.close()
@@ -135,7 +212,7 @@ final class WalkthroughSubmissionTests: XCTestCase {
         XCTAssertEqual(submitted.records.count, 128); XCTAssertEqual(submitted.sequence, 129)
         var restored = submitted.records; restored[0].phase = .prepared
         XCTAssertEqual(try IntentEncoding.encode(restored), try IntentEncoding.encode(full.records))
-        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: .max), .expired)
+        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: .max), .expired(wallHighWater: .max))
         let expired = try IntentSnapshotCodec.decode(bytes(location))
         XCTAssertEqual(expired.wallHighWater, .max); XCTAssertEqual(expired.sequence, 130)
         XCTAssertEqual(try IntentEncoding.encode(expired.records), try IntentEncoding.encode(submitted.records))
@@ -151,7 +228,7 @@ final class WalkthroughSubmissionTests: XCTestCase {
         let owner = try IntentFileStore.openExisting(at: location)
         guard case .recorded = try owner.prepareSubmission(scope: other, request: request, key: otherKey, now: deadline + 1) else { return XCTFail("other scope not recorded") }
         let watermarkBytes = try bytes(location), marker = try bytes(location, "transaction.json")
-        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: 100), .expired)
+        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: 100), .expired(wallHighWater: deadline + 1))
         XCTAssertEqual(try bytes(location), watermarkBytes); XCTAssertEqual(try bytes(location, "transaction.json"), marker)
         XCTAssertEqual(try IntentEncoding.encode(IntentSnapshotCodec.decode(watermarkBytes).records[0]), try IntentEncoding.encode(initial.records[0]))
         try owner.close()
@@ -161,7 +238,7 @@ final class WalkthroughSubmissionTests: XCTestCase {
         let first = try owner.prepareSubmission(scope: scope, request: request, key: key, now: 101)
         let original = try bytes(location), marker = try bytes(location, "transaction.json")
         XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: 101), first)
-        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: 100), .clockRollback)
+        XCTAssertEqual(try owner.prepareSubmission(scope: scope, request: request, key: key, now: 100), .clockRollback(wallHighWater: 101))
         XCTAssertEqual(try bytes(location), original); XCTAssertEqual(try bytes(location, "transaction.json"), marker)
         guard case let .recorded(replay) = try owner.prepareSubmission(scope: scope, request: request, key: key, now: 102) else { return XCTFail("not recorded") }
         let later = try IntentSnapshotCodec.decode(bytes(location)), earlier = try IntentSnapshotCodec.decode(original)
@@ -199,7 +276,7 @@ final class WalkthroughSubmissionTests: XCTestCase {
                         guard case let .recorded(saved) = try reopened.prepareSubmission(scope: scope, request: request, key: key, now: 100) else { return XCTFail("old baseline cannot record original key") }
                         XCTAssertEqual(saved.key, key)
                     } else if expiry {
-                        XCTAssertEqual(try reopened.prepareSubmission(scope: scope, request: request, key: key, now: 99), .expired)
+                        XCTAssertEqual(try reopened.prepareSubmission(scope: scope, request: request, key: key, now: 99), .expired(wallHighWater: now))
                     } else {
                         guard case let .recorded(saved) = try reopened.prepareSubmission(scope: scope, request: request, key: key, now: now) else { return XCTFail("lost ack key not recorded") }
                         XCTAssertEqual(saved.key, key)
@@ -251,7 +328,7 @@ final class WalkthroughSubmissionTests: XCTestCase {
                 switch await operation.result {
                 case let .success(status):
                     XCTAssertEqual(timing, "after")
-                    if expiry { XCTAssertEqual(status, .expired) }
+                    if expiry { XCTAssertEqual(status, .expired(wallHighWater: now)) }
                     else if case let .recorded(saved) = status { XCTAssertEqual(saved.key, key) }
                     else { XCTFail("missing recorded status") }
                 case let .failure(error):
@@ -270,7 +347,7 @@ final class WalkthroughSubmissionTests: XCTestCase {
                 if timing == "after" {
                     let reopened = try IntentFileStore.openExisting(at: location)
                     let status = try reopened.prepareSubmission(scope: scope, request: request, key: key, now: expiry ? 99 : now)
-                    if expiry { XCTAssertEqual(status, .expired) }
+                    if expiry { XCTAssertEqual(status, .expired(wallHighWater: now)) }
                     else if case let .recorded(saved) = status { XCTAssertEqual(saved.key, key) }
                     else { XCTFail("saved status lost") }
                     try reopened.close()
