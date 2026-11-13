@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-struct IntentStoreLocation {
+struct IntentStoreLocation: Sendable {
     let trustedLibrary: URL
     let directoryName: String
     var supportURL: URL { trustedLibrary.appendingPathComponent("Application Support", isDirectory: true) }
@@ -38,7 +38,7 @@ struct IntentFileHooks {
     var lookupFailure: (IntentFileLookup) -> Int32? = { _ in nil }
 }
 
-struct StoredWalkthroughIntent {
+struct StoredWalkthroughIntent: Sendable {
     let key: WalkthroughActionKey
     let phase: WalkthroughActionPhase
     let receiptID: WalkthroughReceiptID?

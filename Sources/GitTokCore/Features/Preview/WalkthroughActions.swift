@@ -1,0 +1,67 @@
+import Foundation
+
+/// Storage ownership only. A saved action is not authorization to dispatch a request.
+actor WalkthroughActions {
+    typealias Clock = @Sendable () throws -> Int64
+    typealias KeyFactory = @Sendable () throws -> WalkthroughActionKey
+    typealias FileOperationHook = @Sendable (IntentFileOperation) throws -> Void
+
+    private let clock: Clock
+    private let makeKey: KeyFactory
+    private let beforeFileOperation: FileOperationHook
+    private var started = false
+    private var store: IntentFileStore?
+
+    private init(clock: @escaping Clock, makeKey: @escaping KeyFactory, beforeFileOperation: @escaping FileOperationHook) {
+        self.clock = clock; self.makeKey = makeKey; self.beforeFileOperation = beforeFileOperation
+    }
+    static func initializeEmpty(at location: IntentStoreLocation, clock: @escaping Clock = wallTimeMilliseconds,
+                                makeKey: @escaping KeyFactory = { try WalkthroughActionKey(UUID().uuidString) },
+                                beforeFileOperation: @escaping FileOperationHook = { _ in }) async throws -> WalkthroughActions {
+        let owner = WalkthroughActions(clock: clock, makeKey: makeKey, beforeFileOperation: beforeFileOperation)
+        try await owner.start(at: location, initialize: true)
+        return owner
+    }
+    static func openExisting(at location: IntentStoreLocation, clock: @escaping Clock = wallTimeMilliseconds,
+                             makeKey: @escaping KeyFactory = { try WalkthroughActionKey(UUID().uuidString) },
+                             beforeFileOperation: @escaping FileOperationHook = { _ in }) async throws -> WalkthroughActions {
+        let owner = WalkthroughActions(clock: clock, makeKey: makeKey, beforeFileOperation: beforeFileOperation)
+        try await owner.start(at: location, initialize: false)
+        return owner
+    }
+    private func start(at location: IntentStoreLocation, initialize: Bool) throws {
+        guard !started else { throw IntentFileStoreError.closed }
+        started = true
+        try Task.checkCancellation()
+        // Construct descriptor ownership and non-Sendable hooks only inside this actor.
+        let hooks = IntentFileHooks(before: beforeFileOperation)
+        store = try initialize ? IntentFileStore.initializeEmpty(at: location, now: clock(), hooks: hooks)
+                               : IntentFileStore.openExisting(at: location, hooks: hooks)
+    }
+    func readCurrent(scope: WalkthroughScope, request: WalkthroughRequest) throws -> StoredWalkthroughIntent? {
+        try Task.checkCancellation()
+        return try requireStore().readCurrent(scope: scope, request: request)
+    }
+    func prepare(scope: WalkthroughScope, request: WalkthroughRequest) throws -> StoredWalkthroughIntent {
+        try Task.checkCancellation()
+        let store = try requireStore()
+        if let selected = try store.readCurrent(scope: scope, request: request) { return selected }
+        // No suspension between selection and commit; the next caller sees this outcome.
+        return try store.prepare(scope: scope, request: request, now: clock(), makeKey: makeKey)
+    }
+    func close() throws {
+        guard let store else { return }
+        self.store = nil // Permanent even when descriptor close throws. Cancellation cannot skip cleanup.
+        try store.close()
+    }
+    private func requireStore() throws -> IntentFileStore {
+        guard let store else { throw IntentFileStoreError.closed }
+        return store
+    }
+    private static func wallTimeMilliseconds() throws -> Int64 {
+        guard let value = Int64(exactly: (Date().timeIntervalSince1970 * 1000).rounded(.towardZero)) else {
+            throw WalkthroughIntentError.arithmeticOverflow
+        }
+        return value
+    }
+}
