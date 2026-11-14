@@ -82,7 +82,7 @@ final class WalkthroughReceiptWireTests: XCTestCase {
             XCTAssertNil(decode(job(",\"github_id\":\(number)")).observation, number)
         }
         for (number, expected) in [("-9223372036854775808", 250), ("9223372036854775807", 5000), ("-0", 250), ("1234", 1234), ("null", 1000)] {
-            XCTAssertEqual(decode(job(",\"poll_after_ms\":\(number)")).presentation?.pollAfterMilliseconds, expected)
+            XCTAssertEqual(try decode(job(",\"poll_after_ms\":\(number)")).polling?.get(), expected)
         }
         for number in ["9223372036854775808", "-9223372036854775809", "250.0", "1e3", "true", #""250""#] {
             let result = decode(job(",\"poll_after_ms\":\(number)"))

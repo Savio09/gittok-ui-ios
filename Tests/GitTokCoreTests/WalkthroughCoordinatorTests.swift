@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import GitTokCore
 
-private final class CoordinatorHTTP: URLProtocol, @unchecked Sendable {
+final class CoordinatorHTTP: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
     nonisolated(unsafe) static var handlers: [String: @Sendable (URLRequest) throws -> Data] = [:]
     static func register(_ handler: @escaping @Sendable (URLRequest) throws -> Data) -> URL {
@@ -22,46 +22,46 @@ private final class CoordinatorHTTP: URLProtocol, @unchecked Sendable {
     }
     override func stopLoading() {}
 }
-private final class CoordinatorBox<Value>: @unchecked Sendable {
+final class CoordinatorBox<Value>: @unchecked Sendable {
     private let lock = NSLock(); private var stored: Value
     init(_ value: Value) { stored = value }
     func read() -> Value { lock.withLock { stored } }
     func change(_ body: (inout Value) -> Void) { lock.withLock { body(&stored) } }
 }
-private actor CoordinatorGate {
+actor CoordinatorGate {
     private var released = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
     func wait() async { if !released { await withCheckedContinuation { waiting.append($0) } } }
     func release() { released = true; let all = waiting; waiting = []; for waiter in all { waiter.resume() } }
 }
 @MainActor final class WalkthroughCoordinatorTests: XCTestCase {
-    private let key = try! WalkthroughActionKey("0123456789abcdef")
-    private let request = try! WalkthroughRequest(RepoAddress("o/r"))
-    private func location() throws -> IntentStoreLocation {
+    let key = try! WalkthroughActionKey("0123456789abcdef")
+    let request = try! WalkthroughRequest(RepoAddress("o/r"))
+    func location() throws -> IntentStoreLocation {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coordinator-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         addTeardownBlock { try FileManager.default.removeItem(at: root) }
         return try IntentStoreLocation(trustedLibrary: root, directoryName: "actions")
     }
-    private func source(_ slug: String = "o/r") throws -> RepoPreview {
+    func source(_ slug: String = "o/r") throws -> RepoPreview {
         let parts = slug.split(separator: "/")
         return try Wire.decoder().decode(RepoPreview.self, from: Data("{\"id\":\"\(slug)\",\"owner\":\"\(parts[0])\",\"name\":\"\(parts[1])\",\"slug\":\"\(slug)\",\"kind\":\"other\",\"description\":\"source\",\"github_url\":\"https://github.com/\(slug)\",\"github_id\":42}".utf8))
     }
-    private func environment() -> WalkthroughResolverEnvironment {
+    func environment() -> WalkthroughResolverEnvironment {
         let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [CoordinatorHTTP.self]
         let key = key
         return WalkthroughResolverEnvironment(wall: { 100 }, monotonic: { 0 }, makeKey: { key }, urlSession: URLSession(configuration: configuration))
     }
-    private func session(_ url: URL, token: @escaping @Sendable () async throws -> String? = { "fixture.token" }) throws -> WalkthroughResolverSession {
+    func session(_ url: URL, token: @escaping @Sendable () async throws -> String? = { "fixture.token" }) throws -> WalkthroughResolverSession {
         try WalkthroughResolverSession(owner: .account(instance: "instance", userID: "user"), sessionID: "session", endpoint: WalkthroughEndpoint(configuredBaseURL: url), deployment: "d", realm: "r", token: token)
     }
-    private func route(_ session: WalkthroughResolverSession) -> WalkthroughRoute { WalkthroughRoute(scope: session.scope, request: request) }
-    private func snapshot(_ location: IntentStoreLocation) throws -> IntentSnapshot {
+    func route(_ session: WalkthroughResolverSession) -> WalkthroughRoute { WalkthroughRoute(scope: session.scope, request: request) }
+    func snapshot(_ location: IntentStoreLocation) throws -> IntentSnapshot {
         try IntentSnapshotCodec.decode(Data(contentsOf: location.storeURL.appendingPathComponent("snapshot.json")))
     }
     func testSimultaneousSubscribersAdmitOneKeyAndPauseAfterOnePost() async throws {
         let requests = CoordinatorBox<[URLRequest]>([])
-        let url = CoordinatorHTTP.register { request in requests.change { $0.append(request) }; return Data(#"{"id":"receipt","state":"queued","github_id":42}"#.utf8) }
+        let url = CoordinatorHTTP.register { request in requests.change { $0.append(request) }; return Data(#"{"id":"receipt","state":"failed","github_id":42}"#.utf8) }
         let location = try location(), coordinator = try await WalkthroughCoordinator.initializeEmpty(at: location, environment: environment())
         let session = try session(url), route = route(session)
         coordinator.installSession(session); coordinator.registerRoute(route, firstOpen: WalkthroughFirstOpenCommand(route: route))
@@ -70,7 +70,7 @@ private actor CoordinatorGate {
         await fulfillment(of: [done], timeout: 5)
         XCTAssertEqual(requests.read().count, 1); XCTAssertEqual(requests.read().first?.value(forHTTPHeaderField: "Idempotency-Key"), key.rawValue)
         let stored = try snapshot(location); XCTAssertEqual(stored.records.count, 1); XCTAssertEqual(stored.records[0].receiptID, "receipt")
-        XCTAssertEqual(stored.records[0].state, .queued)
+        XCTAssertEqual(stored.records[0].state, .failed)
         try await coordinator.close()
     }
     func testRestorationWithoutCommandNeverAdmitsOrPosts() async throws {
@@ -86,7 +86,7 @@ private actor CoordinatorGate {
     }
     func testKnownReceiptReopensGetOnlyAndNeverAllocates() async throws {
         let requests = CoordinatorBox<[URLRequest]>([])
-        let url = CoordinatorHTTP.register { request in requests.change { $0.append(request) }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+        let url = CoordinatorHTTP.register { request in requests.change { $0.append(request) }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
         let location = try location(), session = try session(url), route = route(session)
         let first = try await WalkthroughCoordinator.initializeEmpty(at: location, environment: environment())
         first.installSession(session); first.registerRoute(route, firstOpen: WalkthroughFirstOpenCommand(route: route))
@@ -105,7 +105,7 @@ private actor CoordinatorGate {
     }
     func testExplicitResumeFromPausedCallbackWaitsRetirementThenGetsSameReceipt() async throws {
         let requests = CoordinatorBox<[String]>([])
-        let url = CoordinatorHTTP.register { request in requests.change { $0.append(request.httpMethod!) }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+        let url = CoordinatorHTTP.register { request in requests.change { $0.append(request.httpMethod!) }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
         let location = try location(), session = try session(url), route = route(session)
         let coordinator = try await WalkthroughCoordinator.initializeEmpty(at: location, environment: environment())
         coordinator.installSession(session); coordinator.registerRoute(route, firstOpen: WalkthroughFirstOpenCommand(route: route))
@@ -126,7 +126,7 @@ private actor CoordinatorGate {
     func testSourceAndSessionInvalidationAfterGatePreventTransport() async throws {
         for invalidateSource in [true, false] {
             let requests = CoordinatorBox(0), gate = CoordinatorGate(), reached = expectation(description: "gate checked"), cancelled = expectation(description: "eligibility revoked worker")
-            let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+            let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
             var env = environment(); env.afterDispatchGate = { await withTaskCancellationHandler { reached.fulfill(); await gate.wait() } onCancel: { cancelled.fulfill() } }
             let location = try location(), session = try session(url), route = route(session)
             let coordinator = try await WalkthroughCoordinator.initializeEmpty(at: location, environment: env)
@@ -173,7 +173,7 @@ private actor CoordinatorGate {
     }
     func testCancelledAdmissionAcknowledgementConsumesCommandAndReusesKey() async throws {
         let armed = CoordinatorBox(false), allocated = CoordinatorBox(0)
-        let url = CoordinatorHTTP.register { _ in Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+        let url = CoordinatorHTTP.register { _ in Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
         var env = environment(); let key = key
         env.makeKey = { allocated.change { $0 += 1 }; return key }
         env.beforeFileOperation = { point in
@@ -217,7 +217,7 @@ private actor CoordinatorGate {
         let proofReached = expectation(description: "complete proof held"), nextGate = expectation(description: "successor gate")
         let releaseProof = DispatchSemaphore(value: 0), successor = CoordinatorGate()
         let count = CoordinatorBox(0), gates = CoordinatorBox(0), requests = CoordinatorBox<[String]>([])
-        let url = CoordinatorHTTP.register { request in requests.change { $0.append(request.httpMethod!) }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+        let url = CoordinatorHTTP.register { request in requests.change { $0.append(request.httpMethod!) }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
         var env = environment()
         env.afterReceiptCompletion = {
             count.change { $0 += 1 }
@@ -248,7 +248,7 @@ private actor CoordinatorGate {
         for rollback in [false, true] {
             let clock = CoordinatorBox<Int64>(100), armed = CoordinatorBox(false), requests = CoordinatorBox(0)
             let gate = CoordinatorGate(), entered = expectation(description: "A passed gate")
-            let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+            let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
             let location = try location(), session = try session(url), route = route(session)
             let other = WalkthroughRoute(scope: session.scope, request: try WalkthroughRequest(RepoAddress("o/other")))
             let seed = try await WalkthroughActions.initializeEmpty(at: location, clock: { 100 }, makeKey: { try WalkthroughActionKey("other-action-key") })
@@ -272,7 +272,7 @@ private actor CoordinatorGate {
 
     func testAdmissionWaitAndResumeCannotExtendOriginalMonotonicReplayCeiling() async throws {
         let monotonic = CoordinatorBox<Int64>(0), armed = CoordinatorBox(false), requests = CoordinatorBox(0)
-        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
         var env = environment(); env.monotonic = { monotonic.read() }
         env.beforeFileOperation = { point in if point == .finalValidation && armed.read() { armed.change { $0 = false }; monotonic.change { $0 = 180_001 } } }
         let location = try location(), session = try session(url), route = route(session)
@@ -376,7 +376,7 @@ private actor CoordinatorGate {
     func testReplayCeilingWatchdogRevokesRequestAlreadyPastGate() async throws {
         let timer = CoordinatorGate(), dispatch = CoordinatorGate(), mono = CoordinatorBox<Int64>(0), requests = CoordinatorBox(0)
         let timerArmed = expectation(description: "short replay timer"), passedGate = expectation(description: "gate passed"), timerReturned = expectation(description: "watchdog cancelled worker")
-        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
         let location = try location(), session = try session(url), route = route(session)
         let seed = try await WalkthroughActions.initializeEmpty(at: location, clock: { 100 }, makeKey: { try WalkthroughActionKey("known-action-key") })
         let saved = try await seed.prepare(scope: session.scope, request: request); try await seed.close()
@@ -407,7 +407,7 @@ private actor CoordinatorGate {
                 if previews.read() != 2 { throw URLError(.notConnectedToInternet) }
                 return data
             }
-            posts.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8)
+            posts.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8)
         }
         var env = environment(); env.afterDispatchGate = { entered.fulfill(); await gate.wait() }
         let location = try location(), session = try session(url), route = route(session)
@@ -429,7 +429,7 @@ private actor CoordinatorGate {
     }
     func testCapacityRefusesNewAdmissionButExistingActionStillCapturesReceipt() async throws {
         let requests = CoordinatorBox(0), allocations = CoordinatorBox(0)
-        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
         let location = try location(), session = try session(url), route = route(session)
         let seed = try IntentFileStore.initializeEmpty(at: location, now: 100); try seed.close()
         var full = IntentSnapshot(storeID: UUID(), now: 100)
@@ -465,7 +465,7 @@ private actor CoordinatorGate {
     func testIndependentSubscribersAndTokenRetirementPreventOverlappingRequests() async throws {
         let tokenGate = CoordinatorGate(), tokenEntered = expectation(description: "token refresh entered")
         let calls = CoordinatorBox(0), cancelled = CoordinatorBox(false), requests = CoordinatorBox(0)
-        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
         let session = try session(url) {
             calls.change { $0 += 1 }
             if calls.read() == 1 {
@@ -493,7 +493,7 @@ private actor CoordinatorGate {
         let url = CoordinatorHTTP.register { request in
             requests.change { $0.append(request.httpMethod!) }
             return request.httpMethod == "POST" ? Data(#"{"id":"receipt","state":"ready","github_id":"malformed"}"#.utf8)
-                : Data(#"{"id":"receipt","state":"reading","github_id":42}"#.utf8)
+                : Data(#"{"id":"receipt","state":"failed","github_id":42}"#.utf8)
         }
         let location = try location(), session = try session(url), route = route(session)
         let first = try await WalkthroughCoordinator.initializeEmpty(at: location, environment: environment())
@@ -509,7 +509,7 @@ private actor CoordinatorGate {
         let resolved = expectation(description: "same receipt resolved")
         _ = reopened.subscribe(routeID: route.id, source: try source()) { if case .paused = $0 { resolved.fulfill() } }
         await fulfillment(of: [resolved], timeout: 5)
-        XCTAssertEqual(try snapshot(location).records.first?.state, .reading)
+        XCTAssertEqual(try snapshot(location).records.first?.state, .failed)
         XCTAssertEqual(requests.read(), ["POST", "GET"])
         try await reopened.close()
     }
@@ -518,7 +518,7 @@ private actor CoordinatorGate {
         let clock = CoordinatorBox<Int64>(100), mono = CoordinatorBox<Int64>(0), requests = CoordinatorBox(0)
         let dispatch = CoordinatorGate(), timer = CoordinatorGate()
         let passed = expectation(description: "A passed gate"), shortTimer = expectation(description: "shortened A timer"), cancelled = expectation(description: "shortened deadline cancelled A")
-        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"queued"}"#.utf8) }
+        let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"receipt","state":"failed"}"#.utf8) }
         let location = try location(), session = try session(url), route = route(session)
         let other = WalkthroughRoute(scope: session.scope, request: try WalkthroughRequest(RepoAddress("o/other")))
         let seed = try await WalkthroughActions.initializeEmpty(at: location, clock: { 99 }, makeKey: { try WalkthroughActionKey("earlier-action-key") })

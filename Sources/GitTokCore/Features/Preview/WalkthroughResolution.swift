@@ -34,7 +34,7 @@ struct WalkthroughFirstOpenCommand: Sendable {
     init(route: WalkthroughRoute) { self.route = route }
 }
 enum WalkthroughUpdate: Sendable {
-    case sourceOnly, preparing, paused(String), ready(RepoPreview)
+    case sourceOnly, preparing, pending, paused(String), ready(RepoPreview)
 }
 /// Concrete deterministic inputs for this resolver, not a replaceable storage/transport framework.
 struct WalkthroughResolverEnvironment: Sendable {

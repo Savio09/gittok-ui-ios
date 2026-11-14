@@ -9,7 +9,6 @@ struct WalkthroughReceiptPresentation: Sendable {
     let preview: RepoPreview?
     let stage: String?
     let message: String?
-    let pollAfterMilliseconds: Int
 }
 
 /// Complete-body decoding only. Neither this value nor a binding check authorizes publication,
@@ -18,6 +17,7 @@ struct WalkthroughReceiptResponse: Sendable {
     let receiptID: WalkthroughReceiptID?
     let observation: WalkthroughReceiptObservation?
     let presentation: WalkthroughReceiptPresentation?
+    let polling: Result<Int, WalkthroughReceiptWireFailure>?
     let documentFailure: WalkthroughReceiptWireFailure?
     let metadataFailure: WalkthroughReceiptWireFailure?
     let presentationFailure: WalkthroughReceiptWireFailure?

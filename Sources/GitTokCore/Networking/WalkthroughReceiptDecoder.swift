@@ -1,11 +1,11 @@
 import Foundation
 
-/// Inactive pure decoder: call only after a transport has established complete successful EOF.
+/// Pure decoder: call only after a transport has established complete successful EOF.
 /// The status gate deliberately excludes arbitrary error bodies from receipt identity recovery.
 enum WalkthroughReceiptDecoder {
     static func decode(_ data: Data, statusCode: Int, origin: WalkthroughReceiptOrigin) -> WalkthroughReceiptResponse {
         func rejected(_ failure: WalkthroughReceiptWireFailure) -> WalkthroughReceiptResponse {
-            WalkthroughReceiptResponse(receiptID: nil, observation: nil, presentation: nil,
+            WalkthroughReceiptResponse(receiptID: nil, observation: nil, presentation: nil, polling: nil,
                 documentFailure: failure, metadataFailure: nil, presentationFailure: nil, origin: origin)
         }
         guard statusCode == 200 || statusCode == 202 else { return rejected(.ineligibleHTTPStatus) }
@@ -20,16 +20,19 @@ enum WalkthroughReceiptDecoder {
         let observation: WalkthroughReceiptObservation
         do { observation = try metadata(document, receiptID: receiptID, origin: origin) }
         catch {
-            return WalkthroughReceiptResponse(receiptID: receiptID, observation: nil, presentation: nil,
+            return WalkthroughReceiptResponse(receiptID: receiptID, observation: nil, presentation: nil, polling: nil,
                 documentFailure: nil, metadataFailure: (error as? WalkthroughReceiptWireFailure) ?? .metadata("receipt"),
                 presentationFailure: nil, origin: origin)
         }
+        let polling: Result<Int, WalkthroughReceiptWireFailure>
+        do { polling = .success(try pollingDelay(document)) }
+        catch { polling = .failure((error as? WalkthroughReceiptWireFailure) ?? .presentation("poll_after_ms")) }
         do {
             return WalkthroughReceiptResponse(receiptID: receiptID, observation: observation,
-                presentation: try presentation(document, data: data, observation: observation),
+                presentation: try presentation(document, data: data, observation: observation, polling: polling), polling: polling,
                 documentFailure: nil, metadataFailure: nil, presentationFailure: nil, origin: origin)
         } catch {
-            return WalkthroughReceiptResponse(receiptID: receiptID, observation: observation, presentation: nil,
+            return WalkthroughReceiptResponse(receiptID: receiptID, observation: observation, presentation: nil, polling: polling,
                 documentFailure: nil, metadataFailure: nil,
                 presentationFailure: (error as? WalkthroughReceiptWireFailure) ?? .presentation("preview"), origin: origin)
         }
@@ -88,17 +91,18 @@ enum WalkthroughReceiptDecoder {
             reason: reason, retryUntil: retryUntil, githubID: githubID)
     }
 
+    private static func pollingDelay(_ document: ReceiptJSONDocument.Value) throws -> Int {
+        guard let value = try member(document, "poll_after_ms", failure: .presentation("poll_after_ms")) else { return 1000 }
+        guard let integer = ReceiptWireValidation.integer(value) else { throw WalkthroughReceiptWireFailure.presentation("poll_after_ms") }
+        return Int(min(5000, max(250, integer)))
+    }
     private static func presentation(_ document: ReceiptJSONDocument.Value, data: Data,
-                                     observation: WalkthroughReceiptObservation) throws -> WalkthroughReceiptPresentation {
+                                     observation: WalkthroughReceiptObservation, polling: Result<Int, WalkthroughReceiptWireFailure>) throws -> WalkthroughReceiptPresentation {
         let stage = try string(document, "stage", failure: .presentation("stage"))
         if let stage, !ReceiptWireValidation.label(stage, maximum: 64, required: false) { throw WalkthroughReceiptWireFailure.presentation("stage") }
         let message = try string(document, "message", failure: .presentation("message"))
         if let message, message.utf8.count > 4096 { throw WalkthroughReceiptWireFailure.presentation("message") }
-        var delay = 1000
-        if let value = try member(document, "poll_after_ms", failure: .presentation("poll_after_ms")) {
-            guard let integer = ReceiptWireValidation.integer(value) else { throw WalkthroughReceiptWireFailure.presentation("poll_after_ms") }
-            delay = Int(min(5000, max(250, integer)))
-        }
+        _ = try polling.get() // Preserve strict ready acceptance even though pending can ignore display failures.
         let value = try member(document, "preview", failure: .presentation("preview"))
         var preview: RepoPreview?
         if observation.disposition == .ready {
@@ -123,7 +127,7 @@ enum WalkthroughReceiptDecoder {
         } else if value != nil {
             throw WalkthroughReceiptWireFailure.presentation("preview.state")
         }
-        return WalkthroughReceiptPresentation(preview: preview, stage: stage, message: message, pollAfterMilliseconds: delay)
+        return WalkthroughReceiptPresentation(preview: preview, stage: stage, message: message)
     }
 
     private struct PreviewKey: CodingKey {

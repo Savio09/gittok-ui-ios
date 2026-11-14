@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Source browsing remains available while durable walkthrough composition is disabled.
+/// Public initialization is source-only; internal composition can observe durable walkthroughs.
 @MainActor @Observable public final class DetailStore {
     public private(set) var preview: RepoPreview?
     public private(set) var isLoading = false
@@ -39,6 +39,8 @@ import Observation
                 self.walkthroughProgress = nil; self.walkthroughMessage = nil; self.preparationPaused = false
             case .preparing:
                 self.walkthroughProgress = "Checking saved walkthrough…"; self.walkthroughMessage = nil; self.preparationPaused = false
+            case .pending:
+                self.walkthroughProgress = "Walkthrough preparation is in progress…"; self.walkthroughMessage = nil; self.preparationPaused = false
             case .paused(let message):
                 self.walkthroughProgress = nil; self.walkthroughMessage = message; self.preparationPaused = true
             case .ready(let preview):

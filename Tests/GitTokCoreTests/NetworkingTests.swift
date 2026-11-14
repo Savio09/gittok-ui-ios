@@ -128,7 +128,7 @@ final class NetworkingTests: XCTestCase {
         let job = try await api.startWalkthrough(WalkthroughRequest(RepoAddress("o/r")), actionKey: key)
         XCTAssertEqual(job.receiptID?.rawValue, "job-1")
         XCTAssertEqual(job.observation?.disposition, .queued)
-        XCTAssertEqual(job.presentation?.pollAfterMilliseconds, 700)
+        XCTAssertEqual(try job.polling?.get(), 700)
     }
     func testWalkthroughLookupDecodesTerminalStateAndOptionalFields() async throws {
         let api = try protectedClient { request in

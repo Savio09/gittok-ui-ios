@@ -1,12 +1,12 @@
 import Foundation
 
-/// One observation per explicit run. Owns workers through capture and physical retirement.
+/// Bounded receipt observations per explicitly requested run. Owns workers through capture and physical retirement.
 @MainActor final class WalkthroughCoordinator {
     private struct RouteEntry { let route: WalkthroughRoute; var command: WalkthroughFirstOpenCommand? }
     private struct Subscription {
         let routeID: UUID
         var source: WalkthroughSourceIdentity?
-        var requested = true
+        var requested = false
         let receive: @MainActor (WalkthroughUpdate) -> Void
     }
     private let location: IntentStoreLocation
@@ -40,12 +40,9 @@ import Foundation
         if session?.epoch == newSession?.epoch, session?.eligible == newSession?.eligible,
            session?.scope == newSession?.scope, session?.sessionID == newSession?.sessionID { return }
         for operation in operations.values { retire(operation) }
+        for id in subscriptions.keys { subscriptions[id]?.requested = false }
         session = newSession
         for id in routes.keys where routes[id]?.route.scope != newSession?.scope { routes[id]?.command = nil }
-        if newSession?.eligible == true {
-            for id in subscriptions.keys { subscriptions[id]?.requested = true }
-            kickAll()
-        }
     }
     func registerRoute(_ route: WalkthroughRoute, firstOpen: WalkthroughFirstOpenCommand?) {
         guard !closed else { return }
@@ -57,11 +54,14 @@ import Foundation
         guard let route = routes[id]?.route, let request = try? WalkthroughRequest(address) else { return false }
         return route.request == request
     }
+    private func canRequest(_ route: WalkthroughRoute) -> Bool {
+        !closed && !blocked && !recovering && session?.eligible == true && session?.scope == route.scope
+    }
     func subscribe(routeID: UUID, source: RepoPreview?, receive: @escaping @MainActor (WalkthroughUpdate) -> Void) -> UUID {
         let id = UUID()
         guard !closed, let route = routes[routeID]?.route else { receive(.sourceOnly); return id }
         let identity = source.flatMap { try? WalkthroughSourceIdentity($0, request: route.request) }
-        subscriptions[id] = Subscription(routeID: routeID, source: identity, receive: receive)
+        subscriptions[id] = Subscription(routeID: routeID, source: identity, requested: canRequest(route), receive: receive)
         kick(route.selection)
         return id
     }
@@ -74,7 +74,7 @@ import Foundation
     }
     func resume(subscriptionID: UUID) {
         guard let sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route else { return }
-        subscriptions[subscriptionID]?.requested = true; kick(route.selection)
+        subscriptions[subscriptionID]?.requested = canRequest(route); kick(route.selection)
     }
     func unsubscribe(_ id: UUID) {
         guard let sub = subscriptions.removeValue(forKey: id), let route = routes[sub.routeID]?.route,
@@ -92,7 +92,6 @@ import Foundation
             return id
         }
     }
-    private func kickAll() { for selection in Set(routes.values.map(\.route.selection)) { kick(selection) } }
     private func kick(_ selection: WalkthroughSelection) {
         guard !closed, !blocked, !recovering, let session, session.eligible, session.scope == selection.scope else { return }
         let eligible = subscriptions.filter { _, sub in routes[sub.routeID]?.route.selection == selection && sub.source != nil }
@@ -197,16 +196,24 @@ import Foundation
         }
     }
     private func emit(_ update: WalkthroughUpdate, operation: WalkthroughOperation) {
-        if case .preparing = update {} else { operation.retiring = true }
+        switch update {
+        case .preparing, .pending: break
+        default: operation.retiring = true
+        }
         for id in participants(operation) {
             // A recipient may synchronously change session, routes or another subscription.
             guard session?.epoch == operation.session.epoch, session?.scope == operation.selection.scope,
                   session?.sessionID == operation.session.sessionID, session?.owner == operation.session.owner, !closed else { return }
             guard let sub = subscriptions[id], sub.source == operation.source,
                   routes[sub.routeID]?.route.selection == operation.selection else { continue }
-            if case .ready = update {
+            switch update {
+            case .ready, .pending:
                 guard !Task.isCancelled, !blocked, !recovering, session?.eligible == true,
                       environment.monotonic() < operation.deadline else { return }
+                if case .pending = update {
+                    guard !operation.retiring, operations[operation.selection]?.id == operation.id else { return }
+                }
+            default: break
             }
             sub.receive(update)
         }
@@ -281,33 +288,61 @@ import Foundation
                     try await self.environment.afterDispatchGate()
                 }, afterReceiptEOF: environment.afterReceiptEOF, afterReceiptCompletion: environment.afterReceiptCompletion)
             let expectedReceipt = entry.receiptID
-            let response: WalkthroughReceiptResponse
-            if let expectedReceipt { response = try await api.walkthrough(expectedReceipt) }
-            else { response = try await api.startWalkthrough(selection.request, actionKey: entry.saved.key) }
-            // No cancellation/eligibility check between complete evidence and installation/capture.
-            operation.posting = false
-            guard let fact = response.captureObservation else { throw APIError.invalidResponse }
-            if let known = entry.receiptID, known != fact.receiptID { entry.quarantined = true; throw WalkthroughReceiptError.conflictingReceipt }
-            entry.receiptID = fact.receiptID; entry.pending = fact
-            let captured: WalkthroughReceiptStatus
-            do { captured = try await store.recordReceipt(scope: selection.scope, request: selection.request, key: entry.saved.key, observation: fact) }
-            catch { captureFailure(error, entry: entry); throw error }
-            switch captured {
-            case .staleObservation:
-                entry.pending = nil // Conclusive same-ID refusal, not uncertain storage.
-                emit(.paused("The saved receipt needs a fresh observation."), operation: operation); return
-            case .recorded(let acknowledged):
-                entry.pending = nil
-                _ = try remember(acknowledged, operation: operation)
+            var getAttempts = 0
+            var response: WalkthroughReceiptResponse
+            if let expectedReceipt {
+                getAttempts += 1 // Charge before APIClient can acquire a token, including failed attempts.
+                response = try await api.walkthrough(expectedReceipt)
+            } else { response = try await api.startWalkthrough(selection.request, actionKey: entry.saved.key) }
+            while true {
+                guard try await capture(response, store: store, operation: operation, entry: entry) else { return }
+                try check(operation)
+                if entry.saved.state == .ready, response.observation?.disposition == .ready {
+                    let preview = try response.validatePresentationBinding(.init(savedReceiptID: entry.receiptID, savedGitHubID: entry.saved.githubID,
+                        currentSourceSlug: operation.source.slug, currentSourceGitHubID: operation.source.githubID))
+                    emit(.ready(preview), operation: operation); return
+                }
+                guard entry.saved.state?.isPending == true, response.observation?.disposition.storedState?.isPending == true,
+                      let polling = response.polling else {
+                    emit(.paused("Receipt saved. Resume to check it again."), operation: operation); return
+                }
+                let delay = Int64(try polling.get())
+                emit(.pending, operation: operation)
+                try check(operation) // A progress callback can synchronously revoke eligibility.
+                let wake = environment.monotonic().addingReportingOverflow(delay)
+                guard getAttempts < 120, !wake.overflow, wake.partialValue < operation.deadline else {
+                    emit(.paused("Observation limit reached. Resume to check the saved receipt."), operation: operation); return
+                }
+                try await environment.sleep(delay)
+                try check(operation)
+                guard let id = entry.receiptID else { throw WalkthroughReceiptError.invalidBinding }
+                getAttempts += 1
+                response = try await api.walkthrough(id)
             }
-            try check(operation)
-            if entry.saved.state == .ready, response.observation?.disposition == .ready {
-                let preview = try response.validatePresentationBinding(.init(savedReceiptID: entry.receiptID, savedGitHubID: entry.saved.githubID,
-                    currentSourceSlug: operation.source.slug, currentSourceGitHubID: operation.source.githubID))
-                emit(.ready(preview), operation: operation)
-            } else { emit(.paused("Receipt saved. Resume to check it again."), operation: operation) }
         } catch {
             emit(.paused(blocked ? "Walkthrough storage is unavailable. Reopen it before continuing." : "Walkthrough observation paused. Source remains available."), operation: operation)
+        }
+    }
+    private func capture(_ response: WalkthroughReceiptResponse, store: WalkthroughActions,
+                         operation: WalkthroughOperation, entry: WalkthroughActionMemory) async throws -> Bool {
+        // No cancellation/eligibility check before installing complete evidence and capturing it.
+        let hadReplayWatchdog = operation.posting
+        operation.posting = false
+        guard let fact = response.captureObservation else { throw APIError.invalidResponse }
+        if let known = entry.receiptID, known != fact.receiptID { entry.quarantined = true; throw WalkthroughReceiptError.conflictingReceipt }
+        entry.receiptID = fact.receiptID; entry.pending = fact
+        if hadReplayWatchdog { armWatchdog(operation, deadline: operation.deadline) }
+        let captured: WalkthroughReceiptStatus
+        do { captured = try await store.recordReceipt(scope: operation.selection.scope, request: operation.selection.request, key: entry.saved.key, observation: fact) }
+        catch { captureFailure(error, entry: entry); throw error }
+        switch captured {
+        case .staleObservation:
+            entry.pending = nil
+            emit(.paused("The saved receipt needs a fresh observation."), operation: operation); return false
+        case .recorded(let acknowledged):
+            entry.pending = nil
+            _ = try remember(acknowledged, operation: operation)
+            return true
         }
     }
     func reopenExisting() async throws {
