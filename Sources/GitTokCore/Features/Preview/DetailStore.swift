@@ -11,6 +11,13 @@ import Observation
     public private(set) var walkthroughProgress: String?
     public private(set) var walkthroughMessage: String?
     public private(set) var preparationPaused = false
+    private weak var walkthroughOwner: WalkthroughOwner?
+    private var ownerRoute: WalkthroughOwner.Route?
+    private(set) var walkthroughDesiredActive = false
+    public var recoveryRequired: Bool {
+        guard let ownerRoute else { return false }
+        return walkthroughOwner?.recoveryRequired(for: ownerRoute) == true
+    }
     private var coordinator: WalkthroughCoordinator?
     private var routeID: UUID?
     private var subscriptionID: UUID?
@@ -21,7 +28,28 @@ import Observation
     private var loadedAddress: RepoAddress?
     public init(api: any RepositoryAPI) { self.api = api }
     init(api: any RepositoryAPI, coordinator: WalkthroughCoordinator, routeID: UUID) {
-        self.api = api; self.coordinator = coordinator; self.routeID = routeID
+        self.api = api; self.coordinator = coordinator; self.routeID = routeID; walkthroughDesiredActive = true
+    }
+    init(api: any RepositoryAPI, owner: WalkthroughOwner, route: WalkthroughOwner.Route) {
+        self.api = api; walkthroughOwner = owner; ownerRoute = route
+    }
+    public func setWalkthroughActive(_ active: Bool) {
+        walkthroughDesiredActive = active
+        if active { walkthroughOwner?.attach(self) }
+        else { suspendWalkthrough() }
+    }
+    func attachWalkthrough(coordinator: WalkthroughCoordinator, routeID: UUID) {
+        guard walkthroughDesiredActive else { return }
+        self.coordinator = coordinator; self.routeID = routeID
+        if let loadedAddress { subscribe(loadedAddress) }
+    }
+    func suspendWalkthrough() {
+        unsubscribe()
+        if walkthroughOwner != nil { coordinator = nil; routeID = nil }
+        if preview?.isWalkthrough == true { preview = sourcePreview }
+    }
+    func detachWalkthroughOwner() {
+        suspendWalkthrough(); walkthroughOwner = nil; ownerRoute = nil; coordinator = nil; routeID = nil
     }
     private func unsubscribe() {
         resolverGeneration = UUID()
@@ -30,7 +58,7 @@ import Observation
         walkthroughProgress = nil; walkthroughMessage = nil; preparationPaused = false
     }
     private func subscribe(_ address: RepoAddress) {
-        guard subscriptionID == nil, let coordinator, let routeID, coordinator.matchesRoute(routeID, address: address) else { return }
+        guard walkthroughDesiredActive, subscriptionID == nil, let coordinator, let routeID, coordinator.matchesRoute(routeID, address: address) else { return }
         let token = resolverGeneration
         subscriptionID = coordinator.subscribe(routeID: routeID, source: sourcePreview) { [weak self] update in
             guard let self, self.resolverGeneration == token, self.loadedAddress == address else { return }
@@ -48,13 +76,15 @@ import Observation
             }
         }
     }
-    func resumeWalkthrough() {
+    public func resumeWalkthrough() {
+        walkthroughOwner?.resume(self)
         guard let loadedAddress else { return }
         if subscriptionID == nil { subscribe(loadedAddress) }
         else if let subscriptionID { coordinator?.resume(subscriptionID: subscriptionID) }
     }
     public func cancel() {
-        unsubscribe()
+        if walkthroughOwner != nil { walkthroughDesiredActive = false }
+        suspendWalkthrough()
         generation = UUID()
         if isLoading && preview == nil { error = "Preview loading paused. Please try again." }
         isLoading = false; isRefreshing = false

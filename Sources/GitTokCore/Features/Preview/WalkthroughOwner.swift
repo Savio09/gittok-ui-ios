@@ -1,0 +1,286 @@
+import Foundation
+import Observation
+
+/// App-lifetime composition. Owns routes and consumers, not a second action/evidence registry.
+@MainActor @Observable public final class WalkthroughOwner {
+    public struct Configuration: Sendable {
+        fileprivate let endpoint: WalkthroughEndpoint?
+        fileprivate let deployment: String
+        fileprivate let realm: String
+        public static let disabled = Configuration()
+        private init() { endpoint = nil; deployment = ""; realm = "" }
+        public init(configuredBaseURL: URL, deployment: String, realm: String, allowHTTPForLoopback: Bool = false) throws {
+            let endpoint = try WalkthroughEndpoint(configuredBaseURL: configuredBaseURL, allowHTTPForLoopback: allowHTTPForLoopback)
+            guard !deployment.isEmpty, !realm.isEmpty,
+                  endpoint.path.utf8.count + deployment.utf8.count + realm.utf8.count <= 1024,
+                  !(deployment + realm).unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { throw WalkthroughIntentError.invalidIdentity }
+            self.endpoint = endpoint; self.deployment = deployment; self.realm = realm
+        }
+    }
+    public struct Session: Sendable {
+        fileprivate let owner: PreferenceOwner
+        fileprivate let sessionID: String
+        fileprivate let browsingBaseURL: URL
+        fileprivate let isActive: Bool
+        fileprivate let eligible: Bool
+        fileprivate let token: @Sendable () async throws -> String?
+        fileprivate let isCurrent: @MainActor @Sendable () -> Bool
+        /// isCurrent must read current identity, active session status, foreground and disarming.
+        public init(owner: PreferenceOwner, sessionID: String, browsingBaseURL: URL, isActive: Bool, eligible: Bool,
+                    token: @escaping @Sendable () async throws -> String?, isCurrent: @escaping @MainActor @Sendable () -> Bool) {
+            self.owner = owner; self.sessionID = sessionID; self.browsingBaseURL = browsingBaseURL
+            self.isActive = isActive; self.eligible = eligible; self.token = token; self.isCurrent = isCurrent
+        }
+    }
+    public struct Route: Hashable, Sendable {
+        public let address: RepoAddress
+        public let generation: UUID
+        fileprivate let id: UUID
+        fileprivate init(address: RepoAddress) { self.address = address; generation = UUID(); id = UUID() }
+    }
+    public enum BootstrapMode: Sendable { case firstUseInspection, established }
+    public enum Operation: Equatable, Sendable { case inspect, open, initialize, reopen }
+    public enum Failure: Error, Equatable, Sendable { case absence, unavailable, busy, integrity, invalidTransition, closed }
+    public enum Status: Equatable, Sendable {
+        case disabled, idle, acquiring(Operation), firstUseAbsent, ready, refused(Failure), closing, closed(Failure?)
+    }
+    public private(set) var status: Status
+    public private(set) var navigationGeneration = UUID()
+    public private(set) var sessionBindingGeneration = UUID()
+    private let configuration: Configuration
+    private let environment: WalkthroughResolverEnvironment
+    private var location: IntentStoreLocation?
+    private var coordinator: WalkthroughCoordinator?
+    private var session: WalkthroughResolverSession?
+    private var boundOwner: PreferenceOwner?
+    private var boundSessionID: String?
+    private var recoveryDisarmed = false
+    private var acquisition: Task<Void, Error>?
+    private var closing: Task<Void, Error>?
+    private(set) var underlyingFailure: Error?
+    private struct RouteEntry {
+        let route: Route
+        let captured: WalkthroughRoute
+        var command: WalkthroughFirstOpenCommand?
+        var handedOff = false
+        var hasRecoveryAuthority: Bool
+        var recoveryRequired = false
+    }
+    private struct Registration { weak var store: DetailStore?; let routeID: UUID }
+    private var routes: [UUID: RouteEntry] = [:]
+    private var registrations: [ObjectIdentifier: Registration] = [:]
+    public init(configuration: Configuration = .disabled) {
+        self.configuration = configuration; environment = .init()
+        status = configuration.endpoint == nil ? .disabled : .idle
+    }
+    init(configuration: Configuration, location: IntentStoreLocation, environment: WalkthroughResolverEnvironment) {
+        self.configuration = configuration; self.location = location; self.environment = environment
+        status = configuration.endpoint == nil ? .disabled : .idle
+    }
+    private var isClosing: Bool { closing != nil || status == .closing }
+    private var eligible: Bool { session?.eligible == true && session?.isCurrent() == true && !isClosing }
+
+    public func start(_ mode: BootstrapMode) async throws {
+        if status == .disabled { return }
+        let operation: Operation = mode == .firstUseInspection ? .inspect : .open
+        if let acquisition {
+            guard status == .acquiring(operation), !isClosing else { throw Failure.invalidTransition }
+            return try await acquisition.value
+        }
+        if status == .ready || (status == .firstUseAbsent && operation == .inspect) { return }
+        guard status == .idle, !isClosing else { throw Failure.invalidTransition }
+        try await acquire(operation)
+    }
+    public func initializeNewStore() async throws {
+        if let acquisition, status == .acquiring(.initialize), !isClosing { return try await acquisition.value }
+        guard status == .firstUseAbsent, !isClosing else { throw Failure.invalidTransition }
+        try await acquire(.initialize)
+    }
+    public func reopenExistingStore() async throws {
+        if let acquisition, status == .acquiring(.reopen), !isClosing { return try await acquisition.value }
+        guard !isClosing, status == .ready || isRefused else { throw Failure.invalidTransition }
+        requireRecovery() // Reopening restores storage; it does not grant a new observation demand.
+        try await acquire(.reopen)
+    }
+    private var isRefused: Bool { if case .refused = status { return true }; return false }
+    private func acquire(_ operation: Operation) async throws {
+        status = .acquiring(operation)
+        let task = Task { try await self.performAcquisition(operation) }
+        acquisition = task
+        try await task.value
+    }
+    private func storeLocation() throws -> IntentStoreLocation {
+        if let location { return location }
+        guard let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first,
+              let bundleID = Bundle.main.bundleIdentifier else { throw Failure.unavailable }
+        let location = try IntentStoreLocation(trustedLibrary: library, directoryName: bundleID + ".walkthrough-intents-v1")
+        self.location = location; return location
+    }
+    private func performAcquisition(_ operation: Operation) async throws {
+        defer { acquisition = nil }
+        do {
+            let acquired: WalkthroughCoordinator
+            if operation == .reopen, let coordinator {
+                try await coordinator.reopenExisting(); acquired = coordinator
+            } else if operation == .initialize {
+                acquired = try await WalkthroughCoordinator.initializeEmpty(at: storeLocation(), environment: environment)
+            } else {
+                acquired = try await WalkthroughCoordinator.openExisting(at: storeLocation(), environment: environment)
+            }
+            if isClosing {
+                if acquired !== coordinator { try await acquired.close() }
+                throw Failure.closed
+            }
+            coordinator = acquired
+            acquired.selectionAcknowledged = { [weak self] selection in self?.selected(selection) }
+            acquired.installSession(session)
+            for id in routes.keys { handOff(id) }
+            underlyingFailure = nil; status = .ready
+            wakeConsumers()
+        } catch {
+            if isClosing { throw error }
+            if operation == .inspect, error as? IntentFileStoreError == .uninitialized {
+                status = .firstUseAbsent; return
+            }
+            underlyingFailure = error
+            let failure = Self.failure(error); status = .refused(failure); throw failure
+        }
+    }
+    private static func failure(_ error: Error) -> Failure {
+        if let error = error as? Failure { return error }
+        switch error as? IntentFileStoreError {
+        case .uninitialized: return .absence
+        case .busy: return .busy
+        case .unavailable, .blocked: return .unavailable
+        case .closed: return .closed
+        default: return .integrity
+        }
+    }
+    public func close() async throws {
+        if let closing { return try await closing.value }
+        status = .closing
+        suspendConsumers(); coordinator?.installSession(nil)
+        let pending = acquisition
+        let task = Task {
+            var failure: Error?
+            if case .failure(let error) = await pending?.result, error as? Failure != .closed { failure = error }
+            let previous = self.coordinator; self.coordinator = nil
+            do { try await previous?.close() } catch { failure = error }
+            if let failure {
+                self.underlyingFailure = failure
+                let typed = Self.failure(failure); self.status = .closed(typed); throw typed
+            }
+            self.status = .closed(nil)
+        }
+        closing = task
+        try await task.value
+    }
+
+    public func installSession(_ input: Session?) throws {
+        guard configuration.endpoint != nil, !isClosing else { return }
+        guard let input else { invalidateEligibility(); return }
+        let endpoint = configuration.endpoint!
+        let browsing = try? WalkthroughEndpoint(configuredBaseURL: input.browsingBaseURL, allowHTTPForLoopback: endpoint.scheme == "http")
+        guard browsing == endpoint else { revokeBinding(); return }
+        let next: WalkthroughResolverSession
+        do {
+            next = try WalkthroughResolverSession(owner: input.owner, sessionID: input.sessionID, endpoint: endpoint,
+                deployment: configuration.deployment, realm: configuration.realm,
+                eligible: input.isActive && input.eligible, token: input.token, isCurrent: input.isCurrent)
+        } catch { invalidateEligibility(); throw error }
+        if let boundOwner, boundOwner != input.owner { revokeBinding() }
+        let replaced = boundOwner != input.owner || boundSessionID != input.sessionID
+        if replaced { sessionBindingGeneration = UUID() }
+        boundOwner = input.owner; boundSessionID = input.sessionID
+        let changed = replaced || session?.eligible != next.eligible || session == nil
+        if changed { suspendConsumers() }
+        // Same-context reconciliation keeps the request epoch and cannot restart a paused observer.
+        let epoch = changed ? UUID() : session!.epoch
+        session = try WalkthroughResolverSession(owner: next.owner, sessionID: next.sessionID, endpoint: endpoint,
+            deployment: configuration.deployment, realm: configuration.realm, epoch: epoch,
+            eligible: next.eligible, token: input.token, isCurrent: input.isCurrent)
+        coordinator?.installSession(session)
+        if changed { wakeConsumers() }
+    }
+    /// Temporary nil/scene suspension preserves route commands and the last known owner binding.
+    public func invalidateEligibility() {
+        session = nil; coordinator?.installSession(nil); suspendConsumers()
+    }
+    /// Call synchronously before app sign-out awaits. Recovery is independent of callback delivery.
+    public func requireRecovery() {
+        recoveryDisarmed = true
+        for id in routes.keys where routes[id]?.hasRecoveryAuthority == true { routes[id]?.recoveryRequired = true }
+        invalidateEligibility()
+    }
+    /// Only confirmed owner/configuration revocation discards navigation/command authority.
+    public func revokeBinding() {
+        invalidateEligibility()
+        for entry in routes.values { coordinator?.dismissRoute(entry.captured.id) }
+        for registration in registrations.values { registration.store?.detachWalkthroughOwner() }
+        registrations.removeAll(); routes.removeAll()
+        if boundOwner != nil { navigationGeneration = UUID(); sessionBindingGeneration = UUID() }
+        boundOwner = nil; boundSessionID = nil; recoveryDisarmed = false
+    }
+    public func openProject(_ address: RepoAddress) -> Route { makeRoute(address, deliberate: true) }
+    public func restoreProject(_ address: RepoAddress) -> Route { makeRoute(address, deliberate: false) }
+    private func makeRoute(_ address: RepoAddress, deliberate: Bool) -> Route {
+        let route = Route(address: address)
+        guard !isClosing, configuration.endpoint != nil, routes.count < 128, session != nil, let boundOwner,
+              let endpoint = configuration.endpoint, let request = try? WalkthroughRequest(address),
+              let scope = try? WalkthroughScope(owner: boundOwner, configuredBaseURL: endpoint.baseURL,
+                    deployment: configuration.deployment, realm: configuration.realm, allowHTTPForLoopback: endpoint.scheme == "http") else { return route }
+        let captured = WalkthroughRoute(id: route.id, generation: route.generation, scope: scope, request: request)
+        routes[route.id] = RouteEntry(route: route, captured: captured,
+            command: deliberate ? WalkthroughFirstOpenCommand(route: captured) : nil,
+            hasRecoveryAuthority: deliberate, recoveryRequired: deliberate && recoveryDisarmed)
+        handOff(route.id)
+        return route
+    }
+    private func handOff(_ id: UUID) {
+        guard let coordinator, var entry = routes[id], !entry.handedOff else { return }
+        coordinator.registerRoute(entry.captured, firstOpen: entry.command)
+        entry.command = nil; entry.handedOff = true; routes[id] = entry
+    }
+    public func dismiss(_ route: Route) {
+        guard let entry = routes.removeValue(forKey: route.id), entry.route == route else { return }
+        coordinator?.dismissRoute(entry.captured.id)
+        for (id, registration) in registrations where registration.routeID == route.id {
+            registration.store?.detachWalkthroughOwner(); registrations.removeValue(forKey: id)
+        }
+    }
+    public func recoveryRequired(for route: Route) -> Bool { routes[route.id]?.recoveryRequired == true }
+    public func makeDetailStore(api: any RepositoryAPI, route: Route) -> DetailStore {
+        pruneRegistrations()
+        guard !isClosing, routes[route.id]?.route == route, registrations.count < 256 else { return DetailStore(api: api) }
+        let store = DetailStore(api: api, owner: self, route: route)
+        registrations[ObjectIdentifier(store)] = Registration(store: store, routeID: route.id)
+        return store
+    }
+    private func pruneRegistrations() { registrations = registrations.filter { $0.value.store != nil } }
+    private func suspendConsumers() {
+        pruneRegistrations()
+        for registration in registrations.values { registration.store?.suspendWalkthrough() }
+    }
+    private func wakeConsumers() {
+        pruneRegistrations()
+        for registration in registrations.values { if let store = registration.store { attach(store) } }
+    }
+    func attach(_ store: DetailStore) {
+        guard status == .ready, eligible, !recoveryDisarmed, let coordinator,
+              let registered = registrations[ObjectIdentifier(store)], let entry = routes[registered.routeID],
+              !entry.recoveryRequired, store.walkthroughDesiredActive else { return }
+        store.attachWalkthrough(coordinator: coordinator, routeID: entry.captured.id)
+    }
+    func resume(_ store: DetailStore) {
+        guard eligible, let registered = registrations[ObjectIdentifier(store)], routes[registered.routeID] != nil,
+              store.walkthroughDesiredActive else { return }
+        recoveryDisarmed = false; routes[registered.routeID]?.recoveryRequired = false
+        attach(store)
+    }
+    private func selected(_ selection: WalkthroughSelection) {
+        for id in routes.keys where routes[id]?.captured.selection == selection {
+            routes[id]?.hasRecoveryAuthority = true
+            if recoveryDisarmed { routes[id]?.recoveryRequired = true }
+        }
+    }
+}

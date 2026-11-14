@@ -9,11 +9,13 @@ struct WalkthroughResolverSession: Sendable {
     let epoch: UUID
     let eligible: Bool
     let token: @Sendable () async throws -> String?
+    let isCurrent: @MainActor @Sendable () -> Bool
     init(owner: PreferenceOwner, sessionID: String, endpoint: WalkthroughEndpoint, deployment: String, realm: String,
-         epoch: UUID = UUID(), eligible: Bool = true, token: @escaping @Sendable () async throws -> String?) throws {
+         epoch: UUID = UUID(), eligible: Bool = true, token: @escaping @Sendable () async throws -> String?,
+         isCurrent: @escaping @MainActor @Sendable () -> Bool = { true }) throws {
         guard !sessionID.isEmpty else { throw WalkthroughIntentError.invalidIdentity }
         self.owner = owner; self.sessionID = sessionID; self.endpoint = endpoint; self.epoch = epoch
-        self.eligible = eligible; self.token = token
+        self.eligible = eligible; self.token = token; self.isCurrent = isCurrent
         scope = try WalkthroughScope(owner: owner, configuredBaseURL: endpoint.baseURL, deployment: deployment, realm: realm,
                                      allowHTTPForLoopback: endpoint.scheme == "http")
     }

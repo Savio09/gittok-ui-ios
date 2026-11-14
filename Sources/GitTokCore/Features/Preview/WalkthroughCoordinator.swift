@@ -9,6 +9,7 @@ import Foundation
         var requested = false
         let receive: @MainActor (WalkthroughUpdate) -> Void
     }
+    var selectionAcknowledged: (@MainActor (WalkthroughSelection) -> Void)?
     private let location: IntentStoreLocation
     private let environment: WalkthroughResolverEnvironment
     private var store: WalkthroughActions?
@@ -42,20 +43,22 @@ import Foundation
         for operation in operations.values { retire(operation) }
         for id in subscriptions.keys { subscriptions[id]?.requested = false }
         session = newSession
-        for id in routes.keys where routes[id]?.route.scope != newSession?.scope { routes[id]?.command = nil }
+        if let newSession {
+            for id in routes.keys where routes[id]?.route.scope != newSession.scope { routes[id]?.command = nil }
+        } // nil suspends eligibility; confirmed revocation explicitly dismisses routes.
     }
     func registerRoute(_ route: WalkthroughRoute, firstOpen: WalkthroughFirstOpenCommand?) {
         guard !closed else { return }
         if routes[route.id] != nil { dismissRoute(route.id) }
         let valid = firstOpen.map { $0.route.id == route.id && $0.route.generation == route.generation && $0.route.selection == route.selection } ?? false
-        routes[route.id] = RouteEntry(route: route, command: valid && route.scope == session?.scope ? firstOpen : nil)
+        routes[route.id] = RouteEntry(route: route, command: valid ? firstOpen : nil)
     }
     func matchesRoute(_ id: UUID, address: RepoAddress) -> Bool {
         guard let route = routes[id]?.route, let request = try? WalkthroughRequest(address) else { return false }
         return route.request == request
     }
     private func canRequest(_ route: WalkthroughRoute) -> Bool {
-        !closed && !blocked && !recovering && session?.eligible == true && session?.scope == route.scope
+        !closed && !blocked && !recovering && session?.eligible == true && session?.scope == route.scope && session?.isCurrent() == true
     }
     func subscribe(routeID: UUID, source: RepoPreview?, receive: @escaping @MainActor (WalkthroughUpdate) -> Void) -> UUID {
         let id = UUID()
@@ -93,7 +96,7 @@ import Foundation
         }
     }
     private func kick(_ selection: WalkthroughSelection) {
-        guard !closed, !blocked, !recovering, let session, session.eligible, session.scope == selection.scope else { return }
+        guard !closed, !blocked, !recovering, let session, session.eligible, session.scope == selection.scope, session.isCurrent() else { return }
         let eligible = subscriptions.filter { _, sub in routes[sub.routeID]?.route.selection == selection && sub.source != nil }
         guard let first = eligible.first(where: { $0.value.requested }), let source = first.value.source else { return }
         if let operation = operations[selection] {
@@ -139,6 +142,7 @@ import Foundation
     }
     private func check(_ operation: WalkthroughOperation) throws {
         try Task.checkCancellation()
+        guard operation.session.isCurrent() else { retire(operation); throw CancellationError() }
         guard !closed, !blocked, !recovering, !operation.retiring, session?.epoch == operation.session.epoch,
               session?.scope == operation.selection.scope, session?.sessionID == operation.session.sessionID,
               session?.eligible == true, !participants(operation).isEmpty,
@@ -208,6 +212,7 @@ import Foundation
                   routes[sub.routeID]?.route.selection == operation.selection else { continue }
             switch update {
             case .ready, .pending:
+                guard operation.session.isCurrent() else { retire(operation); return }
                 guard !Task.isCancelled, !blocked, !recovering, session?.eligible == true,
                       environment.monotonic() < operation.deadline else { return }
                 if case .pending = update {
@@ -259,6 +264,7 @@ import Foundation
                 }
             } catch { storageFailure(error); throw error }
             consume(operation) // A completed admission remains acknowledged even after cancellation.
+            selectionAcknowledged?(selection)
             let entry = try remember(saved!, operation: operation)
             try check(operation)
             if entry.receiptID == nil {
@@ -286,6 +292,7 @@ import Foundation
                 beforeProtectedDispatch: {
                     try await self.check(operation)
                     try await self.environment.afterDispatchGate()
+                    try await self.check(operation)
                 }, afterReceiptEOF: environment.afterReceiptEOF, afterReceiptCompletion: environment.afterReceiptCompletion)
             let expectedReceipt = entry.receiptID
             var getAttempts = 0
