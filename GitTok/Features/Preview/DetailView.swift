@@ -67,6 +67,12 @@ struct DetailView: View {
                                 .accessibilityIdentifier("detail.refresh-error")
                         }
                         if store.isRefreshing { ProgressView("Refreshing sources…").font(.caption) }
+                        if repo.isRepositoryDescriptionMissing {
+                            Text("No repository description was supplied in this preview. The available source facts may provide more context.")
+                                .font(.caption).foregroundStyle(Folio.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("detail.missing-description")
+                        }
                         PreviewPlayer(repo: repo, onEvidence: { evidence = EvidencePresentation(repo: repo, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
                             // Explicit reading navigation starts the next source page below the fixed header.
                             // https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)

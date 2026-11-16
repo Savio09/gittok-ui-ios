@@ -9,6 +9,11 @@ extension Claim {
 }
 
 extension RepoPreview {
+    /// Reports only absent repository metadata; source facts may still explain the project.
+    public var isRepositoryDescriptionMissing: Bool {
+        !isWalkthrough && nonblank(description) == nil
+    }
+
     /// The same entry owns the summary, cited setup file and evidence-sheet target.
     public var setupEvidenceEntry: EvidenceEntry? {
         evidenceEntries.first { $0.sectionKind == "setup" }

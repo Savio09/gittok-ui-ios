@@ -6,6 +6,22 @@ final class PreviewContentTests: XCTestCase {
         let base: [String: Any] = ["id":"o/r", "owner":"o", "name":"r", "slug":"o/r", "kind":"other", "description":"", "github_url":"https://github.com/o/r"]
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: base.merging(fields) { _, new in new }))
     }
+    func testMissingRepositoryDescriptionReportsOnlyTheExactSourceMetadataField() throws {
+        for description in ["", "  \n\t"] {
+            let empty = try preview(["description": description])
+            XCTAssertTrue(empty.isRepositoryDescriptionMissing)
+            let purpose: [String: Any] = ["label": "Purpose", "source": ["kind": "file", "ref": "README.md"], "explanation": "Turns rows into a report."]
+            let classifier: [String: Any] = ["label": "Classification", "source": ["kind": "file", "ref": "package.json"], "explanation": "Classified as a backend from an Express declaration."]
+            for claim in [purpose, classifier] {
+                let repo = try preview(["description": description, "sections": [["kind": "idea", "title": "Repository descriptions", "claims": [claim]]]])
+                XCTAssertTrue(repo.isRepositoryDescriptionMissing, "Source text neither supplies nor disproves the separate repository metadata field.")
+                XCTAssertEqual(repo.previewPages.first?.claims.first?.readableSourceSummary, claim["explanation"] as? String)
+            }
+        }
+        XCTAssertFalse(try preview(["description": "  Author description\n"]).isRepositoryDescriptionMissing)
+        XCTAssertFalse(try preview(["presentation": "walkthrough", "description": ""]).isRepositoryDescriptionMissing)
+        XCTAssertFalse(try preview(["presentation": "walkthrough", "description": " \n"]).isRepositoryDescriptionMissing)
+    }
     func testDescriptionPagesAreAttributedToRepositoryMetadata() throws {
         let description = "A repository owner's description."
         let synthetic = try preview(["description": description])

@@ -128,3 +128,28 @@ test('existing narrative UI fixtures use the isolated keyed capability without c
     assert.equal(JSON.parse(bytes).preview.slug, source.slug);
   }
 });
+
+// Synthetic rows exercise presentation only; canonical rows remain exact copied bodies.
+test('source presentation matrix stays source-only and preserves canonical payloads', async () => {
+  for (const [mode, slug, kind, canonical] of [
+    ['p2-library', 'example/library', 'library', null],
+    ['p2-backend', 'example/backend', 'backend', null],
+    ['p2-frontend', 'owner/project', 'frontend', 'context-source-report.json'],
+    ['p2-partial', 'any/repo', 'other', 'preview.partial.json']
+  ]) {
+    const endpoint = `${base}/${mode}`;
+    const source = await (await fetch(`${endpoint}/v1/repos/${slug}/preview`)).json();
+    assert.equal(source.kind, kind);
+    assert.equal(source.presentation, undefined);
+    assert.equal(source.evidence_mode, 'not_executed');
+    assert.deepEqual((await (await fetch(`${endpoint}/v1/feed`)).json()).items, [source]);
+    if (canonical) assert.deepEqual(source, JSON.parse(readFileSync(path.join(fixtures, canonical))));
+    else {
+      assert.equal(source.description, '');
+      assert.equal(source.sections.some(section => section.kind === 'setup'), false);
+      assert.match(source.sections.at(-1).body, /hand-authored presentation fixture/);
+      assert.equal(source.sections.flatMap(section => section.claims || []).some(claim => claim.source.ref === 'README.md'), false);
+    }
+    assert.equal((await fetch(`${endpoint}/v1/repos/${slug}/walkthrough`, {method: 'POST'})).status, 501);
+  }
+});

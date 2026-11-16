@@ -89,6 +89,92 @@ final class GitTokUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Evidence, not guesswork."].exists)
         capture(app, "source-preview-readable-purpose")
     }
+    func testSourcePresentationBackendWithWeakREADME() { verifySourcePresentation("p2-backend") }
+    func testSourcePresentationLibraryWithoutREADME() { verifySourcePresentation("p2-library") }
+    func testSourcePresentationFrontendCanonical() { verifySourcePresentation("p2-frontend") }
+    func testSourcePresentationPartialCanonical() { verifySourcePresentation("p2-partial") }
+    private func verifySourcePresentation(_ mode: String) {
+        // Two explicitly hand-authored UI fixtures and two unchanged canonical bodies.
+        // These are engineering reading checks, not backend-semantic or human study evidence.
+        let cases: [(mode: String, slug: String, missingDescription: Bool, pages: [[String]], citations: [(Int, String)?], setup: String, coverage: [String])] = [
+            ("p2-backend", "example/backend", true,
+             [["package.json", "package.json declares express as a dependency.", "does not verify installation"]], [(0, "Express declaration")],
+             "No setup information was found in the inspected sources.", ["contains only a project heading"]),
+            ("p2-library", "example/library", true,
+             [["report.go", "The API comment describes Summarize as turning rows into a report.", "behavior was not executed"],
+              ["go.mod", "go.mod declares the example/report module."]], [(0, "Report API"), (0, "Go module")],
+             "No setup information was found in the inspected sources.", ["No README was included"]),
+            ("p2-frontend", "owner/project", false,
+             [["A source description", "Repository metadata does not verify implementation or runtime behavior."],
+              ["README.md", "Transforms input in a browser.", "its described behavior was not verified"],
+              ["package.json", "declares \"react\""],
+              ["package.json", "scripts → dev", "command was not executed"]], [nil, (1, "README passage"), (0, "Declares react"), (1, "Declares command test")],
+             "scripts → dev", ["Some files could not be read in full"]),
+            ("p2-partial", "any/repo", false,
+             [["Author purpose", "Repository metadata does not verify implementation or runtime behavior."],
+              ["README.md", "An example with evidence.", "its described behavior was not verified"],
+              ["web/package.json", "devDependencies"],
+              ["web/package.json", "vite build", "command was not executed"]], [nil, (0, "README passage"), (1, "Declares react"), (0, "Declares command build")],
+             "vite build", ["Some files could not be read in full", "part of a large repository", "project type could not be confirmed"])
+        ]
+        for row in cases where row.mode == mode {
+            let app = launch("/" + row.mode)
+            defer { app.terminate() }
+            let repo = app.buttons["repo.\(row.slug)"]
+            guard repo.waitForExistence(timeout: 15) else { XCTFail("Missing fixture \(row.mode)"); return }
+            repo.tap()
+            guard app.staticTexts["preview.title"].waitForExistence(timeout: 10) else { XCTFail("Missing reader \(row.mode)"); return }
+            let missing = app.staticTexts["detail.missing-description"]
+            if row.missingDescription {
+                capture(app, row.mode + "-description-state")
+                guard missing.exists else { XCTFail("Missing explicit repository-description absence for \(row.mode)"); return }
+                XCTAssertEqual(missing.label, "No repository description was supplied in this preview. The available source facts may provide more context.")
+                reveal(missing, in: app); XCTAssertTrue(missing.isHittable)
+            } else { XCTAssertFalse(missing.exists) }
+            for (index, texts) in row.pages.enumerated() {
+                for text in texts {
+                    let fact = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+                    reveal(fact, in: app)
+                    guard fact.isHittable else { XCTFail("Unreadable \(row.mode) page \(index): \(text)"); return }
+                }
+                if row.mode == "p2-frontend" && index == 3 {
+                    let testCommand = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "scripts → test", "vitest")).firstMatch
+                    reveal(testCommand, in: app); XCTAssertTrue(testCommand.isHittable)
+                    let limits = app.staticTexts.matching(NSPredicate(format: "label == %@", "The command was not executed; success and required environment were not verified."))
+                    XCTAssertEqual(limits.count, 2, "Both supplied commands retain their nonexecution qualification.")
+                    let secondLimit = limits.element(boundBy: 1)
+                    reveal(secondLimit, in: app); XCTAssertTrue(secondLimit.isHittable)
+                }
+                if let (claimIndex, label) = row.citations[index] {
+                    let citation = app.buttons["source.fact.\(claimIndex)"]
+                    reveal(citation, in: app)
+                    XCTAssertEqual(citation.label, "Inspect source: \(label)")
+                    XCTAssertTrue(citation.isHittable, "The matching contextual source must be available without opening the sheet.")
+                }
+                capture(app, row.mode + "-source-and-citation-\(index + 1)")
+                let position = app.staticTexts["preview.position"]
+                reveal(position, in: app)
+                XCTAssertEqual(position.label, "\(index + 1) / \(row.pages.count)")
+                XCTAssertFalse(app.staticTexts["Evidence, not guesswork."].exists)
+                if index + 1 < row.pages.count {
+                    let next = app.buttons["preview.next"]
+                    reveal(next, in: app); XCTAssertTrue(next.isHittable); next.tap()
+                }
+            }
+            let setup = app.staticTexts.matching(identifier: "setup.summary")
+                .matching(NSPredicate(format: "label CONTAINS %@", row.setup)).firstMatch
+            reveal(setup, in: app)
+            XCTAssertTrue(setup.isHittable, "The declared setup summary must contain its own command, independent of duplicate reader text.")
+            capture(app, row.mode + "-setup-summary")
+            for text in (row.missingDescription ? ["No setup file was cited."] : []) + row.coverage + ["Code inspection does not confirm that the project runs successfully."] {
+                let fact = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+                reveal(fact, in: app)
+                guard fact.isHittable else { XCTFail("Unreadable setup/limit \(row.mode): \(text)"); return }
+            }
+            XCTAssertFalse(app.staticTexts["Evidence, not guesswork."].exists)
+            capture(app, row.mode + "-setup-and-limits")
+        }
+    }
     func testExpandedSourceFactOpensItsOwnEvidence() {
         let app = launch()
         let repo = app.buttons["repo.cli/cli"]
