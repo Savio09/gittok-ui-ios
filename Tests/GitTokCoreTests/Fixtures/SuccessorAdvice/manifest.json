@@ -1,0 +1,38 @@
+{
+  "producer_revision": "34885d682d37cbe9a24cc247a9e816d1b5dadd65",
+  "source_manifest_sha256": "15e69d8c732e4821b7ffb6b7243161e6aa75d3cf207e706a65d25e816fb1bee0",
+  "fixtures": {
+    "active.json": {
+      "sha256": "c8daed8371bd9ab13dd1a34843fd731bd52619286b087aae7725a4f75f55a9c8",
+      "bytes": 321
+    },
+    "failed_expired.json": {
+      "sha256": "f2efd330b6b926d5a0be83e99c24fbbdf4d246c41c56809e706c87b8028a6735",
+      "bytes": 353
+    },
+    "interrupted_expired.json": {
+      "sha256": "2e6fc6bd5f35f8882850c3696351311b386d39b890d8ee6e1f1890bc37ad16b4",
+      "bytes": 352
+    },
+    "no_paid_cancelled.json": {
+      "sha256": "76421d0b0622f44d2784383499ca8e018029e5c4fb68fd8afe29b6608ba33e21",
+      "bytes": 325
+    },
+    "ready_existing.json": {
+      "sha256": "04d5a97f55051e7528e0201873e952c9737eaa55b4228aefa5b46293d539b0f2",
+      "bytes": 342
+    },
+    "ready_expired.json": {
+      "sha256": "89db38537683d8b7550a9928f9ab64757ea1d4666362faaab73c55cb0c9a413e",
+      "bytes": 338
+    },
+    "source_changed.json": {
+      "sha256": "9a60eefb3499445ef40dcf29e8f18df40732fb900b816f247d6e7fc266b2b1bd",
+      "bytes": 362
+    },
+    "unknown_outcome.json": {
+      "sha256": "e84ba93ae9689a3d0a98095f12e3cfdeea60da74a148fad34d7c1864b4522c24",
+      "bytes": 376
+    }
+  }
+}

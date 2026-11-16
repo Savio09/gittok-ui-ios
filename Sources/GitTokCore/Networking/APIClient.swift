@@ -38,6 +38,9 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     private var protectedEndpoint: WalkthroughEndpoint?
     private var afterReceiptEOF: @Sendable () -> Void = {}
     private var afterReceiptCompletion: @Sendable () -> Void = {}
+    private var adviceMonotonic: @Sendable () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
+    private var afterAdviceEOF: @Sendable () -> Void = {}
+    private var afterAdviceCompletion: @Sendable () -> Void = {}
     public init(baseURL: URL, session: URLSession? = nil, authentication: APIAuthentication? = nil) {
         self.authentication = authentication
         self.baseURL = baseURL
@@ -50,12 +53,15 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     }
     init(protectedEndpoint: WalkthroughEndpoint, session: URLSession? = nil, authentication: APIAuthentication,
          beforeProtectedDispatch: @escaping @Sendable () async throws -> Void,
-         afterReceiptEOF: @escaping @Sendable () -> Void = {}, afterReceiptCompletion: @escaping @Sendable () -> Void = {}) {
+         afterReceiptEOF: @escaping @Sendable () -> Void = {}, afterReceiptCompletion: @escaping @Sendable () -> Void = {},
+         adviceMonotonic: @escaping @Sendable () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) },
+         afterAdviceEOF: @escaping @Sendable () -> Void = {}, afterAdviceCompletion: @escaping @Sendable () -> Void = {}) {
         self.init(baseURL: protectedEndpoint.baseURL, session: session, authentication: authentication)
         self.protectedEndpoint = protectedEndpoint
         self.beforeProtectedDispatch = beforeProtectedDispatch
         self.afterReceiptEOF = afterReceiptEOF
         self.afterReceiptCompletion = afterReceiptCompletion
+        self.adviceMonotonic = adviceMonotonic; self.afterAdviceEOF = afterAdviceEOF; self.afterAdviceCompletion = afterAdviceCompletion
     }
     public static func validatedBaseURL(_ value: String) throws -> URL {
         guard let url = SafeURL.link(value.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -97,6 +103,39 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
         let endpoint = try requireProtectedEndpoint()
         let url = endpoint.baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(receiptID.rawValue)
         return try await receipt(URLRequest(url: url), origin: .receiptGET)
+    }
+    /// Created only by this protected API after authentication and the live dispatch gate.
+    struct AdviceDispatch: Sendable {
+        let outgoing: URLRequest
+        let request: WalkthroughAdviceRequest
+        let dispatchedAt: Int64
+        fileprivate init(outgoing: URLRequest, request: WalkthroughAdviceRequest, dispatchedAt: Int64) {
+            self.outgoing = outgoing; self.request = request; self.dispatchedAt = dispatchedAt
+        }
+    }
+    func successorAdvice(_ advice: WalkthroughAdviceRequest) async throws -> VerifiedWalkthroughAdvice {
+        let endpoint = try requireProtectedEndpoint()
+        guard let authentication, let beforeProtectedDispatch else { throw APIError.untrustedAuthenticationOrigin }
+        let url = endpoint.baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(advice.target.predecessorReceiptID.rawValue).appendingPathComponent("successor-advice")
+        var outgoing = URLRequest(url: url); outgoing.httpMethod = "POST"; outgoing.timeoutInterval = 20
+        outgoing.httpBody = try IntentEncoding.encode(["expected_github_id": advice.target.expectedGitHubID])
+        outgoing.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        outgoing.setValue("application/json", forHTTPHeaderField: "Accept")
+        outgoing.setValue(try await authentication.authorization(for: url), forHTTPHeaderField: "Authorization")
+        try await beforeProtectedDispatch()
+        try Task.checkCancellation()
+        let dispatch = AdviceDispatch(outgoing: outgoing, request: advice, dispatchedAt: adviceMonotonic())
+        let completion: BoundedResponse.AdviceCompletion
+        do {
+            completion = try await BoundedResponse.loadAdviceCompletion(session: session, dispatch: dispatch,
+                afterEOF: afterAdviceEOF, afterVerifiedCompletion: afterAdviceCompletion)
+        } catch {
+            if let failure = error as? APIError { throw failure }
+            throw transportError(error)
+        }
+        if completion.response.statusCode == 401 { throw APIError.authenticationRequired }
+        guard completion.response.statusCode == 200 else { throw httpError(completion.response.statusCode, data: completion.data) }
+        return try WalkthroughAdviceDecoder.decode(completion)
     }
     private func requireProtectedEndpoint() throws -> WalkthroughEndpoint {
         guard authentication != nil else { throw APIError.authenticationRequired }

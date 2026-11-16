@@ -4,7 +4,7 @@ import Network
 
 /// Real loopback HTTP, so redirects and streaming cancellation pass through
 /// Foundation's transport rather than a URLProtocol response shortcut.
-private final class ResponseServer: @unchecked Sendable {
+final class ResponseServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "gittok.response-test")
     private let lock = NSLock()

@@ -6,6 +6,27 @@ import Foundation
 /// https://developer.apple.com/documentation/foundation/urlsession/asyncbytes
 // Internal limit injection lets transport tests use small real HTTP streams.
 enum BoundedResponse {
+    struct AdviceCompletion: Sendable {
+        let data: Data
+        let response: HTTPURLResponse
+        let request: WalkthroughAdviceRequest
+        let dispatchedAt: Int64
+        fileprivate init(data: Data, response: HTTPURLResponse, request: WalkthroughAdviceRequest, dispatchedAt: Int64) {
+            self.data = data; self.response = response; self.request = request; self.dispatchedAt = dispatchedAt
+        }
+    }
+    static func loadAdviceCompletion(session: URLSession, dispatch: APIClient.AdviceDispatch,
+                                     afterEOF: @Sendable () -> Void = {},
+                                     afterVerifiedCompletion: @Sendable () -> Void = {}) async throws -> AdviceCompletion {
+        let (data, response) = try await readThroughEOF(session: session, request: dispatch.outgoing, limit: 2048, afterEOF: afterEOF)
+        if response.statusCode == 200 {
+            guard let proof = response.value(forHTTPHeaderField: "GitTok-Action-Advice-SHA256"),
+                  IntentEncoding.isDigest(proof), proof == IntentEncoding.digest(data) else { throw APIError.invalidResponse }
+            afterVerifiedCompletion()
+        }
+        return AdviceCompletion(data: data, response: response, request: dispatch.request, dispatchedAt: dispatch.dispatchedAt)
+    }
+
     /// Exact origin payload proof survives late cancellation; this does not persist or publish it.
     static func loadReceiptCompletion(session: URLSession, request: URLRequest, limit: Int = 8 * 1024 * 1024,
                                       afterEOF: @Sendable () -> Void = {},
