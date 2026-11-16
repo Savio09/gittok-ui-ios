@@ -66,8 +66,7 @@ import Observation
             requestedCursor = nil; hasSearched = true; error = nil
         } catch {
             guard requestID == token, !Task.isCancelled, !(error is CancellationError) else { return }
-            if case APIError.http(_, let message) = error { self.error = message }
-            else { self.error = error.localizedDescription }
+            self.error = RepositoryFailureMessage.message(for: error)
             if case APIError.http(400, _) = error { nextCursor = nil; requestedCursor = nil }
         }
     }

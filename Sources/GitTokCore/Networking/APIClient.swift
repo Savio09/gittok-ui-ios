@@ -3,19 +3,7 @@ import Foundation
 public enum APIError: LocalizedError, Equatable, Sendable {
     case authenticationRequired, untrustedAuthenticationOrigin
     case invalidBaseURL, invalidRepository, invalidSearch, invalidResponse, http(Int, String), decoding, transport(String)
-    public var errorDescription: String? {
-        switch self {
-        case .authenticationRequired: "Sign in to generate or reopen an account walkthrough."
-        case .untrustedAuthenticationOrigin: "Walkthrough authentication is not configured for this backend. Public browsing is still available."
-        case .invalidBaseURL: "Enter an HTTP or HTTPS server address without credentials, query, or fragment."
-        case .invalidRepository: "Enter a GitHub repository as owner/repository."
-        case .invalidSearch: "Enter a search up to 256 bytes without control characters."
-        case .invalidResponse: "The server returned an invalid response."
-        case .http(let code, let message): "Server error \(code): \(message)"
-        case .decoding: "The server response could not be read. Check that this backend supports GitTok’s preview API."
-        case .transport(let message): message
-        }
-    }
+    public var errorDescription: String? { RepositoryFailureMessage.message(for: self) }
 }
 public protocol RepositoryAPI: Sendable {
     func feed(cursor: String?) async throws -> Feed

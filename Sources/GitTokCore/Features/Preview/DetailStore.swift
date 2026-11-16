@@ -299,7 +299,7 @@ import Observation
                 }
                 if case APIError.http(404, _) = error { denySource(); return }
                 else { sourceCheck = .unverified }
-                if preview == nil { self.error = sourceDenied ? unavailableMessage : error.localizedDescription }
+                if preview == nil { self.error = sourceDenied ? unavailableMessage : RepositoryFailureMessage.message(for: error) }
                 else if !request.automatic { refreshError = sourceCheckMessage }
             }
         }
