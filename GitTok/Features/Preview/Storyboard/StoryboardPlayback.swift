@@ -9,6 +9,8 @@ import GitTokCore
     private(set) var state: State = .ready
     private(set) var wordRange: NSRange?
     private(set) var revealed = false
+    private(set) var started = false
+    var cursor: PreviewCursor { PreviewCursor(index: index, started: started) }
     @ObservationIgnored private let driver: any NarrationDriver
     @ObservationIgnored private var token: UUID?
     var beat: ResolvedStoryBeat { beats[index] }
@@ -27,9 +29,12 @@ import GitTokCore
         let cue = beat.cueUTF16Offset
         return min(1, Double(max(1, NSMaxRange(wordRange) - cue)) / Double(max(1, beat.narration.utf16.count - cue)))
     }
-    init(beats: [ResolvedStoryBeat], driver: (any NarrationDriver)? = nil) {
+    init(beats: [ResolvedStoryBeat], cursor: PreviewCursor = PreviewCursor(), driver: (any NarrationDriver)? = nil) {
         precondition(!beats.isEmpty)
         self.beats = beats
+        let restored = cursor.validated(count: beats.count)
+        index = restored.index; started = restored.started
+        state = restored.started ? .paused : .ready
         #if DEBUG
         if let driver { self.driver = driver }
         else if ProcessInfo.processInfo.environment["GITTOK_NARRATION_DRIVER"] == "unavailable" { self.driver = UnavailableNarrationDriver() }
@@ -52,7 +57,7 @@ import GitTokCore
         state = .paused; driver.pause()
     }
     func stop() {
-        token = nil; driver.stop()
+        token = nil; driver.stop(); started = false
         if state != .unavailable { state = .ready }
         wordRange = nil
     }
@@ -64,6 +69,7 @@ import GitTokCore
     func previous() { select(index - 1) }
     func replay() { stop(); revealed = false; start() }
     private func start() {
+        started = true
         let newToken = UUID(); token = newToken; wordRange = nil; revealed = false; state = .playing
         driver.speak(beat.narration, token: newToken)
     }

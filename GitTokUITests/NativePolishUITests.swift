@@ -36,6 +36,16 @@ import XCTest
 }
 
 @MainActor extension XCUIApplication {
+    func configureWalkthroughFixture(_ mode: String, id: String = UUID().uuidString) {
+        let env = ProcessInfo.processInfo.environment
+        guard let isolation = env["GITTOK_OFFLINE_RUN"] ?? env["TEST_RUNNER_GITTOK_OFFLINE_RUN"] else {
+            XCTFail("Use scripts/test-ios.sh for isolated walkthrough fixtures"); return
+        }
+        launchEnvironment["GITTOK_OFFLINE_RUN"] = isolation
+        launchEnvironment["GITTOK_SESSION_FIXTURE"] = id
+        launchEnvironment["GITTOK_BASE_URL"] = "http://127.0.0.1:18580/gittok/owner/\(id)/\(mode)"
+        launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.uitests.\(id)"
+    }
     func launchForReturningUser() {
         launchEnvironment["GITTOK_ONBOARDING"] = "skip"
         launchEnvironment["GITTOK_AUTH_DISABLED"] = "1"

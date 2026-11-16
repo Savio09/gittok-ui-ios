@@ -85,3 +85,46 @@ test('source context survives the source-to-ready HTTP transition unchanged', as
   assert.equal(ready.preview.source_context.metadata_observed_at, '2026-11-01T11:59:59Z');
   assert.equal(ready.preview.sections.length, 3);
 });
+
+test('isolated owner fixture proves exact response bytes and counts keyed receipt-only recovery', async () => {
+  const crypto = require('node:crypto');
+  const run = crypto.randomUUID();
+  const actionKey = crypto.randomUUID();
+  const endpoint = `${base}/owner/${run}/paused`;
+  assert.equal((await fetch(`${endpoint}/v1/feed`)).status, 200);
+  const response = await fetch(`${endpoint}/v1/repos/cli/cli/walkthrough`, {
+    method: 'POST', headers: { 'Authorization': 'Bearer offline-session-fixture', 'Idempotency-Key': actionKey }, body: '{}'
+  });
+  assert.equal(response.status, 200);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(response.headers.get('GitTok-Receipt-SHA256'), crypto.createHash('sha256').update(bytes).digest('hex'));
+  const receipt = JSON.parse(bytes);
+  assert.equal(receipt.state, 'failed');
+  assert.equal((await fetch(`${endpoint}/v1/walkthroughs/${receipt.id}`, { headers: { Authorization: 'Bearer offline-session-fixture' } })).status, 200);
+  const metrics = await (await fetch(`${endpoint}/fixture/metrics`)).json();
+  assert.equal(metrics.posts, 1); assert.equal(metrics.gets, 1);
+  assert.deepEqual(metrics.keys, [actionKey]);
+  const other = `${base}/owner/${crypto.randomUUID()}/paused`;
+  assert.equal((await (await fetch(`${other}/fixture/metrics`)).json()).posts, 0);
+  assert.equal((await fetch(`${other}/v1/repos/cli/cli/walkthrough`, { method: 'POST' })).status, 401);
+  assert.equal(await (await fetch(`${base}/malformed/v1/feed`)).text(), '{broken');
+});
+
+test('existing narrative UI fixtures use the isolated keyed capability without changing story bytes', async () => {
+  const crypto = require('node:crypto');
+  for (const mode of ['walkthrough', 'visual-walkthrough', 'source-context']) {
+    const endpoint = `${base}/owner/${crypto.randomUUID()}/${mode}`;
+    const source = (await (await fetch(`${endpoint}/v1/feed`)).json()).items[0];
+    const path = `${endpoint}/v1/repos/${source.slug}/walkthrough`;
+    assert.equal((await fetch(path, {method: 'POST'})).status, 401);
+    const headers = {Authorization: 'Bearer offline-session-fixture', 'Idempotency-Key': crypto.randomUUID()};
+    const start = await fetch(path, {method: 'POST', headers});
+    assert.equal(start.status, 202);
+    const receipt = await start.json(), poll = `${endpoint}/v1/walkthroughs/${receipt.id}`;
+    assert.equal((await (await fetch(poll, {headers})).json()).state, 'writing');
+    const response = await fetch(poll, {headers}), bytes = Buffer.from(await response.arrayBuffer());
+    assert.equal(response.headers.get('GitTok-Receipt-SHA256'), crypto.createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(JSON.parse(bytes).state, 'ready');
+    assert.equal(JSON.parse(bytes).preview.slug, source.slug);
+  }
+});

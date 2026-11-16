@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import Observation
 @testable import GitTokCore
 
 extension WalkthroughCoordinatorTests {
@@ -404,6 +405,22 @@ extension WalkthroughCoordinatorTests {
         try await owner.close(); XCTAssertEqual(calls.read(), ["POST", "GET"])
     }
 
+    func testOwnerWeakRegistrationBookkeepingDoesNotInvalidateConstructingView() async throws {
+        let url = URL(string: "https://configured.test")!, config = try WalkthroughOwner.Configuration(configuredBaseURL: url, deployment: "d", realm: "r")
+        let owner = WalkthroughOwner(configuration: config, location: try location(), environment: environment())
+        try owner.installSession(ownerSession(url))
+        let route = owner.openProject(try RepoAddress("o/r")), api = OwnerSourceAPI(preview: try source())
+        let invalidated = CoordinatorBox(0)
+        let first = withObservationTracking { owner.makeDetailStore(api: api, route: route) } onChange: { invalidated.change { $0 += 1 } }
+        let second = owner.makeDetailStore(api: api, route: route)
+        XCTAssertEqual(invalidated.read(), 0, "SwiftUI destination construction must not invalidate itself through weak registration")
+        let recoveryChanged = CoordinatorBox(false)
+        withObservationTracking { XCTAssertFalse(first.recoveryRequired) } onChange: { recoveryChanged.change { $0 = true } }
+        owner.requireRecovery()
+        XCTAssertTrue(recoveryChanged.read()); XCTAssertTrue(first.recoveryRequired); XCTAssertTrue(second.recoveryRequired)
+        try await owner.close()
+    }
+
 }
 
 
@@ -413,5 +430,125 @@ private struct OwnerSourceAPI: RepositoryAPI {
     func feed(cursor: String?) async throws -> Feed { throw APIError.invalidResponse }
     func preview(_ address: RepoAddress) async throws -> RepoPreview {
         if failing?.read() == true { throw URLError(.notConnectedToInternet) }; return preview
+    }
+}
+
+extension WalkthroughCoordinatorTests {
+    func testOwnerStorageRefusalIsObservableOnlyForExactRetainedConsumerAndRetryDoesNotInitialize() async throws {
+        let url = URL(string: "https://configured.test/api")!, location = try location()
+        let config = try WalkthroughOwner.Configuration(configuredBaseURL: url, deployment: "d", realm: "r")
+        let owner = WalkthroughOwner(configuration: config, location: location, environment: environment())
+        let api = OwnerSourceAPI(preview: try source())
+        let guest = owner.makeDetailStore(api: api, route: owner.openProject(try RepoAddress("o/r")))
+        try owner.installSession(WalkthroughOwner.Session(owner: .account(instance: "instance", userID: "user"), sessionID: "s",
+            browsingBaseURL: url, isActive: true, eligible: false, token: { XCTFail("storage retry acquired token"); return nil }, isCurrent: { true }))
+        let route = owner.openProject(try RepoAddress("o/r")), detail = owner.makeDetailStore(api: api, route: route)
+        await detail.load(route.address)
+        let changed = CoordinatorBox(false)
+        withObservationTracking { XCTAssertNil(detail.walkthroughStorageFailure) } onChange: { changed.change { $0 = true } }
+        do { try await owner.start(.established); XCTFail("established absence") } catch { XCTAssertEqual(error as? WalkthroughOwner.Failure, .absence) }
+        XCTAssertTrue(changed.read()); XCTAssertEqual(detail.walkthroughStorageFailure, .absence)
+        XCTAssertNil(guest.walkthroughStorageFailure)
+        owner.requireRecovery()
+        do { try await detail.retryWalkthroughStorage(); XCTFail("retry initialized absence") } catch { XCTAssertEqual(error as? WalkthroughOwner.Failure, .absence) }
+        XCTAssertEqual(detail.walkthroughStorageFailure, .absence); XCTAssertTrue(detail.recoveryRequired)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.storeURL.path))
+        let initialized = try await WalkthroughActions.initializeEmpty(at: location)
+        try await initialized.close()
+        try await detail.retryWalkthroughStorage()
+        XCTAssertNil(detail.walkthroughStorageFailure); XCTAssertTrue(detail.recoveryRequired)
+        XCTAssertEqual(try snapshot(location).records.count, 0)
+        owner.dismiss(route)
+        XCTAssertNil(detail.walkthroughStorageFailure)
+        do { try await detail.retryWalkthroughStorage(); XCTFail("dismissed consumer retried") } catch { XCTAssertEqual(error as? WalkthroughOwner.Failure, .invalidTransition) }
+        try await owner.close()
+    }
+    func testOwnerMismatchedSourceAndRegistrationOverflowCannotRetryStorage() async throws {
+        let url = URL(string: "https://configured.test/api")!, location = try location()
+        let owner = WalkthroughOwner(configuration: try .init(configuredBaseURL: url, deployment: "d", realm: "r"), location: location, environment: environment())
+        try owner.installSession(WalkthroughOwner.Session(owner: .account(instance: "instance", userID: "user"), sessionID: "s",
+            browsingBaseURL: url, isActive: true, eligible: false, token: { nil }, isCurrent: { true }))
+        let route = owner.openProject(try RepoAddress("o/r")), api = OwnerSourceAPI(preview: try source())
+        let registered = (0..<256).map { _ in owner.makeDetailStore(api: api, route: route) }
+        let overflow = owner.makeDetailStore(api: api, route: route)
+        await registered[0].load(try RepoAddress("other/repo")); await overflow.load(route.address)
+        do { try await owner.start(.established) } catch {}
+        for store in [registered[0], overflow] {
+            XCTAssertNil(store.walkthroughStorageFailure)
+            do { try await store.retryWalkthroughStorage(); XCTFail("ineligible consumer retried") } catch { XCTAssertEqual(error as? WalkthroughOwner.Failure, .invalidTransition) }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.storeURL.path)); try await owner.close()
+    }
+}
+
+extension WalkthroughCoordinatorTests {
+    func testDisabledOwnerTracksPresentationBindingWithoutStorageOrProtectedWork() async throws {
+        let location = try location(), url = URL(string: "https://configured.test/api")!
+        var env = environment(); env.beforeFileOperation = { _ in XCTFail("Disabled presentation binding touched storage") }
+        let owner = WalkthroughOwner(configuration: .disabled, location: location, environment: env)
+        func session(_ user: String, _ id: String) -> WalkthroughOwner.Session {
+            .init(owner: .account(instance: "instance", userID: user), sessionID: id, browsingBaseURL: url,
+                isActive: true, eligible: true, token: { XCTFail("Disabled owner acquired a token"); return nil }, isCurrent: { true })
+        }
+        try owner.installSession(session("A", "A"))
+        let navigationA = owner.navigationGeneration, bindingA = owner.sessionBindingGeneration
+        try owner.installSession(nil); try owner.installSession(session("A", "B"))
+        XCTAssertEqual(owner.navigationGeneration, navigationA); XCTAssertNotEqual(owner.sessionBindingGeneration, bindingA)
+        let bindingB = owner.sessionBindingGeneration
+        try owner.installSession(session("A", "B")); XCTAssertEqual(owner.sessionBindingGeneration, bindingB)
+        try owner.installSession(session("C", "C")); XCTAssertNotEqual(owner.navigationGeneration, navigationA)
+        let navigationC = owner.navigationGeneration
+        owner.revokeBinding(); XCTAssertNotEqual(owner.navigationGeneration, navigationC)
+        XCTAssertEqual(owner.status, .disabled)
+        try await owner.start(.firstUseInspection)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.storeURL.path)); try await owner.close()
+    }
+}
+
+extension WalkthroughCoordinatorTests {
+    func testBrowsingMismatchRevokesRetainedAuthorityEvenWhileSessionIsNil() async throws {
+        for target in [URL(string: "https://other.test/api"), URL(string: "https://configured.test/other"), nil] {
+            let url = URL(string: "https://configured.test/api")!, location = try location()
+            let owner = WalkthroughOwner(configuration: try .init(configuredBaseURL: url, deployment: "d", realm: "r"), location: location, environment: environment())
+            let context = WalkthroughOwner.Session(owner: .account(instance: "instance", userID: "user"), sessionID: "A", browsingBaseURL: url,
+                isActive: true, eligible: true, token: { XCTFail("Unstarted owner acquired token"); return nil }, isCurrent: { true })
+            try owner.installSession(context)
+            let route = owner.openProject(try RepoAddress("o/r")), generation = owner.navigationGeneration
+            owner.requireRecovery(); try owner.installSession(nil)
+            owner.updateBrowsingEndpoint(URL(string: "https://CONFIGURED.test:443/api/")!)
+            XCTAssertEqual(owner.navigationGeneration, generation); XCTAssertTrue(owner.recoveryRequired(for: route))
+            owner.updateBrowsingEndpoint(target)
+            XCTAssertNotEqual(owner.navigationGeneration, generation); XCTAssertFalse(owner.recoveryRequired(for: route))
+            owner.updateBrowsingEndpoint(url); try owner.installSession(context)
+            XCTAssertFalse(owner.recoveryRequired(for: route), "Matching endpoint return cannot resurrect the old command")
+            let detail = owner.makeDetailStore(api: OwnerSourceAPI(preview: try source()), route: route)
+            XCTAssertFalse(detail.recoveryRequired)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: location.storeURL.path)); try await owner.close()
+        }
+    }
+}
+
+extension WalkthroughCoordinatorTests {
+    func testDetailEvidenceIdentityIsStableAcrossWithdrawalAndChangesWithAcceptedContent() async throws {
+        let changed = CoordinatorBox(false)
+        let url = CoordinatorHTTP.register { _ in
+            let description = changed.read() ? "changed" : "story"
+            return Data("{\"id\":\"receipt\",\"state\":\"ready\",\"preview\":{\"presentation\":\"walkthrough\",\"id\":\"story\",\"owner\":\"o\",\"name\":\"r\",\"slug\":\"o/r\",\"kind\":\"library\",\"description\":\"\(description)\",\"github_url\":\"https://github.com/o/r\",\"github_id\":42}}".utf8)
+        }
+        let owner = WalkthroughOwner(configuration: try .init(configuredBaseURL: url, deployment: "d", realm: "r"), location: try location(), environment: environment())
+        try owner.installSession(ownerSession(url)); try await owner.start(.firstUseInspection); try await owner.initializeNewStore()
+        let route = owner.openProject(try RepoAddress("o/r")), detail = owner.makeDetailStore(api: OwnerSourceAPI(preview: try source()), route: route)
+        await detail.load(route.address)
+        let sourceID = try XCTUnwrap(detail.previewIdentity); XCTAssertEqual(sourceID.count, 64)
+        detail.setWalkthroughActive(true); await ownerUntil { detail.preview?.isWalkthrough == true }
+        let acceptedID = try XCTUnwrap(detail.previewIdentity); XCTAssertNotEqual(acceptedID, sourceID)
+        detail.setWalkthroughActive(false); XCTAssertEqual(detail.previewIdentity, sourceID)
+        detail.setWalkthroughActive(true); await ownerUntil { detail.preview?.isWalkthrough == true }
+        XCTAssertEqual(detail.previewIdentity, acceptedID)
+        detail.setWalkthroughActive(false); changed.change { $0 = true }
+        detail.setWalkthroughActive(true); await ownerUntil { detail.preview?.description == "changed" }
+        XCTAssertNotEqual(detail.previewIdentity, acceptedID)
+        owner.invalidateEligibility(); XCTAssertEqual(detail.previewIdentity, sourceID)
+        try await owner.close()
     }
 }

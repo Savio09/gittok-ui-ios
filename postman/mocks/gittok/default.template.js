@@ -1,6 +1,8 @@
 // Local-only contract simulation. Fixtures are actual Go builder/handler output.
 // Scenarios simulate HTTP failures; they are not live GitHub responses.
 const http = require('http');
+const crypto = require('crypto');
+const ownerRuns = new Map();
 const fixtures = /* GENERATED_FIXTURES */ {};
 // Hand-authored walkthrough HTTP fixture only; never a runtime capture.
 const walkthroughFixture = {"source":{"id":"example/row-report","owner":"example","name":"row-report","slug":"example/row-report","kind":"library","kind_evidence_status":"inferred","evidence_mode":"not_executed","language":"Go","description":"Scripted client fixture: turn rows into a report.","github_url":"https://github.com/example/row-report","sections":[{"kind":"idea","title":"Repository descriptions","body":"Waiting for the scripted walkthrough response.","evidence_mode":"not_executed"}]},"ready":{"id":"example/row-report","owner":"example","name":"row-report","slug":"example/row-report","kind":"library","kind_evidence_status":"inferred","evidence_mode":"not_executed","language":"Go","description":"Scripted client fixture: turn rows into a report.","github_url":"https://github.com/example/row-report","presentation":"walkthrough","sections":[{"id":"fixture-scene-purpose","kind":"idea","title":"The idea","body":"This test project turns incoming rows into a report.","claims":[{"id":"fixture-statement-purpose","label":"This test project turns incoming rows into a report.","source":{"kind":"file","ref":"report.go","lines":"1-1","url":"https://github.com/example/row-report/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/report.go#L1-L1"},"excerpt":"// Turn incoming rows into a report.","explanation":"Hand-authored contract simulation; no live model or target execution.","supports":"This test project turns incoming rows into a report.","limit":"Scripted fixture for client presentation only.","evidence_status":"inferred","confidence":"uncertain"}],"evidence_mode":"not_executed"},{"id":"fixture-scene-workflow","kind":"how","title":"One workflow","body":"A caller passes rows to Summarize.\n\nSummarize aggregates the rows into totals.\n\nThe totals become the returned report.","claims":[{"id":"fixture-statement-action","label":"A caller passes rows to Summarize.","source":{"kind":"file","ref":"report.go","lines":"2-2","url":"https://github.com/example/row-report/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/report.go#L2-L2"},"excerpt":"func Summarize(rows []Row) Report {","explanation":"Hand-authored contract simulation; no live model or target execution.","supports":"A caller passes rows to Summarize.","limit":"Scripted fixture for client presentation only.","evidence_status":"inferred","confidence":"uncertain"},{"id":"fixture-statement-mechanism","label":"Summarize aggregates the rows into totals.","source":{"kind":"file","ref":"report.go","lines":"3-3","url":"https://github.com/example/row-report/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/report.go#L3-L3"},"excerpt":"totals := aggregate(rows)","explanation":"Hand-authored contract simulation; no live model or target execution.","supports":"Summarize aggregates the rows into totals.","limit":"Scripted fixture for client presentation only.","evidence_status":"inferred","confidence":"uncertain"},{"id":"fixture-statement-result","label":"The totals become the returned report.","source":{"kind":"file","ref":"report.go","lines":"4-4","url":"https://github.com/example/row-report/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/report.go#L4-L4"},"excerpt":"return Report{Totals: totals}","explanation":"Hand-authored contract simulation; no live model or target execution.","supports":"The totals become the returned report.","limit":"Scripted fixture for client presentation only.","evidence_status":"inferred","confidence":"uncertain"}],"evidence_mode":"not_executed"}]}};
@@ -21,9 +23,41 @@ http.createServer((req,res) => {
  if (process.env.GITTOK_DIRECT_ROUTING === '1') {
   if (parts.shift() !== 'gittok') { res.writeHead(501); return res.end('Unknown simulation member'); }
  }
- const mode = modes.has(parts[0]) ? parts.shift() : 'default';
+ let ownerRun, ownerMode;
+ if (parts[0] === 'owner' && /^[0-9a-f-]{36}$/i.test(parts[1] || '') && ['paused','ready','retry','walkthrough','visual-walkthrough','source-context','walkthrough-failed'].includes(parts[2])) {
+  parts.shift(); ownerRun = parts.shift(); ownerMode = parts.shift();
+ }
+ const mode = ownerRun ? (modes.has(ownerMode) ? ownerMode : 'owner-' + ownerMode) : modes.has(parts[0]) ? parts.shift() : 'default';
  const route = '/' + parts.join('/');
- const send = (code,body) => { res.writeHead(code, {'Content-Type':'application/json','Cache-Control':'no-store'}); res.end(JSON.stringify(body)); console.log(JSON.stringify({method:req.method,path:u.pathname,status:code,mode})); };
+ const send = (code,body) => { const bytes=Buffer.from(JSON.stringify(body)); res.writeHead(code, {'Content-Type':'application/json','Cache-Control':'no-store','GitTok-Receipt-SHA256':crypto.createHash('sha256').update(bytes).digest('hex')}); res.end(bytes); console.log(JSON.stringify({method:req.method,path:u.pathname,status:code,mode})); };
+ if (ownerRun && !modes.has(ownerMode)) {
+  if (!ownerRuns.has(ownerRun)) ownerRuns.set(ownerRun,{posts:0,gets:0,sources:0,keys:[],receipts:new Map()});
+  const run=ownerRuns.get(ownerRun);
+  if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,keys:run.keys});
+  const source=previews.get('cli/cli');
+  if (route === '/v1/feed' && req.method === 'GET') return send(200,{items:[source]});
+  if (route === '/v1/repos/cli/cli/preview' && req.method === 'GET') {
+   run.sources++;
+   if (ownerMode === 'retry' && run.sources !== 2) return send(503,{error:'Explicit source refresh failure fixture.'});
+   return send(200,source);
+  }
+  if (req.headers.authorization !== 'Bearer offline-session-fixture') return send(401,{error:'Synthetic session required.'});
+  if (route === '/v1/repos/cli/cli/walkthrough' && req.method === 'POST') {
+   const key=req.headers['idempotency-key'];
+   if (typeof key !== 'string' || !/^[A-Za-z0-9_:.-]{16,128}$/.test(key)) return send(400,{error:'Saved action key required.'});
+   const id='receipt_'+crypto.createHash('sha256').update(ownerRun+key).digest('hex').slice(0,24);
+   run.posts++; run.keys.push(key); if (!run.receipts.has(id)) run.receipts.set(id,{polls:0});
+   return send(ownerMode === 'ready' ? 202 : 200,{id,state:ownerMode === 'ready' ? 'queued' : 'failed',poll_after_ms:250});
+  }
+  if (route.startsWith('/v1/walkthroughs/') && req.method === 'GET') {
+   run.gets++; const id=route.split('/').pop(), receipt=run.receipts.get(id);
+   if (!receipt) return send(404,{error:'Unknown fixture receipt; never retry POST.'});
+   receipt.polls++;
+   const ready={...walkthroughFixture.ready,id:source.id,owner:source.owner,name:source.name,slug:source.slug,github_url:source.github_url};
+   return send(200,ownerMode === 'ready' ? {id,state:'ready',preview:ready} : {id,state:'failed'});
+  }
+  return send(501,{error:'Owner fixture route not simulated.'});
+ }
  if(mode === 'walkthrough' || mode === 'visual-walkthrough' || mode === 'source-context' || mode === 'walkthrough-failed') {
   const selectedWalkthrough = mode === 'source-context'
    ? {source: load('context-source-report.json'), ready: load('context-walkthrough-selected.json')}
@@ -31,6 +65,7 @@ http.createServer((req,res) => {
   const repositoryRoute = '/v1/repos/' + selectedWalkthrough.source.slug;
   if(route === '/v1/feed' && req.method === 'GET') return send(200,{items:[selectedWalkthrough.source]});
   if(route === repositoryRoute + '/preview' && req.method === 'GET') return send(200,selectedWalkthrough.source);
+  if (ownerRun && (req.headers.authorization !== 'Bearer offline-session-fixture' || (req.method === 'POST' && !/^[A-Za-z0-9_-]{16,128}$/.test(req.headers['idempotency-key']||'')))) return send(401,{error:'Synthetic keyed session required.'});
   const id='0123456789abcdef0123456789abcdef';
   if(route === repositoryRoute + '/walkthrough' && req.method === 'POST') { if(mode === 'walkthrough-failed') return send(200,{id,state:'failed',poll_after_ms:0,message:'A source-grounded walkthrough could not be completed.'}); walkthroughPolls.set(id,0); return send(202,{id,state:'queued',poll_after_ms:250}); }
   if(route === '/v1/walkthroughs/'+id && req.method === 'GET') {

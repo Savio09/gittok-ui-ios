@@ -12,12 +12,14 @@ struct DetailView: View {
     @State private var loadAttempt = 0
     @State private var handledAttempt = 0
     private struct LoadRequest: Hashable { let address: RepoAddress; let attempt: Int; let active: Bool }
+    private var walkthroughActive: Bool { isActive && evidence == nil }
+    @Environment(AccountSession.self) private var account
     @Environment(DiscoveryPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
 
-    init(address: RepoAddress, api: any RepositoryAPI, openEvidenceOnLoad: Bool = false, isActive: Bool = true, onSkip: (() -> Void)? = nil) {
-        self.address = address; self.openEvidenceOnLoad = openEvidenceOnLoad; self.isActive = isActive; self.onSkip = onSkip
-        _store = State(initialValue: DetailStore(api: api))
+    init(route: WalkthroughOwner.Route, api: any RepositoryAPI, walkthrough: WalkthroughOwner, openEvidenceOnLoad: Bool = false, isActive: Bool = true, onSkip: (() -> Void)? = nil) {
+        self.address = route.address; self.openEvidenceOnLoad = openEvidenceOnLoad; self.isActive = isActive; self.onSkip = onSkip
+        _store = State(initialValue: walkthrough.makeDetailStore(api: api, route: route))
     }
     var body: some View {
         ScrollViewReader { scroll in
@@ -34,23 +36,37 @@ struct DetailView: View {
                                 ProgressView().controlSize(.small)
                                 Text(progress).font(.caption).foregroundStyle(Folio.secondary)
                             }.accessibilityElement(children: .combine).accessibilityIdentifier("walkthrough.progress")
-                        } else if let message = store.walkthroughMessage {
+                        }
+                        if store.walkthroughStorageFailure != nil {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(message).font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("walkthrough.message")
-                                Button("Try walkthrough again") { loadAttempt += 1 }.font(.caption.weight(.semibold)).frame(minHeight: 44).accessibilityIdentifier("walkthrough.retry")
+                                Text("Saved walkthroughs couldn’t be opened. You can keep reading sources.")
+                                    .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("walkthrough.storage-error")
+                                Button("Retry saved walkthroughs") { Task { try? await store.retryWalkthroughStorage() } }
+                                    .disabled(!walkthroughActive).font(.caption.weight(.semibold)).frame(minHeight: 44)
+                                    .accessibilityIdentifier("walkthrough.storage-retry")
                             }
                         }
-                        if store.preparationPaused {
+                        if store.walkthroughStorageFailure == nil && (store.preparationPaused || store.recoveryRequired) {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("Walkthrough preparation paused.").font(.caption).foregroundStyle(Folio.secondary)
-                                Button("Resume walkthrough") { loadAttempt += 1 }.font(.caption.weight(.semibold)).frame(minHeight: 44).accessibilityIdentifier("walkthrough.resume")
+                                Text(store.walkthroughMessage ?? "Walkthrough preparation is paused. Resume when you’re ready.")
+                                    .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("walkthrough.message")
+                                Button("Resume walkthrough") { account.resumeWalkthrough(store) }
+                                    .disabled(!walkthroughActive || !account.canResumeWalkthrough)
+                                    .font(.caption.weight(.semibold)).frame(minHeight: 44).accessibilityIdentifier("walkthrough.resume")
                             }
                         }
+                        if let refreshError = store.refreshError {
+                            Text(refreshError).font(.caption).foregroundStyle(Folio.secondary)
+                                .accessibilityIdentifier("detail.refresh-error")
+                        }
+                        if store.isRefreshing { ProgressView("Refreshing sources…").font(.caption) }
                         PreviewPlayer(repo: repo, onEvidence: { evidence = EvidencePresentation(repo: repo, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
                             // Explicit reading navigation starts the next source page below the fixed header.
                             // https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)
                             scroll.scrollTo("detail.preview-player", anchor: .top)
-                        }).id("detail.preview-player")
+                        }, evidenceIdentity: store.previewIdentity).id("detail.preview-player")
                         identity(repo)
                         interestContext(repo)
                         sourceContext(repo)
@@ -58,6 +74,8 @@ struct DetailView: View {
                             nextInvestigation(repo, section: handoff)
                         }
                         beforeYouClone(repo)
+                        Button("Refresh sources") { loadAttempt += 1 }.font(.caption.weight(.semibold)).frame(minHeight: 44)
+                            .disabled(store.isRefreshing).accessibilityIdentifier("detail.refresh")
                         decisionActions(repo)
                     }
                 }.padding(.horizontal, 20).padding(.bottom, 28).frame(maxWidth: 600).frame(maxWidth: .infinity)
@@ -69,14 +87,15 @@ struct DetailView: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { if let repo = store.preview { BookmarkButton(repo: repo) } } }
             // Loading follows this repository view; foregrounding preserves its story and page.
             // https://developer.apple.com/documentation/swiftui/view/task(id:name:priority:file:line:_:)
-            .task(id: LoadRequest(address: address, attempt: loadAttempt, active: isActive)) {
-                guard isActive, !Task.isCancelled else { return }
+            .task(id: LoadRequest(address: address, attempt: loadAttempt, active: walkthroughActive)) {
+                guard walkthroughActive, !Task.isCancelled else { return }
+                store.setWalkthroughActive(true)
                 if loadAttempt != handledAttempt {
                     handledAttempt = loadAttempt
                     await store.load(address)
                 } else { await store.loadIfNeeded(address) }
             }
-            .onChange(of: isActive) { _, active in if !active { handledAttempt = loadAttempt; store.cancel() } }
+            .onChange(of: walkthroughActive) { _, active in if !active { handledAttempt = loadAttempt; store.cancel() } }
             .onDisappear { handledAttempt = loadAttempt; store.cancel() }
             .onChange(of: store.preview?.previewPages.map(\.id)) { _, _ in previewChanged() }
             .sheet(item: $evidence) { EvidenceSheet(presentation: $0) }

@@ -2,16 +2,45 @@ import SwiftUI
 import GitTokCore
 
 struct StoryboardPlayer: View {
-    let onEvidence: (String?) -> Void
+    let beats: [ResolvedStoryBeat]
     var active: Bool
-    @State private var playback: StoryboardPlayback
+    let evidenceIdentity: String?
+    let cursor: PreviewCursor
+    let onCursor: (PreviewCursor) -> Void
+    let onEvidence: (String?) -> Void
+    @State private var playback: StoryboardPlayback?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let playback {
+                StoryboardContent(playback: playback, active: active, onEvidence: onEvidence)
+            }
+        }
+        // Allocate only when mounted, and release the actual driver on withdrawal.
+        // https://developer.apple.com/documentation/swiftui/state
+        .onAppear { if playback == nil { playback = StoryboardPlayback(beats: beats, cursor: cursor) } }
+        // Nil disables restoration, but unchanged live content keeps its player.
+        // Only this fallback compares beats; published fingerprints use view identity.
+        .onChange(of: evidenceIdentity == nil ? beats : []) { _, current in
+            guard evidenceIdentity == nil, playback != nil else { return }
+            playback?.stop()
+            playback = StoryboardPlayback(beats: current)
+        }
+        .onDisappear {
+            guard let playback else { return }
+            onCursor(playback.cursor)
+            playback.stop()
+            self.playback = nil
+        }
+    }
+}
+
+private struct StoryboardContent: View {
+    let playback: StoryboardPlayback
+    var active: Bool
+    let onEvidence: (String?) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    init(beats: [ResolvedStoryBeat], active: Bool, onEvidence: @escaping (String?) -> Void) {
-        self.active = active; self.onEvidence = onEvidence
-        _playback = State(initialValue: StoryboardPlayback(beats: beats))
-    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             sceneNavigation
@@ -41,7 +70,6 @@ struct StoryboardPlayer: View {
         }.padding(12).background(Folio.olive, in: RoundedRectangle(cornerRadius: 6))
             .onChange(of: active) { _, value in if !value { playback.pause() } }
             .onChange(of: scenePhase) { _, value in if value != .active { playback.pause() } }
-            .onDisappear { playback.stop() }
     }
     private var sceneNavigation: some View {
         ScrollViewReader { proxy in

@@ -4,6 +4,8 @@ import Observation
 /// Public initialization is source-only; internal composition can observe durable walkthroughs.
 @MainActor @Observable public final class DetailStore {
     public private(set) var preview: RepoPreview?
+    /// Cached at publication, never recomputed by SwiftUI body evaluation. Nil cannot restore a cursor.
+    public private(set) var previewIdentity: String?
     public private(set) var isLoading = false
     public private(set) var error: String?
     public private(set) var isRefreshing = false
@@ -18,11 +20,18 @@ import Observation
         guard let ownerRoute else { return false }
         return walkthroughOwner?.recoveryRequired(for: ownerRoute) == true
     }
+    public var walkthroughStorageFailure: WalkthroughOwner.Failure? { walkthroughOwner?.storageFailure(for: self) }
+    public func retryWalkthroughStorage() async throws {
+        guard let walkthroughOwner else { throw WalkthroughOwner.Failure.invalidTransition }
+        try await walkthroughOwner.retryStorage(for: self)
+    }
+    func matchesWalkthroughAddress(_ address: RepoAddress) -> Bool { loadedAddress == address }
     private var coordinator: WalkthroughCoordinator?
     private var routeID: UUID?
     private var subscriptionID: UUID?
     private var resolverGeneration = UUID()
     private var sourcePreview: RepoPreview?
+    private var sourcePreviewIdentity: String?
     private let api: any RepositoryAPI
     private var generation = UUID()
     private var loadedAddress: RepoAddress?
@@ -46,7 +55,7 @@ import Observation
     func suspendWalkthrough() {
         unsubscribe()
         if walkthroughOwner != nil { coordinator = nil; routeID = nil }
-        if preview?.isWalkthrough == true { preview = sourcePreview }
+        if preview?.isWalkthrough == true { preview = sourcePreview; previewIdentity = sourcePreviewIdentity }
     }
     func detachWalkthroughOwner() {
         suspendWalkthrough(); walkthroughOwner = nil; ownerRoute = nil; coordinator = nil; routeID = nil
@@ -72,7 +81,7 @@ import Observation
             case .paused(let message):
                 self.walkthroughProgress = nil; self.walkthroughMessage = message; self.preparationPaused = true
             case .ready(let preview):
-                self.preview = preview; self.walkthroughProgress = nil; self.walkthroughMessage = nil; self.preparationPaused = false
+                self.preview = preview; self.previewIdentity = Self.evidenceIdentity(preview); self.walkthroughProgress = nil; self.walkthroughMessage = nil; self.preparationPaused = false
             }
         }
     }
@@ -95,7 +104,7 @@ import Observation
     }
     public func load(_ address: RepoAddress) async {
         guard !Task.isCancelled else { return }
-        if loadedAddress != address { unsubscribe(); preview = nil; sourcePreview = nil }
+        if loadedAddress != address { unsubscribe(); preview = nil; sourcePreview = nil; previewIdentity = nil; sourcePreviewIdentity = nil }
         if let coordinator, let routeID, !coordinator.matchesRoute(routeID, address: address) { unsubscribe() }
         loadedAddress = address
         subscribe(address)
@@ -114,7 +123,8 @@ import Observation
             let repo = try await api.preview(address)
             try Task.checkCancellation()
             guard generation == token else { return }
-            preview = repo; sourcePreview = repo
+            let identity = Self.evidenceIdentity(repo)
+            preview = repo; sourcePreview = repo; previewIdentity = identity; sourcePreviewIdentity = identity
             if let subscriptionID { coordinator?.updateSource(subscriptionID: subscriptionID, source: repo) }
         } catch {
             guard generation == token, !Task.isCancelled, !(error is CancellationError) else { return }
@@ -122,4 +132,10 @@ import Observation
             else { refreshError = error.localizedDescription }
         }
     }
+    private static func evidenceIdentity(_ preview: RepoPreview) -> String? {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(preview) else { return nil }
+        return IntentEncoding.digest(data)
+    }
+
 }

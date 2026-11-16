@@ -5,6 +5,9 @@ import XCTest
         let app = XCUIApplication()
         app.launchEnvironment["GITTOK_BASE_URL"] = server
         app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.uitests.\(suite)"
+        if let mode = URL(string: server)?.lastPathComponent, ["walkthrough", "walkthrough-failed"].contains(mode) {
+            app.configureWalkthroughFixture(mode, id: suite)
+        }
         return app
     }
     func testFolioNavigationAndInterests() {
@@ -200,6 +203,254 @@ import XCTest
         XCTAssertTrue(message.waitForExistence(timeout: 10))
         XCTAssertTrue(message.isHittable, "Generation failure must be visible without scrolling past the source preview.")
         XCTAssertLessThan(message.frame.minY, app.staticTexts["preview.title"].frame.minY)
+    }
+
+}
+
+/// Synthetic account transitions on the runner-created simulator; no Clerk/provider configured.
+@MainActor final class WalkthroughCompositionUITests: XCTestCase {
+    private func application(_ mode: String = "paused") throws -> (XCUIApplication, URL) {
+        let environment = ProcessInfo.processInfo.environment
+        let isolation = try XCTUnwrap(environment["GITTOK_OFFLINE_RUN"] ?? environment["TEST_RUNNER_GITTOK_OFFLINE_RUN"], "Use scripts/test-ios.sh for isolated session fixtures")
+        let id = UUID().uuidString.lowercased()
+        let url = URL(string: "http://127.0.0.1:18580/gittok/owner/\(id)/\(mode)")!
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_OFFLINE_RUN"] = isolation
+        app.launchEnvironment["GITTOK_SESSION_FIXTURE"] = id
+        app.launchEnvironment["GITTOK_BASE_URL"] = url.absoluteString
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.uitests.\(id)"
+        return (app, url)
+    }
+    private func metrics(_ url: URL) async throws -> [String: Any] {
+        let (data, _) = try await URLSession.shared.data(from: url.appendingPathComponent("fixture/metrics"))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<10 { if element.isHittable { return }; app.swipeUp() }
+    }
+    private func openProject(_ app: XCUIApplication) {
+        let repo = app.buttons["repo.cli/cli"]
+        XCTAssertTrue(repo.waitForExistence(timeout: 15)); repo.tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
+    }
+    func testDeliberateOpenUsesDurableReceiptAndExplicitResume() async throws {
+        let (app, endpoint) = try application(); app.launchForReturningUser(); openProject(app)
+        let resume = app.buttons["walkthrough.resume"]
+        guard resume.waitForExistence(timeout: 10) else { XCTFail("Actual owner must expose paused receipt beside source"); return }
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "synthetic-offline-source-and-recovery-controls"; screenshot.lifetime = .keepAlways; add(screenshot)
+        XCTAssertFalse(app.buttons["walkthrough.retry"].exists)
+        let before = try await metrics(endpoint); XCTAssertEqual(before["posts"] as? Int, 1)
+        reveal(resume, in: app); resume.tap()
+        let deadline = Date().addingTimeInterval(5)
+        var after = try await metrics(endpoint)
+        while after["gets"] as? Int != 1 && Date() < deadline { try await Task.sleep(for: .milliseconds(50)); after = try await metrics(endpoint) }
+        XCTAssertEqual(after["posts"] as? Int, 1); XCTAssertEqual(after["gets"] as? Int, 1)
+        XCTAssertEqual(before["keys"] as? [String], after["keys"] as? [String])
+        XCTAssertTrue(app.staticTexts["preview.title"].exists)
+    }
+    private func action(_ value: String, _ app: XCUIApplication) {
+        app.buttons["fixture.controls"].tap()
+        let button = app.buttons["fixture." + value]
+        XCTAssertTrue(button.waitForExistence(timeout: 3)); button.tap()
+    }
+    private func waitState(_ contains: String, _ app: XCUIApplication) {
+        let state = app.staticTexts["fixture.state"]
+        XCTAssertTrue(NSPredicate(format: "label CONTAINS %@", contains).evaluate(with: state) ||
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", contains), object: state)], timeout: 5) == .completed)
+    }
+    func testNilRenewAndStaleSignOutPreserveSourcePageAndDoNotResume() async throws {
+        let (app, endpoint) = try application(); app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
+        let bookmark = app.buttons["save.cli/cli"]
+        bookmark.tap(); XCTAssertEqual(bookmark.value as? String, "Saved")
+        let next = app.buttons["preview.next"]; reveal(next, in: app); next.tap()
+        let position = app.staticTexts["preview.position"].label
+        action("nil", app); waitState("nil/", app)
+        XCTAssertNotEqual(bookmark.value as? String, "Saved", "Current guest preferences replace account preferences independently")
+        XCTAssertTrue(app.staticTexts["preview.title"].exists)
+        XCTAssertEqual(app.staticTexts["preview.position"].label, position)
+        action("renew", app); waitState("B/active", app)
+        XCTAssertEqual(bookmark.value as? String, "Saved")
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 5))
+        let renewed = try await metrics(endpoint)
+        XCTAssertEqual(renewed["gets"] as? Int, 1, "New eligible visible B subscription may observe the same receipt")
+        action("old-signout", app); action("deleted", app); action("reconcile", app)
+        XCTAssertEqual(app.staticTexts["preview.position"].label, position)
+        let result = try await metrics(endpoint)
+        XCTAssertEqual(result["sources"] as? Int, 1); XCTAssertEqual(result["posts"] as? Int, 1); XCTAssertEqual(result["gets"] as? Int, renewed["gets"] as? Int)
+        action("different", app); waitState("C/active", app)
+        XCTAssertTrue(app.buttons["repo.cli/cli"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["preview.title"].exists)
+    }
+    func testFailedSignOutRemainsDisarmedUntilExplicitResumeEvenBeforeCallback() async throws {
+        let (app, endpoint) = try application(); app.launchForReturningUser()
+        action("hold-token", app); openProject(app); waitState("token-wait", app)
+        action("fail-signout", app); waitState("disarmed", app)
+        action("release-token", app); action("reconcile", app)
+        let resume = app.buttons["walkthrough.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5)); XCTAssertTrue(resume.isEnabled)
+        let beforeResume = try await metrics(endpoint); XCTAssertEqual(beforeResume["posts"] as? Int, 0)
+        reveal(resume, in: app); resume.tap()
+        waitState("/armed/", app)
+        let deadline = Date().addingTimeInterval(5)
+        while try await metrics(endpoint)["posts"] as? Int == 0 && Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let afterResume = try await metrics(endpoint); XCTAssertEqual(afterResume["posts"] as? Int, 1)
+    }
+    func testOldSignOutCompletionCannotRevokeNewSessionAndRestartUsesGET() async throws {
+        let (app, endpoint) = try application(); app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
+        action("hold-signout", app); waitState("disarmed", app)
+        action("renew", app); waitState("B/active", app)
+        action("finish-signout", app); action("old-signout", app)
+        XCTAssertTrue(app.staticTexts["preview.title"].exists); waitState("B/active", app)
+        let before = try await metrics(endpoint); XCTAssertEqual(before["posts"] as? Int, 1)
+        app.terminate(); app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
+        let after = try await metrics(endpoint)
+        XCTAssertEqual(after["posts"] as? Int, 1); XCTAssertEqual(after["gets"] as? Int, 1)
+        XCTAssertEqual(after["keys"] as? [String], before["keys"] as? [String])
+    }
+    func testSourceRetryAndRefreshFailureDoNotResumeReceipt() async throws {
+        let (app, endpoint) = try application("retry"); app.launchForReturningUser()
+        let repo = app.buttons["repo.cli/cli"]; XCTAssertTrue(repo.waitForExistence(timeout: 15)); repo.tap()
+        let retry = app.buttons["detail.retry"]; XCTAssertTrue(retry.waitForExistence(timeout: 5)); retry.tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
+        let refresh = app.buttons["detail.refresh"]; reveal(refresh, in: app); refresh.tap()
+        XCTAssertTrue(app.staticTexts["detail.refresh-error"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["preview.title"].exists)
+        let after = try await metrics(endpoint)
+        XCTAssertEqual(after["sources"] as? Int, 3); XCTAssertEqual(after["posts"] as? Int, 1); XCTAssertEqual(after["gets"] as? Int, 0)
+    }
+
+    func testEstablishedAbsenceShowsSourceAndRetryNeverInitializes() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard (env["GITTOK_EMPTY_STORE"] ?? env["TEST_RUNNER_GITTOK_EMPTY_STORE"]) == "1" else {
+            throw XCTSkip("Run this selector alone using scripts/test-ios.sh for a fresh isolated container")
+        }
+        let (app, endpoint) = try application(); app.launchEnvironment["GITTOK_EMPTY_STORE"] = "1"
+        app.launchForReturningUser(); openProject(app)
+        let retry = app.buttons["walkthrough.storage-retry"]
+        guard retry.waitForExistence(timeout: 5) else { XCTFail("Registered detail must expose the established-store refusal and safe retry"); return }
+        XCTAssertTrue(app.staticTexts["walkthrough.storage-error"].exists)
+        action("fail-signout", app); waitState("disarmed", app)
+        reveal(retry, in: app); retry.tap()
+        XCTAssertTrue(app.staticTexts["walkthrough.storage-error"].waitForExistence(timeout: 5))
+        waitState("disarmed", app); XCTAssertTrue(app.staticTexts["preview.title"].exists)
+        let result = try await metrics(endpoint)
+        XCTAssertEqual(result["posts"] as? Int, 0); XCTAssertEqual(result["gets"] as? Int, 0)
+    }
+    func testInactiveSessionAtTokenReturnPreventsPostWithoutEvent() async throws {
+        let (app, endpoint) = try application(); app.launchForReturningUser()
+        action("hold-token", app); openProject(app); waitState("token-wait", app)
+        action("inactive-silent", app); action("release-token-silent", app)
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["walkthrough.resume"].isEnabled)
+        let result = try await metrics(endpoint); XCTAssertEqual(result["posts"] as? Int, 0)
+        action("active", app)
+        let resume = app.buttons["walkthrough.resume"]; reveal(resume, in: app); resume.tap()
+        let deadline = Date().addingTimeInterval(5)
+        while try await metrics(endpoint)["posts"] as? Int == 0 && Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let after = try await metrics(endpoint); XCTAssertEqual(after["posts"] as? Int, 1)
+    }
+
+    func testNewGuestOriginRouteNeverUpgradesAndInvalidFixtureIsSourceOnly() async throws {
+        for invalid in [false, true] {
+            let (app, endpoint) = try application()
+            if invalid { app.launchEnvironment["GITTOK_OFFLINE_RUN"] = UUID().uuidString }
+            app.launchForReturningUser()
+            if !invalid { action("nil", app) }
+            openProject(app)
+            if !invalid { action("renew", app) }
+            else { XCTAssertFalse(app.buttons["fixture.controls"].exists) }
+            XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
+            XCTAssertFalse(app.buttons["walkthrough.storage-retry"].exists)
+            let result = try await metrics(endpoint)
+            XCTAssertEqual(result["posts"] as? Int, 0); XCTAssertEqual(result["gets"] as? Int, 0)
+            app.terminate()
+        }
+    }
+    func testTwoTabRoutesShareSavedActionWhileRetainingTheirSourcePages() async throws {
+        let (app, endpoint) = try application(); app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
+        app.buttons["save.cli/cli"].tap()
+        let next = app.buttons["preview.next"]; reveal(next, in: app); next.tap()
+        let position = app.staticTexts["preview.position"].label
+        app.tabBars.buttons["Saved"].tap()
+        let saved = app.buttons["saved.cli/cli"]; XCTAssertTrue(saved.waitForExistence(timeout: 5)); saved.tap()
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Discover"].tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["preview.position"].label, position)
+        let result = try await metrics(endpoint)
+        XCTAssertEqual(result["posts"] as? Int, 1); XCTAssertEqual((result["keys"] as? [String])?.count, 1)
+        XCTAssertEqual(result["sources"] as? Int, 2)
+    }
+
+    func testDisabledAccountRevocationAndUserlessEventClearOnlyConfirmedNavigation() async throws {
+        let (app, endpoint) = try application(); app.launchEnvironment["GITTOK_PAID_FIXTURE"] = "0"
+        app.launchForReturningUser(); openProject(app)
+        action("nil", app); action("renew", app); action("old-userless-signout", app)
+        XCTAssertTrue(app.staticTexts["preview.title"].exists, "Same-account nil/renew and stale A event preserve source")
+        XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
+        action("different", app)
+        XCTAssertTrue(app.buttons["repo.cli/cli"].waitForExistence(timeout: 5)); XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        openProject(app); action("signout-userless", app)
+        XCTAssertTrue(app.buttons["repo.cli/cli"].waitForExistence(timeout: 5)); XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        let result = try await metrics(endpoint); XCTAssertEqual(result["posts"] as? Int, 0); XCTAssertEqual(result["gets"] as? Int, 0)
+    }
+    func testConnectionMismatchDuringNilDiscardsCommandBeforeEndpointReturns() async throws {
+        for mismatch in ["connection-other", "connection-invalid"] {
+            let (app, endpoint) = try application(); app.launchForReturningUser()
+            action("hold-token", app); openProject(app); waitState("token-wait", app)
+            action("nil", app); action(mismatch, app)
+            XCTAssertTrue(app.buttons["repo.cli/cli"].waitForExistence(timeout: 5)); XCTAssertFalse(app.staticTexts["preview.title"].exists)
+            action("connection-original", app); action("renew", app); action("release-token", app)
+            XCTAssertFalse(app.staticTexts["preview.title"].exists)
+            let result = try await metrics(endpoint); XCTAssertEqual(result["posts"] as? Int, 0); XCTAssertEqual(result["gets"] as? Int, 0)
+            app.terminate()
+        }
+    }
+    func testPaidAccountSheetUsesDisarmingSignOutAndExplicitResume() async throws {
+        let (app, endpoint) = try application(); app.launchForReturningUser()
+        action("hold-token", app); openProject(app); waitState("token-wait", app)
+        app.tabBars.buttons["You"].tap()
+        let manage = app.buttons["account.sign-in"]; reveal(manage, in: app); manage.tap()
+        let signout = app.buttons["account.controlled-sign-out"]
+        guard signout.waitForExistence(timeout: 5) else { XCTFail("Paid account sheet must use app-controlled signout"); return }
+        signout.tap()
+        XCTAssertTrue(app.staticTexts["account.controlled-error"].waitForExistence(timeout: 5))
+        app.buttons["account.controlled-done"].tap()
+        app.tabBars.buttons["Discover"].tap(); action("release-token", app); waitState("disarmed", app)
+        let resume = app.buttons["walkthrough.resume"]; XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        let before = try await metrics(endpoint); XCTAssertEqual(before["posts"] as? Int, 0)
+        reveal(resume, in: app); resume.tap(); waitState("/armed/", app)
+        let deadline = Date().addingTimeInterval(5)
+        while try await metrics(endpoint)["posts"] as? Int == 0 && Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let after = try await metrics(endpoint); XCTAssertEqual(after["posts"] as? Int, 1)
+    }
+
+    func testFailedSignoutEndpointRoundTripKeepsNewRouteResumeReachable() async throws {
+        let (app, endpoint) = try application(); app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
+        let original = try await metrics(endpoint)
+        XCTAssertEqual(original["posts"] as? Int, 1); XCTAssertEqual(original["gets"] as? Int, 0)
+        action("fail-signout", app); waitState("disarmed", app)
+        action("connection-other", app)
+        XCTAssertTrue(app.buttons["repo.cli/cli"].waitForExistence(timeout: 5))
+        action("connection-original", app); openProject(app)
+        let resume = app.buttons["walkthrough.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5), "A new deliberate route must retain reachable recovery after configuration revocation")
+        waitState("disarmed", app)
+        let before = try await metrics(endpoint)
+        XCTAssertEqual(before["posts"] as? Int, 1); XCTAssertEqual(before["gets"] as? Int, 0)
+        reveal(resume, in: app); resume.tap(); waitState("/armed/", app)
+        let deadline = Date().addingTimeInterval(5)
+        while try await metrics(endpoint)["gets"] as? Int == 0 && Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let after = try await metrics(endpoint)
+        XCTAssertEqual(after["posts"] as? Int, 1); XCTAssertEqual(after["gets"] as? Int, 1)
+        XCTAssertEqual(after["keys"] as? [String], original["keys"] as? [String])
     }
 
 }

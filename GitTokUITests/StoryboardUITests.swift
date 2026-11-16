@@ -4,8 +4,7 @@ import XCTest
 @MainActor final class StoryboardUITests: XCTestCase {
     private func launch(manual: Bool = true, unavailable: Bool = false, suite: String = UUID().uuidString) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment["GITTOK_BASE_URL"] = "http://127.0.0.1:18580/gittok/visual-walkthrough"
-        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.storyboard.\(suite)"
+        app.configureWalkthroughFixture("visual-walkthrough", id: suite)
         if unavailable { app.launchEnvironment["GITTOK_NARRATION_DRIVER"] = "unavailable" }
         else if manual { app.launchEnvironment["GITTOK_NARRATION_DRIVER"] = "manual" }
         app.launchForReturningUser()
@@ -59,6 +58,7 @@ import XCTest
         XCTAssertEqual(position.label, secondPosition)
         XCTAssertEqual(app.buttons["preview.play"].label, "Pause narration")
         XCUIDevice.shared.press(.home); app.activate()
+        XCTAssertTrue(app.staticTexts["storyboard.caption"].waitForExistence(timeout: 10))
         XCTAssertEqual(position.label, secondPosition)
         XCTAssertEqual(app.buttons["preview.play"].label, "Resume narration")
     }
@@ -76,8 +76,7 @@ import XCTest
     }
     func testGoSourceContextRemainsAccessibleAlongsideNarration() {
         let app = XCUIApplication()
-        app.launchEnvironment["GITTOK_BASE_URL"] = "http://127.0.0.1:18580/gittok/source-context"
-        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.source-context.\(UUID().uuidString)"
+        app.configureWalkthroughFixture("source-context")
         app.launchEnvironment["GITTOK_NARRATION_DRIVER"] = "manual"
         app.launchForReturningUser()
         let repository = app.buttons["repo.owner/project"]

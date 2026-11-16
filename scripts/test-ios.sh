@@ -86,15 +86,19 @@ simulator="$(xcrun simctl create "GitTok isolated tests $$" "${GITTOK_IOS_DEVICE
 xcrun simctl boot "$simulator"
 xcrun simctl bootstatus "$simulator" -b > "$evidence_dir/simulator-boot.txt" 2>&1
 phase=tests
+# Only this single test may rely on a pristine app container; all other suites share their container.
+fresh_store=0
+if [[ $# == 1 && "$1" == '-only-testing:GitTokUITests/WalkthroughCompositionUITests/testEstablishedAbsenceShowsSourceAndRetryNeverInitializes' ]]; then fresh_store=1; fi
 xcodebuild -version > "$evidence_dir/toolchain.txt"
 swift --version >> "$evidence_dir/toolchain.txt" 2>&1
 node --version >> "$evidence_dir/toolchain.txt"
-xcodebuild -project "$root/GitTok.xcodeproj" -scheme GitTok \
+TEST_RUNNER_GITTOK_EMPTY_STORE="$fresh_store" TEST_RUNNER_GITTOK_OFFLINE_RUN="$simulator" xcodebuild -project "$root/GitTok.xcodeproj" -scheme GitTok \
   -destination "platform=iOS Simulator,id=$simulator" \
   -derivedDataPath "$evidence_dir/DerivedData" \
   -resultBundlePath "$evidence_dir/Tests.xcresult" \
   -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
   -parallel-testing-enabled NO \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180 \
   -skip-testing:GitTokUITests/ClerkAcceptanceUITests \
   -skip-testing:GitTokUITests/GitTokIntegrationUITests/testOptInLiveDiscoveryLoadsBeyondFirstPage \
   -skip-testing:GitTokUITests/RepositorySearchUITests/testRealPublicMetadataSearchOutsideDiscover \

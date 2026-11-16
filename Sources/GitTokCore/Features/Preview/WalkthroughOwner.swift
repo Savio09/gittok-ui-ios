@@ -44,6 +44,7 @@ import Observation
     public enum Status: Equatable, Sendable {
         case disabled, idle, acquiring(Operation), firstUseAbsent, ready, refused(Failure), closing, closed(Failure?)
     }
+    public var isProtectedCapabilityEnabled: Bool { configuration.endpoint != nil }
     public private(set) var status: Status
     public private(set) var navigationGeneration = UUID()
     public private(set) var sessionBindingGeneration = UUID()
@@ -68,7 +69,7 @@ import Observation
     }
     private struct Registration { weak var store: DetailStore?; let routeID: UUID }
     private var routes: [UUID: RouteEntry] = [:]
-    private var registrations: [ObjectIdentifier: Registration] = [:]
+    @ObservationIgnored private var registrations: [ObjectIdentifier: Registration] = [:]
     public init(configuration: Configuration = .disabled) {
         self.configuration = configuration; environment = .init()
         status = configuration.endpoint == nil ? .disabled : .idle
@@ -176,9 +177,24 @@ import Observation
         try await task.value
     }
 
+    /// Configuration revocation is independent of whether identity is currently available.
+    public func updateBrowsingEndpoint(_ url: URL?) {
+        guard !isClosing else { return }
+        guard let url else { revokeBinding(); return }
+        guard let endpoint = configuration.endpoint else { return }
+        let browsing = try? WalkthroughEndpoint(configuredBaseURL: url, allowHTTPForLoopback: endpoint.scheme == "http")
+        if browsing != endpoint { revokeBinding() }
+    }
     public func installSession(_ input: Session?) throws {
-        guard configuration.endpoint != nil, !isClosing else { return }
+        guard !isClosing else { return }
         guard let input else { invalidateEligibility(); return }
+        if configuration.endpoint == nil {
+            // Disabled capability still owns presentation identity, but creates no paid session/client.
+            if let boundOwner, boundOwner != input.owner { revokeBinding() }
+            if boundOwner != input.owner || boundSessionID != input.sessionID { sessionBindingGeneration = UUID() }
+            boundOwner = input.owner; boundSessionID = input.sessionID
+            return
+        }
         let endpoint = configuration.endpoint!
         let browsing = try? WalkthroughEndpoint(configuredBaseURL: input.browsingBaseURL, allowHTTPForLoopback: endpoint.scheme == "http")
         guard browsing == endpoint else { revokeBinding(); return }
@@ -255,6 +271,16 @@ import Observation
         let store = DetailStore(api: api, owner: self, route: route)
         registrations[ObjectIdentifier(store)] = Registration(store: store, routeID: route.id)
         return store
+    }
+    func storageFailure(for store: DetailStore) -> Failure? {
+        guard !isClosing, let registered = registrations[ObjectIdentifier(store)], registered.store === store,
+              let entry = routes[registered.routeID], store.matchesWalkthroughAddress(entry.route.address),
+              case .refused(let failure) = status else { return nil }
+        return failure
+    }
+    func retryStorage(for store: DetailStore) async throws {
+        guard storageFailure(for: store) != nil else { throw Failure.invalidTransition }
+        try await reopenExistingStore()
     }
     private func pruneRegistrations() { registrations = registrations.filter { $0.value.store != nil } }
     private func suspendConsumers() {

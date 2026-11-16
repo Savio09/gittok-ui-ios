@@ -21,6 +21,20 @@ final class StoryboardTests: XCTestCase {
         for key in omitting { object.removeValue(forKey: key) }
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: object))
     }
+    func testLiveBeatEqualityPreservesSameContentAndDetectsNarrationAndCitationChanges() throws {
+        let original = try XCTUnwrap(try preview([section()]).storyboardBeats)
+        XCTAssertEqual(original, try XCTUnwrap(try preview([section()]).storyboardBeats))
+        var changed = section()
+        var changedClaim = claim()
+        changedClaim["supports"] = "It reads a file, then renders the text."
+        changed["claims"] = [changedClaim]
+        XCTAssertNotEqual(original, try XCTUnwrap(try preview([changed]).storyboardBeats))
+        changedClaim = claim()
+        changedClaim["source"] = ["ref": "different.go", "lines": "4-6"]
+        changed["claims"] = [changedClaim]
+        XCTAssertNotEqual(original, try XCTUnwrap(try preview([changed]).storyboardBeats))
+    }
+
     func testProducerVisualAndStoryboardSurviveCodableSnapshot() throws {
         let repo = try preview([section()])
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(repo)) as! [String: Any]

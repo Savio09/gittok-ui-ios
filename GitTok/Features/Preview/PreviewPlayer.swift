@@ -8,14 +8,37 @@ struct PreviewPlayer: View {
     let onEvidence: (String?) -> Void
     var active = true
     var onSourcePageChange: () -> Void = {}
+    var evidenceIdentity: String? = nil
+    @State private var cursors = PreviewCursorMemory()
     @State private var selected = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var pages: [PreviewPage] { repo.previewPages }
-    private var index: Int { min(selected, max(0, pages.count - 1)) }
+    private var index: Int {
+        guard evidenceIdentity != nil else { return max(0, min(selected, pages.count - 1)) }
+        return cursors.restore(identity: evidenceIdentity, walkthrough: repo.isWalkthrough, count: pages.count).index
+    }
+    private var eligible: Bool { active && scenePhase == .active }
+    private struct ContentIdentity: Equatable {
+        let fingerprint: String?
+        let walkthrough: Bool
+    }
+    private var contentIdentity: ContentIdentity { ContentIdentity(fingerprint: evidenceIdentity, walkthrough: repo.isWalkthrough) }
     var body: some View {
-        if let beats = repo.storyboardBeats {
-            StoryboardPlayer(beats: beats, active: active, onEvidence: onEvidence).id(storyIdentity(beats))
+        content.onChange(of: contentIdentity, initial: true) { _, identity in
+            cursors.activate(identity: identity.fingerprint, walkthrough: identity.walkthrough)
+            selected = 0
+        }
+    }
+    @ViewBuilder private var content: some View {
+        if repo.isWalkthrough && !eligible {
+            EmptyView()
+        } else if let beats = repo.storyboardBeats {
+            let identity = evidenceIdentity
+            StoryboardPlayer(beats: beats, active: eligible, evidenceIdentity: identity,
+                             cursor: cursors.restore(identity: identity, walkthrough: true, count: beats.count),
+                             onCursor: { cursors.save($0, identity: identity, walkthrough: true) },
+                             onEvidence: onEvidence).id(identity)
         } else if pages.isEmpty {
             StateMessage(title: "A preview is not available yet", message: "Explore the available repository facts and sources below.", symbol: "doc.text.image").padding(20)
         } else {
@@ -67,12 +90,6 @@ struct PreviewPlayer: View {
                 .onChange(of: pages.map(\.id)) { _, _ in selected = 0 }
         }
     }
-    private func storyIdentity(_ beats: [ResolvedStoryBeat]) -> [String] {
-        [repo.slug] + beats.flatMap { beat in
-            [beat.id, beat.sceneID, beat.evidenceID, beat.narration, beat.visual.kind, beat.visual.title,
-             beat.visual.cue, String(beat.visual.focus)] + beat.visual.lines
-        }
-    }
     private func advance() {
         guard !pages.isEmpty else { return }
         selectPage((index + 1) % pages.count)
@@ -80,6 +97,7 @@ struct PreviewPlayer: View {
     private func selectPage(_ position: Int) {
         guard position != index else { return }
         selected = position
+        cursors.save(PreviewCursor(index: position), identity: evidenceIdentity, walkthrough: repo.isWalkthrough)
         if !repo.isWalkthrough { onSourcePageChange() }
     }
 }
