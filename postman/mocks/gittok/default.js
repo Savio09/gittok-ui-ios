@@ -25,7 +25,7 @@ http.createServer((req,res) => {
   if (parts.shift() !== 'gittok') { res.writeHead(501); return res.end('Unknown simulation member'); }
  }
  let ownerRun, ownerMode;
- if (parts[0] === 'owner' && /^[0-9a-f-]{36}$/i.test(parts[1] || '') && ['paused','ready','retry','walkthrough','visual-walkthrough','source-context','walkthrough-failed'].includes(parts[2])) {
+ if (parts[0] === 'owner' && /^[0-9a-f-]{36}$/i.test(parts[1] || '') && ['paused','ready','retry','identity-mismatch','walkthrough','visual-walkthrough','source-context','walkthrough-failed'].includes(parts[2])) {
   parts.shift(); ownerRun = parts.shift(); ownerMode = parts.shift();
  }
  const mode = ownerRun ? (modes.has(ownerMode) ? ownerMode : 'owner-' + ownerMode) : modes.has(parts[0]) ? parts.shift() : 'default';
@@ -35,10 +35,13 @@ http.createServer((req,res) => {
   if (!ownerRuns.has(ownerRun)) ownerRuns.set(ownerRun,{posts:0,gets:0,sources:0,keys:[],receipts:new Map()});
   const run=ownerRuns.get(ownerRun);
   if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,keys:run.keys});
-  const source=previews.get('cli/cli');
+  const originalSource=previews.get('cli/cli');
+  const source=ownerMode === 'identity-mismatch' ? {...originalSource,github_id:42} : originalSource;
   if (route === '/v1/feed' && req.method === 'GET') return send(200,{items:[source]});
   if (route === '/v1/repos/cli/cli/preview' && req.method === 'GET') {
    run.sources++;
+   if (ownerMode === 'identity-mismatch' && run.sources === 3) return send(503,{error:'Explicit source refresh failure fixture.'});
+   if (ownerMode === 'identity-mismatch' && run.sources === 2) return send(200,{...source,github_id:43});
    if (ownerMode === 'retry' && run.sources !== 2) return send(503,{error:'Explicit source refresh failure fixture.'});
    return send(200,source);
   }
@@ -48,12 +51,14 @@ http.createServer((req,res) => {
    if (typeof key !== 'string' || !/^[A-Za-z0-9_:.-]{16,128}$/.test(key)) return send(400,{error:'Saved action key required.'});
    const id='receipt_'+crypto.createHash('sha256').update(ownerRun+key).digest('hex').slice(0,24);
    run.posts++; run.keys.push(key); if (!run.receipts.has(id)) run.receipts.set(id,{polls:0});
+   if (ownerMode === 'identity-mismatch') return send(200,{id,state:'failed',github_id:42});
    return send(ownerMode === 'ready' ? 202 : 200,{id,state:ownerMode === 'ready' ? 'queued' : 'failed',poll_after_ms:250});
   }
   if (route.startsWith('/v1/walkthroughs/') && req.method === 'GET') {
    run.gets++; const id=route.split('/').pop(), receipt=run.receipts.get(id);
    if (!receipt) return send(404,{error:'Unknown fixture receipt; never retry POST.'});
    receipt.polls++;
+   if (ownerMode === 'identity-mismatch') return send(200,{id,state:'failed',github_id:42});
    const ready={...walkthroughFixture.ready,id:source.id,owner:source.owner,name:source.name,slug:source.slug,github_url:source.github_url};
    return send(200,ownerMode === 'ready' ? {id,state:'ready',preview:ready} : {id,state:'failed'});
   }

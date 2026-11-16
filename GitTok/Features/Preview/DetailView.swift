@@ -47,7 +47,12 @@ struct DetailView: View {
                                     .accessibilityIdentifier("walkthrough.storage-retry")
                             }
                         }
-                        if store.walkthroughStorageFailure == nil && (store.preparationPaused || store.recoveryRequired) {
+                        if store.walkthroughIdentityMismatch, let message = store.walkthroughMessage {
+                            Text(message).font(.caption).foregroundStyle(Folio.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("walkthrough.identity-mismatch")
+                        }
+                        if !store.walkthroughIdentityMismatch && store.walkthroughStorageFailure == nil && (store.preparationPaused || store.recoveryRequired) {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(store.walkthroughMessage ?? "Walkthrough preparation is paused. Resume when you’re ready.")
                                     .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)

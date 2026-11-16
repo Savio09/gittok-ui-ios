@@ -7,6 +7,8 @@ import Foundation
         let routeID: UUID
         var source: WalkthroughSourceIdentity?
         var requested = false
+        var selected: WalkthroughActionIdentity?
+        var identityMismatch = false
         let receive: @MainActor (WalkthroughUpdate) -> Void
     }
     var selectionAcknowledged: (@MainActor (WalkthroughSelection) -> Void)?
@@ -65,19 +67,54 @@ import Foundation
         guard !closed, let route = routes[routeID]?.route else { receive(.sourceOnly); return id }
         let identity = source.flatMap { try? WalkthroughSourceIdentity($0, request: route.request) }
         subscriptions[id] = Subscription(routeID: routeID, source: identity, requested: canRequest(route), receive: receive)
+        // An existing worker may be physically held after acknowledging the
+        // exact current action. A new consumer can use that local fact now.
+        if let operation = operations[route.selection], let action = operation.action,
+           session?.epoch == operation.session.epoch, session?.scope == operation.selection.scope,
+           session?.sessionID == operation.session.sessionID, operation.session.isCurrent(), canRequest(route) {
+            subscriptions[id]?.selected = action
+            projectIdentity(id)
+        }
         kick(route.selection)
         return id
     }
     func updateSource(subscriptionID: UUID, source: RepoPreview) {
         guard var sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route else { return }
         let identity = try? WalkthroughSourceIdentity(source, request: route.request)
-        if identity != sub.source, let operation = operations[route.selection] { retire(operation) }
-        sub.source = identity; subscriptions[subscriptionID] = sub
+        if identity != sub.source, sub.selected != nil { sub.requested = false }
+        sub.source = identity
+        if identity == nil { sub.identityMismatch = false }
+        subscriptions[subscriptionID] = sub
+        if let operation = operations[route.selection], identity != operation.source {
+            operation.subscribers.remove(subscriptionID)
+            if participants(operation).isEmpty { retire(operation) }
+        }
+        _ = projectIdentity(subscriptionID)
         kick(route.selection)
     }
     func resume(subscriptionID: UUID) {
         guard let sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route else { return }
+        if projectIdentity(subscriptionID) { return }
         subscriptions[subscriptionID]?.requested = canRequest(route); kick(route.selection)
+    }
+    /// Local facts only: no action lookup, observation demand, or transport.
+    @discardableResult private func projectIdentity(_ id: UUID) -> Bool {
+        guard let sub = subscriptions[id], let route = routes[sub.routeID]?.route,
+              canRequest(route), let observedSession = session, let source = sub.source, let selected = sub.selected,
+              selected.selection == route.selection, let entry = memory[selected] else { return false }
+        let mismatch = source.relationship(to: entry.saved.githubID) == .mismatch
+        let wasMismatch = sub.identityMismatch
+        subscriptions[id]?.identityMismatch = mismatch
+        if mismatch || wasMismatch { subscriptions[id]?.requested = false }
+        sub.receive(.selected(WalkthroughSelectedIdentity(action: selected, githubID: entry.saved.githubID)))
+        // The first callback may revoke the route/session or change this source.
+        guard let current = subscriptions[id], current.source == source, current.selected == selected,
+              routes[current.routeID]?.route.generation == route.generation,
+              session?.epoch == observedSession.epoch, session?.sessionID == observedSession.sessionID,
+              canRequest(route) else { return mismatch }
+        if mismatch { if !wasMismatch { current.receive(.identityMismatch) } }
+        else if wasMismatch { current.receive(.paused("Source preview changed. Resume to check the saved walkthrough.")) }
+        return mismatch
     }
     func unsubscribe(_ id: UUID) {
         guard let sub = subscriptions.removeValue(forKey: id), let route = routes[sub.routeID]?.route,
@@ -97,7 +134,7 @@ import Foundation
     }
     private func kick(_ selection: WalkthroughSelection) {
         guard !closed, !blocked, !recovering, let session, session.eligible, session.scope == selection.scope, session.isCurrent() else { return }
-        let eligible = subscriptions.filter { _, sub in routes[sub.routeID]?.route.selection == selection && sub.source != nil }
+        let eligible = subscriptions.filter { _, sub in routes[sub.routeID]?.route.selection == selection && sub.source != nil && !sub.identityMismatch }
         guard let first = eligible.first(where: { $0.value.requested }), let source = first.value.source else { return }
         if let operation = operations[selection] {
             if !operation.retiring {
@@ -191,6 +228,17 @@ import Foundation
             memory[action] = WalkthroughActionMemory(saved: saved, ceiling: ceiling.partialValue)
         }
         operation.action = action
+        // A late acknowledged selection can explain a changed source locally;
+        // it cannot make a retiring worker publish ready/pending content.
+        for id in Array(subscriptions.keys) {
+            // Any earlier recipient can synchronously replace the session.
+            guard session?.epoch == operation.session.epoch, session?.scope == operation.selection.scope,
+                  session?.sessionID == operation.session.sessionID, operation.session.isCurrent() else { break }
+            guard let sub = subscriptions[id], let route = routes[sub.routeID]?.route,
+                  route.selection == operation.selection, canRequest(route) else { continue }
+            subscriptions[id]?.selected = action
+            projectIdentity(id)
+        }
         return memory[action]!
     }
     private func consume(_ operation: WalkthroughOperation) {
@@ -210,6 +258,7 @@ import Foundation
                   session?.sessionID == operation.session.sessionID, session?.owner == operation.session.owner, !closed else { return }
             guard let sub = subscriptions[id], sub.source == operation.source,
                   routes[sub.routeID]?.route.selection == operation.selection else { continue }
+            if sub.identityMismatch { continue }
             switch update {
             case .ready, .pending:
                 guard operation.session.isCurrent() else { retire(operation); return }

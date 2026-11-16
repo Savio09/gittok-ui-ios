@@ -324,6 +324,42 @@ import XCTest
         XCTAssertEqual(after["sources"] as? Int, 3); XCTAssertEqual(after["posts"] as? Int, 1); XCTAssertEqual(after["gets"] as? Int, 0)
     }
 
+    func testSavedIdentityMismatchExplainsWithoutResumeAndKeepsSources() async throws {
+        let (app, endpoint) = try application("identity-mismatch"); app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
+        let before = try await metrics(endpoint)
+        let refresh = app.buttons["detail.refresh"]
+        reveal(refresh, in: app); refresh.tap()
+        let explanation = app.staticTexts["walkthrough.identity-mismatch"]
+        XCTAssertTrue(explanation.waitForExistence(timeout: 5))
+        XCTAssertEqual(explanation.label, "The saved walkthrough belongs to a different repository than this source preview. You can keep reading sources.")
+        XCTAssertEqual(app.staticTexts.matching(identifier: "walkthrough.identity-mismatch").count, 1)
+        XCTAssertFalse(app.buttons["walkthrough.resume"].exists); XCTAssertFalse(app.otherElements["walkthrough.progress"].exists)
+        XCTAssertTrue(app.staticTexts["preview.title"].exists)
+        action("fail-signout", app); waitState("disarmed", app)
+        XCTAssertTrue(explanation.exists); XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
+        reveal(refresh, in: app); refresh.tap()
+        XCTAssertTrue(app.staticTexts["detail.refresh-error"].waitForExistence(timeout: 5))
+        XCTAssertTrue(explanation.exists); XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
+        let mismatch = try await metrics(endpoint)
+        XCTAssertEqual(mismatch["posts"] as? Int, 1); XCTAssertEqual(mismatch["gets"] as? Int, 0)
+        XCTAssertEqual(mismatch["keys"] as? [String], before["keys"] as? [String])
+        for _ in 0..<8 { if explanation.isHittable { break }; app.swipeDown() }
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "saved-identity-mismatch-source-retained"; screenshot.lifetime = .keepAlways; add(screenshot)
+        reveal(refresh, in: app); refresh.tap()
+        let resume = app.buttons["walkthrough.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5)); XCTAssertFalse(explanation.exists)
+        let cleared = try await metrics(endpoint); XCTAssertEqual(cleared["gets"] as? Int, 0)
+        for _ in 0..<8 { if resume.isHittable { break }; app.swipeDown() }
+        resume.tap()
+        let deadline = Date().addingTimeInterval(5)
+        var after = try await metrics(endpoint)
+        while after["gets"] as? Int != 1 && Date() < deadline { try await Task.sleep(for: .milliseconds(100)); after = try await metrics(endpoint) }
+        XCTAssertEqual(after["gets"] as? Int, 1); XCTAssertEqual(after["posts"] as? Int, 1)
+        XCTAssertEqual(after["keys"] as? [String], before["keys"] as? [String])
+    }
+
     func testEstablishedAbsenceShowsSourceAndRetryNeverInitializes() async throws {
         let env = ProcessInfo.processInfo.environment
         guard (env["GITTOK_EMPTY_STORE"] ?? env["TEST_RUNNER_GITTOK_EMPTY_STORE"]) == "1" else {

@@ -13,6 +13,8 @@ import Observation
     public private(set) var walkthroughProgress: String?
     public private(set) var walkthroughMessage: String?
     public private(set) var preparationPaused = false
+    public private(set) var walkthroughIdentityMismatch = false
+    private var selectedIdentity: WalkthroughSelectedIdentity?
     private weak var walkthroughOwner: WalkthroughOwner?
     private var ownerRoute: WalkthroughOwner.Route?
     private(set) var walkthroughDesiredActive = false
@@ -58,6 +60,7 @@ import Observation
         if preview?.isWalkthrough == true { preview = sourcePreview; previewIdentity = sourcePreviewIdentity }
     }
     func detachWalkthroughOwner() {
+        selectedIdentity = nil; walkthroughIdentityMismatch = false
         suspendWalkthrough(); walkthroughOwner = nil; ownerRoute = nil; coordinator = nil; routeID = nil
     }
     private func unsubscribe() {
@@ -65,6 +68,26 @@ import Observation
         if let subscriptionID { coordinator?.unsubscribe(subscriptionID) }
         subscriptionID = nil
         walkthroughProgress = nil; walkthroughMessage = nil; preparationPaused = false
+        projectIdentity()
+    }
+    /// Re-evaluate only the held source and acknowledged selection. Suspension
+    /// and source refresh cannot grant a request or discover an unread action.
+    private func projectIdentity() {
+        let previous = walkthroughIdentityMismatch
+        walkthroughIdentityMismatch = false
+        if let selectedIdentity, let sourcePreview, let loadedAddress,
+           let request = try? WalkthroughRequest(loadedAddress), request == selectedIdentity.action.selection.request,
+           let identity = try? WalkthroughSourceIdentity(sourcePreview, request: request) {
+            walkthroughIdentityMismatch = identity.relationship(to: selectedIdentity.githubID) == .mismatch
+        }
+        if walkthroughIdentityMismatch {
+            preview = sourcePreview; previewIdentity = sourcePreviewIdentity
+            walkthroughProgress = nil; preparationPaused = false
+            walkthroughMessage = "The saved walkthrough belongs to a different repository than this source preview. You can keep reading sources."
+        } else if previous {
+            walkthroughProgress = nil; preparationPaused = true
+            walkthroughMessage = "Source preview changed. Resume to check the saved walkthrough."
+        }
     }
     private func subscribe(_ address: RepoAddress) {
         guard walkthroughDesiredActive, subscriptionID == nil, let coordinator, let routeID, coordinator.matchesRoute(routeID, address: address) else { return }
@@ -72,9 +95,14 @@ import Observation
         subscriptionID = coordinator.subscribe(routeID: routeID, source: sourcePreview) { [weak self] update in
             guard let self, self.resolverGeneration == token, self.loadedAddress == address else { return }
             switch update {
+            case .selected(let selected):
+                self.selectedIdentity = selected; self.projectIdentity()
+            case .identityMismatch:
+                self.projectIdentity()
             case .sourceOnly:
                 self.walkthroughProgress = nil; self.walkthroughMessage = nil; self.preparationPaused = false
             case .preparing:
+                guard !self.walkthroughIdentityMismatch else { return }
                 self.walkthroughProgress = "Checking saved walkthrough…"; self.walkthroughMessage = nil; self.preparationPaused = false
             case .pending:
                 self.walkthroughProgress = "Walkthrough preparation is in progress…"; self.walkthroughMessage = nil; self.preparationPaused = false
@@ -86,6 +114,7 @@ import Observation
         }
     }
     public func resumeWalkthrough() {
+        guard !walkthroughIdentityMismatch else { return }
         walkthroughOwner?.resume(self)
         guard let loadedAddress else { return }
         if subscriptionID == nil { subscribe(loadedAddress) }
@@ -104,7 +133,10 @@ import Observation
     }
     public func load(_ address: RepoAddress) async {
         guard !Task.isCancelled else { return }
-        if loadedAddress != address { unsubscribe(); preview = nil; sourcePreview = nil; previewIdentity = nil; sourcePreviewIdentity = nil }
+        if loadedAddress != address {
+            selectedIdentity = nil; walkthroughIdentityMismatch = false
+            unsubscribe(); preview = nil; sourcePreview = nil; previewIdentity = nil; sourcePreviewIdentity = nil
+        }
         if let coordinator, let routeID, !coordinator.matchesRoute(routeID, address: address) { unsubscribe() }
         loadedAddress = address
         subscribe(address)
@@ -125,6 +157,7 @@ import Observation
             guard generation == token else { return }
             let identity = Self.evidenceIdentity(repo)
             preview = repo; sourcePreview = repo; previewIdentity = identity; sourcePreviewIdentity = identity
+            projectIdentity()
             if let subscriptionID { coordinator?.updateSource(subscriptionID: subscriptionID, source: repo) }
         } catch {
             guard generation == token, !Task.isCancelled, !(error is CancellationError) else { return }

@@ -298,7 +298,7 @@ import Observation
         store.attachWalkthrough(coordinator: coordinator, routeID: entry.captured.id)
     }
     func resume(_ store: DetailStore) {
-        guard eligible, let registered = registrations[ObjectIdentifier(store)], routes[registered.routeID] != nil,
+        guard !store.walkthroughIdentityMismatch, eligible, let registered = registrations[ObjectIdentifier(store)], routes[registered.routeID] != nil,
               store.walkthroughDesiredActive else { return }
         recoveryDisarmed = false; routes[registered.routeID]?.recoveryRequired = false
         attach(store)

@@ -619,6 +619,7 @@ actor CoordinatorGate {
         var completions = 0, readyCount = 0
         let primary = coordinator.subscribe(routeID: route.id, source: try source()) { update in
             if case .preparing = update { return }
+            if case .selected = update { return }
             if case .ready = update { readyCount += 1 }
             completions += 1
             if completions == 1 { refused.fulfill() }

@@ -37,6 +37,12 @@ struct WalkthroughFirstOpenCommand: Sendable {
 }
 enum WalkthroughUpdate: Sendable {
     case sourceOnly, preparing, pending, paused(String), ready(RepoPreview)
+    case selected(WalkthroughSelectedIdentity), identityMismatch
+}
+/// One acknowledged current selection, retained locally across same-binding suspension.
+struct WalkthroughSelectedIdentity: Sendable {
+    let action: WalkthroughActionIdentity
+    let githubID: UInt64?
 }
 /// Concrete deterministic inputs for this resolver, not a replaceable storage/transport framework.
 struct WalkthroughResolverEnvironment: Sendable {
@@ -63,6 +69,7 @@ struct WalkthroughActionIdentity: Hashable, Sendable {
     let key: WalkthroughActionKey
 }
 struct WalkthroughSourceIdentity: Equatable, Sendable {
+    enum Relationship { case unconfirmed, same, mismatch }
     let slug: String
     let githubID: Int64?
     init(_ source: RepoPreview, request: WalkthroughRequest) throws {
@@ -73,8 +80,11 @@ struct WalkthroughSourceIdentity: Equatable, Sendable {
         githubID = source.githubId
     }
     func matches(_ saved: StoredWalkthroughIntent) -> Bool {
-        guard let savedID = saved.githubID, let githubID else { return true }
-        return savedID == UInt64(githubID)
+        relationship(to: saved.githubID) != .mismatch
+    }
+    func relationship(to savedID: UInt64?) -> Relationship {
+        guard let savedID, savedID > 0, savedID <= UInt64(Int64.max), let githubID else { return .unconfirmed }
+        return savedID == UInt64(githubID) ? .same : .mismatch
     }
 }
 @MainActor final class WalkthroughOperation {

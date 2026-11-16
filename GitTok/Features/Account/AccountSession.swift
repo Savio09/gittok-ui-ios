@@ -150,7 +150,7 @@ import GitTokCore
     }
     var canResumeWalkthrough: Bool { signedIn && activeSession && foreground && !signingOut }
     func resumeWalkthrough(_ store: DetailStore) {
-        guard canResumeWalkthrough else { return }
+        guard canResumeWalkthrough, !store.walkthroughIdentityMismatch else { return }
         walkthroughDisarmed = false
         reconcile()
         store.resumeWalkthrough() // Core still enforces exact configured path, route and explicit demand.
@@ -225,7 +225,7 @@ import GitTokCore
               let id = env["GITTOK_SESSION_FIXTURE"], UUID(uuidString: id) != nil,
               env["GITTOK_PREFERENCES_SUITE"] == "dev.gittok.uitests." + id,
               let raw = env["GITTOK_BASE_URL"], let url = URL(string: raw),
-              ["paused", "ready", "retry", "walkthrough", "visual-walkthrough", "source-context", "walkthrough-failed"].contains(url.lastPathComponent),
+              ["paused", "ready", "retry", "identity-mismatch", "walkthrough", "visual-walkthrough", "source-context", "walkthrough-failed"].contains(url.lastPathComponent),
               raw == "http://127.0.0.1:18580/gittok/owner/" + id + "/" + url.lastPathComponent else { return nil }
         return SessionFixture(id: id, endpoint: url, establishedOnly: env["GITTOK_EMPTY_STORE"] == "1", paidCapability: env["GITTOK_PAID_FIXTURE"] != "0")
     }
