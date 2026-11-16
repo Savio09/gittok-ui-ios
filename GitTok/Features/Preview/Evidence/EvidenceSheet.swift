@@ -60,6 +60,7 @@ struct EvidenceSheet: View {
                                         Button { selectedID = candidate.id } label: {
                                             Text("Claim \(index + 1)").font(.caption).padding(.horizontal, 11).frame(minHeight: 44).foregroundStyle(item?.id == candidate.id ? Folio.accentText : Folio.ink).background(item?.id == candidate.id ? Folio.accentLight : Folio.paper, in: RoundedRectangle(cornerRadius: 5))
                                         }.accessibilityLabel("Claim \(index + 1): \(candidate.title)").accessibilityIdentifier("evidence.claim.\(index)")
+                                            .accessibilityAddTraits(item?.id == candidate.id ? .isSelected : [])
                                     }
                                 }
                             }

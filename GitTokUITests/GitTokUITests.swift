@@ -78,6 +78,34 @@ final class GitTokUITests: XCTestCase {
         }
         capture(app, "04-all-additional-sources")
     }
+    func testEvidenceClaimSelectionExposesExclusiveAccessibilityState() {
+        let app = launch()
+        let repo = app.buttons["repo.cli/cli"]
+        XCTAssertTrue(repo.waitForExistence(timeout: 15)); reveal(repo, in: app); repo.tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
+        let position = app.staticTexts["preview.position"].label
+        let source = app.buttons["source.fact.0"]
+        reveal(source, in: app); XCTAssertTrue(source.isHittable); source.tap()
+        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Why this is a CLI"].exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "evidence.path.0").firstMatch.label, "cmd/gen-docs/main.go")
+        let first = app.buttons["evidence.claim.0"]
+        let second = app.buttons["evidence.claim.1"]
+        XCTAssertTrue(first.isSelected, "The displayed claim must expose its selected accessibility state.")
+        XCTAssertFalse(second.isSelected)
+        capture(app, "evidence-selection-first-claim")
+        XCTAssertTrue(second.isHittable); second.tap()
+        XCTAssertTrue(app.staticTexts["README passage"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "evidence.path.0").firstMatch.label, "README.md")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "evidence.excerpt").firstMatch.label.contains("GitHub CLI, or the gh CLI, is GitHub on the command line."))
+        XCTAssertFalse(first.isSelected, "The previous claim must lose its selected state.")
+        XCTAssertTrue(second.isSelected)
+        capture(app, "evidence-selection-second-claim")
+        app.buttons["Close dialog"].tap()
+        XCTAssertFalse(app.staticTexts["Evidence, not guesswork."].exists)
+        XCTAssertEqual(app.staticTexts["preview.position"].label, position)
+        XCTAssertTrue(app.staticTexts["preview.title"].exists)
+    }
     func testSourcePreviewExplainsPurposeWithoutOpeningEvidence() {
         let app = launch()
         let repo = app.buttons["repo.cli/cli"]
