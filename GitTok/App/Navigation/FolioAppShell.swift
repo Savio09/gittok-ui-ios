@@ -41,6 +41,8 @@ struct FolioAppShell: View {
     let api: any RepositoryAPI
     let owner: PreferenceOwner
     let walkthrough: WalkthroughOwner
+    let sourceEndpoint: URL?
+    let foregroundReturn: UInt64
     @Bindable var navigation: FolioNavigation
     @State private var feed: FeedStore
     @State private var search: RepositorySearchStore
@@ -53,8 +55,9 @@ struct FolioAppShell: View {
     @State private var editingProfile = false
     @Environment(AccountSession.self) private var account
 
-    init(api: any RepositoryAPI, owner: PreferenceOwner, walkthrough: WalkthroughOwner, navigation: FolioNavigation) {
+    init(api: any RepositoryAPI, owner: PreferenceOwner, walkthrough: WalkthroughOwner, navigation: FolioNavigation, sourceEndpoint: URL?, foregroundReturn: UInt64) {
         self.api = api; self.owner = owner; self.walkthrough = walkthrough; self.navigation = navigation
+        self.sourceEndpoint = sourceEndpoint; self.foregroundReturn = foregroundReturn
         _feed = State(initialValue: FeedStore(api: api))
         _search = State(initialValue: RepositorySearchStore(api: api))
         let suite = ProcessInfo.processInfo.environment["GITTOK_PREFERENCES_SUITE"]
@@ -142,7 +145,14 @@ struct FolioAppShell: View {
             content()
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: RepositoryRoute.self) { route in
+                    let generation = account.sourceGeneration, sourceOwner = account.owner, session = account.sessionID
                     DetailView(route: route.intent, api: api, walkthrough: walkthrough, openEvidenceOnLoad: route.evidence,
+                        sourceContext: SourceReadingContext(generation: generation, foregroundReturn: foregroundReturn,
+                            selected: navigation.tab == value && navigation.paths[value]?.last == route, foreground: account.foreground),
+                        sourceIsCurrent: {
+                            navigation.tab == value && navigation.paths[value]?.last == route
+                                && account.sourceContextIsCurrent(generation, owner: sourceOwner, session: session, endpoint: sourceEndpoint)
+                        },
                         isActive: navigation.tab == value && navigation.paths[value]?.last == route && navigation.sheet == nil && !showOnboarding && !editingProfile && account.foreground,
                         onSkip: { select(.discover, reset: true) })
                 }

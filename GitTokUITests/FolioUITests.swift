@@ -503,6 +503,101 @@ import XCTest
         XCTAssertEqual(result["sources"] as? Int, 2)
     }
 
+    private func waitForSourceCount(_ count: Int, at endpoint: URL) async throws -> [String: Any] {
+        let deadline = Date().addingTimeInterval(5)
+        var result = try await metrics(endpoint)
+        while (result["sources"] as? Int ?? 0) < count && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50)); result = try await metrics(endpoint)
+        }
+        XCTAssertEqual(result["sources"] as? Int, count)
+        return result
+    }
+    func testGuestNavigationReturnChecksSourceButEvidenceCloseDoesNot() async throws {
+        let (app, endpoint) = try application(); app.launchEnvironment["GITTOK_PAID_FIXTURE"] = "0"
+        app.launchForReturningUser(); openProject(app); action("nil", app)
+        let next = app.buttons["preview.next"]; reveal(next, in: app); next.tap()
+        let position = app.staticTexts["preview.position"].label, title = app.staticTexts["preview.title"].label
+        let sources = app.buttons["detail.sources"]; reveal(sources, in: app); sources.tap()
+        let sheet = app.otherElements["evidence.sheet"]; XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        let top = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+        top.press(forDuration: 0.1, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        await fulfillment(of: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)], timeout: 5)
+        let afterEvidence = try await metrics(endpoint); XCTAssertEqual(afterEvidence["sources"] as? Int, 1)
+        app.tabBars.buttons["Saved"].tap(); app.tabBars.buttons["Discover"].tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+        let returned = try await waitForSourceCount(2, at: endpoint)
+        XCTAssertEqual(returned["posts"] as? Int, 0); XCTAssertEqual(returned["gets"] as? Int, 0)
+        XCTAssertEqual(returned["keys"] as? [String], [])
+        XCTAssertEqual(app.staticTexts["preview.position"].label, position); XCTAssertEqual(app.staticTexts["preview.title"].label, title)
+    }
+    func testSourceReturn404KeepsCopiedEvidenceAndLabelsHistoricalContent() async throws {
+        for paid in [false, true] {
+            let (app, endpoint) = try application(paid ? "paid-withdrawal" : "paused")
+            app.launchEnvironment["GITTOK_PAID_FIXTURE"] = paid ? "1" : "0"
+            app.launchForReturningUser(); openProject(app)
+            if paid { XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10)) }
+            let sources = app.buttons["detail.sources"]; reveal(sources, in: app); sources.tap()
+            let sheet = app.otherElements["evidence.sheet"]; XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+            let before = try await metrics(endpoint)
+            _ = try await withdrawalControl(endpoint, "source-unavailable")
+            XCUIDevice.shared.press(.home); app.activate()
+            let result = try await waitForSourceCount(2, at: endpoint)
+            let status = app.staticTexts["evidence.source-check"]
+            let expected = paid ? "previously accepted walkthrough" : "previously loaded source preview"
+            await fulfillment(of: [expectation(for: NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "currently unavailable through the preview service", expected), evaluatedWith: status)], timeout: 5)
+            XCTAssertTrue(sheet.exists, "Slice A retains copied evidence under the explicit historical label")
+            XCTAssertEqual(result["posts"] as? Int, before["posts"] as? Int); XCTAssertEqual(result["gets"] as? Int, before["gets"] as? Int)
+            XCTAssertEqual(result["keys"] as? [String], before["keys"] as? [String])
+            let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = paid ? "paid-copy-retained-after-source-404" : "source-copy-retained-after-source-404"; shot.lifetime = .keepAlways; add(shot)
+            app.terminate()
+        }
+    }
+    func testSourceReturnTransientFailureKeepsReadingAndShowsUnverifiedStatus() async throws {
+        let (app, endpoint) = try application(); app.launchEnvironment["GITTOK_PAID_FIXTURE"] = "0"
+        app.launchForReturningUser(); openProject(app)
+        let next = app.buttons["preview.next"]; reveal(next, in: app); next.tap()
+        let position = app.staticTexts["preview.position"].label, title = app.staticTexts["preview.title"].label
+        _ = try await withdrawalControl(endpoint, "source-transient")
+        XCUIDevice.shared.press(.home); app.activate()
+        let result = try await waitForSourceCount(2, at: endpoint)
+        let status = app.staticTexts["detail.source-check"]
+        await fulfillment(of: [expectation(for: NSPredicate(format: "label CONTAINS %@", "Couldn’t check this repository"), evaluatedWith: status)], timeout: 5)
+        XCTAssertEqual(app.staticTexts["preview.position"].label, position); XCTAssertEqual(app.staticTexts["preview.title"].label, title)
+        XCTAssertEqual(result["posts"] as? Int, 0); XCTAssertEqual(result["gets"] as? Int, 0)
+        XCTAssertEqual(result["keys"] as? [String], [])
+    }
+
+    func testSourceOnlyBackgroundReturnFetchesOneFreshPreviewWithoutPaidWork() async throws {
+        let (app, endpoint) = try application()
+        app.launchEnvironment["GITTOK_PAID_FIXTURE"] = "0"
+        app.launchForReturningUser(); openProject(app)
+        XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
+        let next = app.buttons["preview.next"]; reveal(next, in: app); next.tap()
+        let position = app.staticTexts["preview.position"].label
+        let title = app.staticTexts["preview.title"].label
+        let before = try await metrics(endpoint)
+        XCTAssertEqual(before["sources"] as? Int, 1)
+        XCTAssertEqual(before["posts"] as? Int, 0)
+        XCTAssertEqual(before["gets"] as? Int, 0)
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.wait(for: .runningBackgroundSuspended, timeout: 1))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+        let deadline = Date().addingTimeInterval(5)
+        var after = try await metrics(endpoint)
+        while after["sources"] as? Int == 1 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50)); after = try await metrics(endpoint)
+        }
+        XCTAssertEqual(after["sources"] as? Int, 2, "A genuine background return must fetch exactly one fresh public source preview")
+        XCTAssertEqual(after["posts"] as? Int, 0)
+        XCTAssertEqual(after["gets"] as? Int, 0)
+        XCTAssertEqual(after["keys"] as? [String], [])
+        XCTAssertEqual(app.staticTexts["preview.position"].label, position)
+        XCTAssertEqual(app.staticTexts["preview.title"].label, title)
+    }
+
     func testDisabledAccountRevocationAndUserlessEventClearOnlyConfirmedNavigation() async throws {
         let (app, endpoint) = try application(); app.launchEnvironment["GITTOK_PAID_FIXTURE"] = "0"
         app.launchForReturningUser(); openProject(app)

@@ -51,6 +51,7 @@ http.createServer((req,res) => {
   if (!ownerRuns.has(ownerRun)) ownerRuns.set(ownerRun,{posts:0,gets:0,sources:0,keys:[],receipts:new Map(),withdrawalWaiters:[],holdWithdrawal:false,withdrawn:false});
   const run=ownerRuns.get(ownerRun);
   if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,keys:run.keys});
+  if (['/fixture/source-unavailable','/fixture/source-transient'].includes(route) && req.method === 'POST') { run.sourceStatus=route.endsWith('unavailable')?404:503;return send(200,{status:run.sourceStatus}); }
   if (ownerMode === 'paid-withdrawal' && route === '/fixture/arm-withdrawal' && req.method === 'POST') { run.holdWithdrawal=true; return send(200,{armed:true}); }
   if (ownerMode === 'paid-withdrawal' && route === '/fixture/release-withdrawal' && req.method === 'POST') {
    run.withdrawn=true;run.holdWithdrawal=false;const waiting=run.withdrawalWaiters.splice(0);for(const release of waiting)release();return send(200,{released:waiting.length});
@@ -61,6 +62,7 @@ http.createServer((req,res) => {
   if (route === '/v1/feed' && req.method === 'GET') return send(200,{items:[source]});
   if (route === '/v1/repos/cli/cli/preview' && req.method === 'GET') {
    run.sources++;
+   if (run.sourceStatus) return send(run.sourceStatus,{error:'Explicit source return status fixture.'});
    if (ownerMode === 'identity-mismatch' && run.sources === 3) return send(503,{error:'Explicit source refresh failure fixture.'});
    if (ownerMode === 'identity-mismatch' && run.sources === 2) return send(200,{...source,github_id:43});
    if (ownerMode === 'retry' && run.sources !== 2) return send(503,{error:'Explicit source refresh failure fixture.'});

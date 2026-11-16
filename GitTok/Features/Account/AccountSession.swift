@@ -14,6 +14,14 @@ import GitTokCore
     private(set) var walkthroughDisarmed = false
     private weak var walkthrough: WalkthroughOwner?
     private var browsingURL: URL?
+    private(set) var sourceGeneration = UUID()
+    private var sourceReturn: UInt64 = 0
+    private struct SourceBinding: Equatable { let owner: PreferenceOwner; let session: String?; let endpoint: URL? }
+    private var sourceBinding: SourceBinding?
+    func sourceContextIsCurrent(_ generation: UUID, owner: PreferenceOwner, session: String?, endpoint: URL?) -> Bool {
+        sourceGeneration == generation && self.owner == owner && sessionID == session
+            && browsingURL == endpoint && foreground
+    }
     private var retainedOwner: PreferenceOwner?
     private var retainedSession: String?
     private var eventTask: Task<Void, Never>?
@@ -91,7 +99,11 @@ import GitTokCore
         }
         reconcile()
     }
-    func updateContext(baseURL: String, foreground: Bool) {
+    func updateContext(baseURL: String, foreground: Bool, sourceReturn: UInt64? = nil) {
+        // Revoke pre-background source completions before foreground becomes true or views reconcile.
+        if let sourceReturn, self.sourceReturn != sourceReturn {
+            self.sourceReturn = sourceReturn; sourceGeneration = UUID()
+        }
         let nextURL = try? APIClient.validatedBaseURL(baseURL)
         if self.foreground != foreground || browsingURL != nextURL { walkthrough?.invalidateEligibility() }
         walkthrough?.updateBrowsingEndpoint(nextURL)
@@ -116,6 +128,8 @@ import GitTokCore
         owner == expectedOwner && sessionID == expectedSession && activeSession && !signingOut && !walkthroughDisarmed && foreground
     }
     func reconcile() {
+        let binding = SourceBinding(owner: owner, session: sessionID, endpoint: browsingURL)
+        if sourceBinding != binding { sourceBinding = binding; sourceGeneration = UUID() }
         guard let walkthrough else { return }
         guard signedIn, let sessionID, let browsingURL else { walkthrough.invalidateEligibility(); return }
         let currentOwner = owner

@@ -6,18 +6,18 @@ struct DetailView: View {
     let openEvidenceOnLoad: Bool
     let onSkip: (() -> Void)?
     let isActive: Bool
+    let sourceContext: SourceReadingContext
+    let sourceIsCurrent: @MainActor () -> Bool
     @State private var store: DetailStore
     @State private var evidence: EvidencePresentation?
     @State private var openedInitialEvidence = false
-    @State private var loadAttempt = 0
-    @State private var handledAttempt = 0
-    private struct LoadRequest: Hashable { let address: RepoAddress; let attempt: Int; let active: Bool }
     private var walkthroughActive: Bool { isActive && evidence == nil }
     @Environment(AccountSession.self) private var account
     @Environment(DiscoveryPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
 
-    init(route: WalkthroughOwner.Route, api: any RepositoryAPI, walkthrough: WalkthroughOwner, openEvidenceOnLoad: Bool = false, isActive: Bool = true, onSkip: (() -> Void)? = nil) {
+    init(route: WalkthroughOwner.Route, api: any RepositoryAPI, walkthrough: WalkthroughOwner, openEvidenceOnLoad: Bool = false, sourceContext: SourceReadingContext, sourceIsCurrent: @escaping @MainActor () -> Bool, isActive: Bool = true, onSkip: (() -> Void)? = nil) {
+        self.sourceContext = sourceContext; self.sourceIsCurrent = sourceIsCurrent
         self.address = route.address; self.openEvidenceOnLoad = openEvidenceOnLoad; self.isActive = isActive; self.onSkip = onSkip
         _store = State(initialValue: walkthrough.makeDetailStore(api: api, route: route))
     }
@@ -29,7 +29,7 @@ struct DetailView: View {
                         ProgressView("Reading repository evidence…").frame(maxWidth: .infinity, minHeight: 260).accessibilityIdentifier("detail.loading")
                     } else if let error = store.error {
                         StateMessage(title: "Preview unavailable", message: error, symbol: "doc.text.magnifyingglass")
-                        Button("Try again") { loadAttempt += 1 }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("detail.retry")
+                        Button("Try again") { Task { await store.load(address) } }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("detail.retry")
                     } else if let repo = store.preview {
                         if let progress = store.walkthroughProgress {
                             HStack(spacing: 10) {
@@ -66,7 +66,10 @@ struct DetailView: View {
                             Text(refreshError).font(.caption).foregroundStyle(Folio.secondary)
                                 .accessibilityIdentifier("detail.refresh-error")
                         }
-                        if store.isRefreshing { ProgressView("Refreshing sources…").font(.caption) }
+                        if store.refreshError == nil, let message = store.sourceCheckMessage {
+                            Text(message).font(.caption).foregroundStyle(Folio.secondary)
+                                .accessibilityIdentifier("detail.source-check")
+                        }
                         if repo.isRepositoryDescriptionMissing {
                             Text("No repository description was supplied in this preview. The available source facts may provide more context.")
                                 .font(.caption).foregroundStyle(Folio.secondary)
@@ -85,7 +88,7 @@ struct DetailView: View {
                             nextInvestigation(repo, section: handoff)
                         }
                         beforeYouClone(repo)
-                        Button("Refresh sources") { loadAttempt += 1 }.font(.caption.weight(.semibold)).frame(minHeight: 44)
+                        Button("Refresh sources") { Task { await store.load(address) } }.font(.caption.weight(.semibold)).frame(minHeight: 44)
                             .disabled(store.isRefreshing).accessibilityIdentifier("detail.refresh")
                         decisionActions(repo)
                     }
@@ -96,25 +99,18 @@ struct DetailView: View {
             .toolbar(.visible, for: .navigationBar)
             .toolbarBackground(Folio.paper, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { if let repo = store.preview { BookmarkButton(repo: repo) } } }
-            // Loading follows this repository view; foregrounding preserves its story and page.
-            // https://developer.apple.com/documentation/swiftui/view/task(id:name:priority:file:line:_:)
-            .task(id: LoadRequest(address: address, attempt: loadAttempt, active: walkthroughActive)) {
-                guard walkthroughActive, !Task.isCancelled else { return }
-                store.setWalkthroughActive(true)
-                if loadAttempt != handledAttempt {
-                    handledAttempt = loadAttempt
-                    await store.load(address)
-                } else { await store.loadIfNeeded(address) }
+            .onChange(of: sourceContext, initial: true) { _, context in
+                store.updateSourceContext(address, context: context, isCurrent: sourceIsCurrent)
             }
-            .onChange(of: walkthroughActive) { _, active in if !active { handledAttempt = loadAttempt; store.cancel() } }
-            .onDisappear { handledAttempt = loadAttempt; store.cancel() }
+            .onChange(of: walkthroughActive, initial: true) { _, active in store.setWalkthroughActive(active) }
+            .onDisappear { store.setWalkthroughActive(false); store.cancelSourceIfInactive() }
             // Publication revisions distinguish genuine refreshes from withdrawal fallbacks, including identical pages.
             // https://developer.apple.com/documentation/swiftui/view/onchange(of:initial:_:)-4psgg
             .onChange(of: store.publication, initial: true) { _, publication in previewChanged(publication) }
             .onChange(of: store.withdrawnWalkthroughPresentationToken, initial: true) { _, token in
                 if let token, evidence?.paidPresentationToken == token { evidence = nil }
             }
-            .sheet(item: $evidence) { EvidenceSheet(presentation: $0) }
+            .sheet(item: $evidence) { EvidenceSheet(presentation: $0, sourceCheckMessage: store.sourceCheck.message(showingWalkthrough: $0.repo.isWalkthrough)) }
     }
     private func presentEvidence(repo: RepoPreview, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0) {
         evidence = EvidencePresentation(repo: repo, selectedID: selectedID, metric: metric, metricIndex: metricIndex,

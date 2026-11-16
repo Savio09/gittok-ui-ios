@@ -80,6 +80,11 @@ import Foundation
         return id
     }
     func updateSource(subscriptionID: UUID, source: RepoPreview) {
+        updateSourceLocally(subscriptionID: subscriptionID, source: source)
+        if let sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route { kick(route.selection) }
+    }
+    /// Source return may retire incompatible participation but never grants observation demand.
+    func updateSourceLocally(subscriptionID: UUID, source: RepoPreview) {
         guard var sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route else { return }
         let identity = try? WalkthroughSourceIdentity(source, request: route.request)
         if identity != sub.source, sub.selected != nil { sub.requested = false }
@@ -91,7 +96,6 @@ import Foundation
             if participants(operation).isEmpty { retire(operation) }
         }
         _ = projectIdentity(subscriptionID)
-        kick(route.selection)
     }
     func resume(subscriptionID: UUID) {
         guard let sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route else { return }

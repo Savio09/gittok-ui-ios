@@ -122,15 +122,23 @@ private actor ControlledAPI: RepositoryAPI {
     }
 
     func testDetailClearsPreviousRepoAndRejectsStaleResponse() async throws {
-        let api = ControlledAPI()
-        let subject = DetailStore(api: api)
-        let first = Task { await subject.load(try! RepoAddress("o/one")) }; await api.waitForDetail(1)
-        await api.resolveDetail(0, .success(try repo("one"))); await first.value
-        let second = Task { await subject.load(try! RepoAddress("o/two")) }; await api.waitForDetail(2)
-        XCTAssertNil(subject.preview); XCTAssertTrue(subject.isLoading)
-        let third = Task { await subject.load(try! RepoAddress("o/three")) }; await api.waitForDetail(3)
-        await api.resolveDetail(2, .failure(APIError.http(404, "Missing"))); await third.value
-        await api.resolveDetail(1, .success(try repo("two"))); await second.value
-        XCTAssertNil(subject.preview); XCTAssertNotNil(subject.error); XCTAssertFalse(subject.isLoading)
+        for missing in [false, true] {
+            let api = ControlledAPI(), subject = DetailStore(api: api)
+            let first = Task { await subject.load(try! RepoAddress("o/one")) }; await api.waitForDetail(1)
+            await api.resolveDetail(0, .success(try repo("one"))); await first.value
+            let second = Task { await subject.load(try! RepoAddress("o/two")) }; await api.waitForDetail(2)
+            XCTAssertNil(subject.preview); XCTAssertTrue(subject.isLoading)
+            let third = Task { await subject.load(try! RepoAddress("o/three")) }
+            for _ in 0..<20 { await Task.yield() }
+            let count = await api.detailCount; XCTAssertEqual(count, 2, "Replacement waits for the cancelled transport to retire")
+            await api.resolveDetail(1, .success(try repo("two"))); await second.value
+            await api.waitForDetail(3)
+            XCTAssertNil(subject.preview, "The retired address must not publish its late success")
+            XCTAssertTrue(subject.isLoading)
+            await api.resolveDetail(2, missing ? .failure(APIError.http(404, "Missing")) : .success(try repo("three")))
+            await third.value
+            XCTAssertEqual(subject.preview?.name, missing ? nil : "three")
+            XCTAssertEqual(subject.error != nil, missing); XCTAssertFalse(subject.isLoading)
+        }
     }
 }

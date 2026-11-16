@@ -44,6 +44,22 @@ import Observation
     private var sourcePreviewIdentity: String?
     private let api: any RepositoryAPI
     private var generation = UUID()
+    public private(set) var sourceCheck = SourceCheckState.retained
+    public var sourceCheckMessage: String? { sourceCheck.message(showingWalkthrough: preview?.isWalkthrough == true) }
+    private var sourceDemand = SourceReturnDemand()
+    private var sourceIsCurrent: @MainActor () -> Bool = { true }
+    private struct SourceRequest {
+        let id = UUID()
+        let cancellation = SourceRequestCancellation()
+        let address: RepoAddress
+        let automatic: Bool
+        let context: SourceReadingContext?
+        let isCurrent: @MainActor () -> Bool
+    }
+    private var sourceRequest: SourceRequest?
+    private var sourceTask: Task<Void, Never>?
+    private var pendingSource: SourceRequest?
+    private var sourcePublicationIsCurrent: @MainActor () -> Bool = { true }
     private var loadedAddress: RepoAddress?
     public init(api: any RepositoryAPI) { self.api = api }
     init(api: any RepositoryAPI, coordinator: WalkthroughCoordinator, routeID: UUID) {
@@ -86,7 +102,8 @@ import Observation
         if let selectedIdentity, let sourcePreview, let loadedAddress,
            let request = try? WalkthroughRequest(loadedAddress), request == selectedIdentity.action.selection.request,
            let identity = try? WalkthroughSourceIdentity(sourcePreview, request: request) {
-            walkthroughIdentityMismatch = identity.relationship(to: selectedIdentity.githubID) == .mismatch
+            let acceptedID = acceptedPresentation?.identity.action == selectedIdentity.action ? acceptedPresentation?.identity.githubID : nil
+            walkthroughIdentityMismatch = identity.relationship(to: selectedIdentity.githubID ?? acceptedID) == .mismatch
         }
         if walkthroughIdentityMismatch {
             // Only a displaced paid presentation needs a new publication. Rechecking an already
@@ -143,7 +160,7 @@ import Observation
     public func cancel() {
         if walkthroughOwner != nil { walkthroughDesiredActive = false }
         suspendWalkthrough()
-        generation = UUID()
+        cancelSource()
         if isLoading && preview == nil { error = "Preview loading paused. Please try again." }
         isLoading = false; isRefreshing = false
     }
@@ -151,45 +168,122 @@ import Observation
         guard loadedAddress != address else { if !Task.isCancelled { subscribe(address) }; return }
         await load(address)
     }
+    /// Context delivery is synchronous so departure fences precede any late network completion.
+    public func updateSourceContext(_ address: RepoAddress, context: SourceReadingContext, isCurrent: @escaping @MainActor () -> Bool) {
+        let old = sourceDemand.context
+        let automatic = sourceDemand.update(context, eligible: isCurrent())
+        sourceIsCurrent = isCurrent
+        if old != context || !context.selected || !context.foreground || !isCurrent() { cancelSource() }
+        guard context.selected, context.foreground, isCurrent(), let automatic else { return }
+        if !automatic, loadedAddress == address { return }
+        _ = requestSource(address, automatic: automatic)
+    }
+    public func cancelSourceIfInactive() {
+        if !sourceIsCurrent() { cancelSource() }
+    }
+    private func cancelSource() {
+        generation = UUID(); pendingSource = nil; sourceTask?.cancel()
+        if isLoading && preview == nil { error = "Preview loading paused. Please try again." }
+        isLoading = false; isRefreshing = false
+        if sourceCheck == .checking { sourceCheck = .retained }
+    }
     public func load(_ address: RepoAddress) async {
         guard !Task.isCancelled else { return }
+        let activeID = sourceRequest?.id, pendingID = pendingSource?.id
+        let id = requestSource(address, automatic: false)
+        let owns = id != activeID && id != pendingID
+        let cancellation = sourceRequest?.id == id ? sourceRequest?.cancellation : pendingSource?.cancellation
+        await withTaskCancellationHandler {
+            while sourceRequest?.id == id || pendingSource?.id == id {
+                guard let task = sourceTask else { break }
+                await task.value
+            }
+        } onCancel: { if owns { cancellation?.cancel() } }
+    }
+    @discardableResult private func requestSource(_ address: RepoAddress, automatic: Bool) -> UUID {
         if loadedAddress != address {
-            selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil
+            cancelSource(); selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil
             unsubscribe(); publish(nil, identity: nil, cause: .initial); sourcePreview = nil; sourcePreviewIdentity = nil
+            loadedAddress = address
         }
-        if let coordinator, let routeID, !coordinator.matchesRoute(routeID, address: address) { unsubscribe() }
-        loadedAddress = address
-        subscribe(address)
-        let token = UUID(); generation = token
-        error = nil; refreshError = nil
-        // DetailView checks blocking flags before preview. A refresh keeps retained source usable.
+        if let request = sourceRequest, generation == request.id, request.address == address,
+           request.context == sourceDemand.context, request.isCurrent(), !request.cancellation.isCancelled, sourceTask?.isCancelled == false { return request.id }
+        if let pending = pendingSource, pending.address == address, pending.context == sourceDemand.context,
+           !pending.cancellation.isCancelled, pending.isCurrent() { return pending.id }
+        let request = SourceRequest(address: address, automatic: automatic, context: sourceDemand.context, isCurrent: sourceIsCurrent)
+        if sourceTask != nil { pendingSource = request }
+        else { startSource(request) }
+        return request.id
+    }
+    private func currentSource(_ request: SourceRequest, allowCancelled: Bool = false) -> Bool {
+        (allowCancelled || !request.cancellation.isCancelled) && generation == request.id && loadedAddress == request.address && request.isCurrent()
+            && (request.context == nil || sourceDemand.context == request.context)
+    }
+    private func startSource(_ request: SourceRequest) {
+        guard !request.cancellation.isCancelled, request.isCurrent(), request.context == sourceDemand.context, loadedAddress == request.address else { return }
+        sourceRequest = request; generation = request.id
+        error = nil; refreshError = nil; sourceCheck = .checking
         isLoading = preview == nil; isRefreshing = preview != nil
-        defer {
-            if generation == token {
-                if Task.isCancelled && preview == nil && error == nil { error = "Preview loading paused. Please try again." }
-                isLoading = false; isRefreshing = false
+        if !request.automatic { subscribe(request.address) }
+        sourceTask = Task { [self] in
+            defer {
+                if currentSource(request, allowCancelled: true) {
+                    if Task.isCancelled || request.cancellation.isCancelled { sourceCheck = .retained; if preview == nil { error = "Preview loading paused. Please try again." } }
+                    isLoading = false; isRefreshing = false
+                }
+                request.cancellation.retire()
+                sourceTask = nil; sourceRequest = nil
+                if let pending = pendingSource { pendingSource = nil; startSource(pending) }
+            }
+            do {
+                try Task.checkCancellation()
+                guard currentSource(request) else { return }
+                let repo = try await api.preview(request.address)
+                try Task.checkCancellation()
+                guard currentSource(request) else { return }
+                let identity = PreviewEvidenceIdentity.digest(repo)
+                sourcePreview = repo; sourcePreviewIdentity = identity; sourceCheck = .succeeded
+                guard currentSource(request) else { return }
+                if request.automatic {
+                    let accepted = acceptedPresentation
+                    let paid = walkthroughPresentationToken != nil && withdrawnWalkthroughPresentationToken != accepted?.token
+                    let conflict = accepted?.identity.githubID.map { id in repo.githubId.map { $0 > 0 && UInt64($0) != id } ?? false } ?? false
+                    if paid && conflict {
+                        publish(repo, identity: identity, cause: .identityProjection)
+                        walkthroughIdentityMismatch = true
+                        walkthroughMessage = "The saved walkthrough belongs to a different repository than this source preview. You can keep reading sources."
+                    } else if !paid { publishSource(repo, identity: identity, request: request) }
+                    projectIdentity()
+                    if let subscriptionID { coordinator?.updateSourceLocally(subscriptionID: subscriptionID, source: repo) }
+                } else {
+                    publishSource(repo, identity: identity, request: request); projectIdentity()
+                    if let subscriptionID { coordinator?.updateSource(subscriptionID: subscriptionID, source: repo) }
+                }
+            } catch {
+                guard currentSource(request), !Task.isCancelled else { return }
+                if error is CancellationError {
+                    sourceCheck = .retained
+                    if preview == nil { self.error = "Preview loading paused. Please try again." }
+                    return
+                }
+                if case APIError.http(404, _) = error { sourceCheck = .unavailable }
+                else { sourceCheck = .unverified }
+                if preview == nil { self.error = error.localizedDescription }
+                else if !request.automatic { refreshError = sourceCheckMessage }
             }
         }
-        do {
-            try Task.checkCancellation()
-            let repo = try await api.preview(address)
-            try Task.checkCancellation()
-            guard generation == token else { return }
-            let identity = PreviewEvidenceIdentity.digest(repo)
-            sourcePreview = repo; sourcePreviewIdentity = identity; publish(repo, identity: identity, cause: .source)
-            projectIdentity()
-            if let subscriptionID { coordinator?.updateSource(subscriptionID: subscriptionID, source: repo) }
-        } catch {
-            guard generation == token, !Task.isCancelled, !(error is CancellationError) else { return }
-            if preview == nil { self.error = error.localizedDescription }
-            else { refreshError = error.localizedDescription }
-        }
+        if let sourceTask { request.cancellation.install(sourceTask) }
+    }
+    private func publishSource(_ preview: RepoPreview, identity: String?, request: SourceRequest) {
+        sourcePublicationIsCurrent = { [weak self] in self?.currentSource(request) == true }
+        publish(preview, identity: identity, cause: .source)
     }
     /// Uses the current publication, so a delayed SwiftUI callback cannot bypass withdrawal reconciliation.
     public func updateSavedPreview(in preferences: DiscoveryPreferences, publication expected: PreviewPublication) {
         guard expected == publication, let preview else { return }
         switch publication.cause {
-        case .source, .accepted, .suspension: break
+        case .source: guard sourcePublicationIsCurrent() else { return }
+        case .accepted, .suspension: break
         case .initial, .identityProjection, .withdrawal: return
         }
         if let owner = acceptedPresentation?.identity.owner, preferences.owner != owner { return }

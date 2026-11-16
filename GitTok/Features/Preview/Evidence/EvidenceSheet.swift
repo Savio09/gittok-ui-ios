@@ -37,9 +37,10 @@ struct EvidencePresentation: Identifiable {
 
 struct EvidenceSheet: View {
     let presentation: EvidencePresentation
+    let sourceCheckMessage: String?
     @State private var selectedID: String?
-    init(presentation: EvidencePresentation) {
-        self.presentation = presentation
+    init(presentation: EvidencePresentation, sourceCheckMessage: String? = nil) {
+        self.presentation = presentation; self.sourceCheckMessage = sourceCheckMessage
         _selectedID = State(initialValue: presentation.selectedID ?? presentation.items.first?.id)
     }
     private var item: EvidenceItem? { presentation.items.first(where: { $0.id == selectedID }) ?? presentation.items.first }
@@ -49,6 +50,10 @@ struct EvidenceSheet: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
+                        if let sourceCheckMessage {
+                            Text(sourceCheckMessage).font(.caption).foregroundStyle(Folio.secondary)
+                                .accessibilityIdentifier("evidence.source-check")
+                        }
                         Text("Inspect the repository files behind each claim.").font(.caption).foregroundStyle(Folio.secondary).id("top")
                         HStack(spacing: 10) {
                             RepositoryMark(repo: presentation.repo)
