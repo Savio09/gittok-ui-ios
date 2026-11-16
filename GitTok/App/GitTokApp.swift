@@ -12,7 +12,7 @@ import GitTokCore
     private var baseURL: String { ProcessInfo.processInfo.environment["GITTOK_BASE_URL"] ?? storedURL }
     init() {
         let account = AccountSession()
-        let walkthrough = WalkthroughOwner(configuration: account.walkthroughConfiguration)
+        let walkthrough = account.makeWalkthroughOwner()
         account.connect(walkthrough)
         _account = State(initialValue: account); _walkthrough = State(initialValue: walkthrough)
     }

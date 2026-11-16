@@ -6,10 +6,11 @@ struct WalkthroughAdviceRequest: Equatable, Sendable {
     let target: WalkthroughSuccessorRequest
     let knownGitHubID: UInt64?
     init(saved: StoredWalkthroughIntent, source: RepoPreview) throws {
-        guard let receipt = saved.receiptID, let id = source.githubId, id > 0,
-              try ReceiptWireValidation.slug(source.slug) == saved.request.owner + "/" + saved.request.name,
-              try ReceiptWireValidation.slug(source.owner + "/" + source.name) == ReceiptWireValidation.slug(source.slug)
-        else { throw WalkthroughIntentError.invalidIdentity }
+        try self.init(saved: saved, source: WalkthroughSourceIdentity(adviceSource: source, request: saved.request))
+    }
+    init(saved: StoredWalkthroughIntent, source: WalkthroughSourceIdentity) throws {
+        guard let receipt = saved.receiptID, let id = source.githubID, id > 0,
+              source.slug == saved.request.owner + "/" + saved.request.name else { throw WalkthroughIntentError.invalidIdentity }
         action = WalkthroughActionIdentity(selection: WalkthroughSelection(scope: saved.scope, request: saved.request), key: saved.key)
         target = try WalkthroughSuccessorRequest(predecessorReceiptID: receipt.rawValue, expectedGitHubID: UInt64(id))
         knownGitHubID = saved.githubID

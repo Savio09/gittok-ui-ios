@@ -62,6 +62,10 @@ struct WalkthroughResolverEnvironment: Sendable {
     var afterDispatchGate: @Sendable () async throws -> Void = {}
     var afterReceiptEOF: @Sendable () -> Void = {}
     var afterReceiptCompletion: @Sendable () -> Void = {}
+    var afterAdviceCompletion: @Sendable () -> Void = {}
+    #if DEBUG && targetEnvironment(simulator)
+    var adviceCaptureFailure: OfflineAdviceCaptureFailure?
+    #endif
 }
 struct WalkthroughSelection: Hashable, Sendable {
     let scope: WalkthroughScope
@@ -88,6 +92,11 @@ struct WalkthroughSourceIdentity: Equatable, Sendable {
             throw WalkthroughReceiptWireFailure.binding
         }
         githubID = source.githubId
+    }
+    init(adviceSource source: RepoPreview, request: WalkthroughRequest) throws {
+        try self.init(source, request: request)
+        guard let githubID, githubID > 0,
+              try ReceiptWireValidation.slug(source.owner + "/" + source.name) == slug else { throw WalkthroughIntentError.invalidIdentity }
     }
     func matches(_ saved: StoredWalkthroughIntent) -> Bool {
         relationship(to: saved.githubID) != .mismatch

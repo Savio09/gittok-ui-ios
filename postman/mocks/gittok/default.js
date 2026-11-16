@@ -47,7 +47,7 @@ http.createServer((req,res) => {
  }
  const mode = ownerRun ? (modes.has(ownerMode) ? ownerMode : 'owner-' + ownerMode) : modes.has(parts[0]) ? parts.shift() : 'default';
  const route = '/' + parts.join('/');
- const send = (code,body) => { const bytes=Buffer.from(JSON.stringify(body)); res.writeHead(code, {'Content-Type':'application/json','Cache-Control':'no-store','GitTok-Receipt-SHA256':crypto.createHash('sha256').update(bytes).digest('hex')}); res.end(bytes); console.log(JSON.stringify({method:req.method,path:u.pathname,status:code,mode})); };
+ const send = (code,body) => { const bytes=Buffer.from(JSON.stringify(body)); res.writeHead(code, {'Content-Type':'application/json','Cache-Control':'no-store','GitTok-Receipt-SHA256':crypto.createHash('sha256').update(bytes).digest('hex'),...(route.endsWith('/successor-advice') ? {'GitTok-Action-Advice-SHA256':crypto.createHash('sha256').update(bytes).digest('hex')} : {})}); res.end(bytes); console.log(JSON.stringify({method:req.method,path:u.pathname,status:code,mode})); };
  // Hand-authored profile presentation fixture; no backend capture or provider work.
  if (mode === 'profile-policy') {
   if (route === '/fixture/metrics' && req.method === 'GET') return send(200,profileRequests);
@@ -62,9 +62,9 @@ http.createServer((req,res) => {
   return send(501,{error:'Profile fixture route not simulated.'});
  }
  if (ownerRun && !modes.has(ownerMode)) {
-  if (!ownerRuns.has(ownerRun)) ownerRuns.set(ownerRun,{posts:0,gets:0,sources:0,keys:[],receipts:new Map(),withdrawalWaiters:[],holdWithdrawal:false,withdrawn:false});
+  if (!ownerRuns.has(ownerRun)) ownerRuns.set(ownerRun,{posts:0,gets:0,sources:0,advice:0,keys:[],receipts:new Map(),withdrawalWaiters:[],holdWithdrawal:false,withdrawn:false});
   const run=ownerRuns.get(ownerRun);
-  if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,keys:run.keys});
+  if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,advice:run.advice,keys:run.keys});
   if (route === '/fixture/hold-source' && req.method === 'POST') { run.holdSource=true;run.sourceWaiters=[];return send(200,{held:true}); }
   if (route === '/fixture/release-source-denied' && req.method === 'POST') { run.sourceStatus=404;run.holdSource=false;const waiting=run.sourceWaiters.splice(0);for(const release of waiting)release();return send(200,{released:waiting.length}); }
   if (route === '/fixture/recover-source' && req.method === 'POST') { run.sourceStatus=0;return send(200,{recovered:true}); }
@@ -90,10 +90,22 @@ http.createServer((req,res) => {
    return respond();
   }
   if (req.headers.authorization !== 'Bearer offline-session-fixture') return send(401,{error:'Synthetic session required.'});
+  // Synthetic UI advice only; this is not backend-produced financial eligibility evidence.
+  const adviceMatch=route.match(/^\/v1\/walkthroughs\/([^/]+)\/successor-advice$/);
+  if (ownerMode === 'identity-mismatch' && adviceMatch && req.method === 'POST') {
+   const id=adviceMatch[1]; if(!run.receipts.has(id))return send(404,{error:'Unknown fixture receipt'});
+   let input='';req.on('data',chunk=>{input+=chunk;});req.on('end',()=>{
+    let target;try{target=JSON.parse(input).expected_github_id;}catch{return send(400,{error:'Invalid fixture target'});}
+    if(!Number.isSafeInteger(target)||target<=0)return send(400,{error:'Invalid fixture target'});
+    run.advice++;
+    return send(200,{version:1,owner:'cli',name:'cli',expected_github_id:target,decision:'eligible',reason:'eligible',predecessor:{id,github_id:42,durable_state:'failed',durable_reason:'generation_failed',retry_until:'2020-01-01T00:00:00.000Z',availability:{state:'unavailable',reason:'receipt_expired'}}});
+   });return;
+  }
   if (route === '/v1/repos/cli/cli/walkthrough' && req.method === 'POST') {
    const key=req.headers['idempotency-key'];
    if (typeof key !== 'string' || !/^[A-Za-z0-9_:.-]{16,128}$/.test(key)) return send(400,{error:'Saved action key required.'});
-   const id='receipt_'+crypto.createHash('sha256').update(ownerRun+key).digest('hex').slice(0,24);
+   const digest=crypto.createHash('sha256').update(ownerRun+key).digest('hex');
+   const id=ownerMode==='identity-mismatch'?digest.slice(0,32):'receipt_'+digest.slice(0,24);
    run.posts++; run.keys.push(key); if (!run.receipts.has(id)) run.receipts.set(id,{polls:0});
    if (ownerMode === 'paid-withdrawal' && req.method === 'POST') return send(200,{id,state:'ready',github_id:42,preview:{...walkthroughFixture.ready,id:source.id,owner:source.owner,name:source.name,slug:source.slug,github_url:source.github_url,github_id:42,description:'Withdrawal fixture accepted paid description'}});
    if (ownerMode === 'identity-mismatch') return send(200,{id,state:'failed',github_id:42});

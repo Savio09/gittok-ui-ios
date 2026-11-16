@@ -15,6 +15,23 @@ import Observation
     public private(set) var walkthroughMessage: String?
     public private(set) var preparationPaused = false
     public private(set) var walkthroughIdentityMismatch = false
+    public private(set) var newWalkthroughAvailability: NewWalkthroughAvailability?
+    private var sourceObservation: WalkthroughCheckSource?
+    var checkSelection: WalkthroughActionIdentity? { selectedIdentity?.action }
+    var checkSource: WalkthroughCheckSource? {
+        guard walkthroughDesiredActive, !sourceDenied, sourceCheck == .succeeded,
+              let sourceObservation, sourceObservation.isCurrent(),
+              sourceObservation.identity.githubID.map({ $0 > 0 }) == true else { return nil }
+        return sourceObservation
+    }
+    public var canCheckNewWalkthrough: Bool { walkthroughOwner?.canCheckNewWalkthrough(self) == true }
+    public var canResumeWalkthroughAccess: Bool { walkthroughOwner?.requiresAccessRecovery(self) == true }
+    public func checkNewWalkthrough() { walkthroughOwner?.checkNewWalkthrough(self) }
+    func receiveAvailability(_ result: NewWalkthroughAvailability) { newWalkthroughAvailability = result }
+    private func invalidateCheck() {
+        newWalkthroughAvailability = nil
+        walkthroughOwner?.cancelCheck(self)
+    }
     private var selectedIdentity: WalkthroughSelectedIdentity?
     private var acceptedPresentation: PaidWalkthroughPresentation?
     public private(set) var withdrawnWalkthroughPresentationToken: UUID?
@@ -103,6 +120,7 @@ import Observation
         if let loadedAddress { subscribe(loadedAddress) }
     }
     func suspendWalkthrough() {
+        invalidateCheck()
         unsubscribe()
         if walkthroughOwner != nil { coordinator = nil; routeID = nil }
         if preview?.isWalkthrough == true { publish(sourcePreview, identity: sourcePreviewIdentity, cause: .suspension) }
@@ -187,6 +205,7 @@ import Observation
         let changed = selectedIdentity?.action != selected.action
         selectedIdentity = selected
         if changed {
+            invalidateCheck()
             walkthroughProgress = nil; walkthroughMessage = nil; preparationPaused = false
             if let accepted = acceptedPresentation, accepted.identity.action != selected.action {
                 // Keep passive receipt identity for a later genuine historical Saved withdrawal.
@@ -233,6 +252,7 @@ import Observation
         if !sourceIsCurrent() { cancelSource() }
     }
     private func cancelSource() {
+        sourceObservation = nil; invalidateCheck()
         generation = UUID(); pendingSource = nil; sourceTask?.cancel()
         if isLoading && preview == nil { error = sourceDenied ? unavailableMessage : "Preview loading paused. Please try again." }
         isLoading = false; isRefreshing = false
@@ -262,6 +282,7 @@ import Observation
            request.context == sourceDemand.context, request.isCurrent(), !request.cancellation.isCancelled, sourceTask?.isCancelled == false { return request.id }
         if let pending = pendingSource, pending.address == address, pending.context == sourceDemand.context,
            !pending.cancellation.isCancelled, pending.isCurrent() { return pending.id }
+        sourceObservation = nil; invalidateCheck()
         let request = SourceRequest(address: address, automatic: automatic, context: sourceDemand.context, isCurrent: sourceIsCurrent)
         if sourceTask != nil { pendingSource = request }
         else { startSource(request) }
@@ -296,6 +317,12 @@ import Observation
                 let identity = PreviewEvidenceIdentity.digest(repo)
                 sourceDenied = false
                 sourcePreview = repo; sourcePreviewIdentity = identity; sourceCheck = .succeeded
+                let revision = UUID()
+                sourceObservation = WalkthroughCheckSource(revision: revision, preview: repo, address: request.address, isCurrent: { [weak self] in
+                    guard let self else { return false }
+                    return self.sourceObservation?.revision == revision && self.currentSource(request)
+                        && self.sourceCheck == .succeeded && !self.sourceDenied
+                })
                 guard currentSource(request) else { return }
                 if request.automatic {
                     let accepted = acceptedPresentation

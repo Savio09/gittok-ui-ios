@@ -73,6 +73,13 @@ actor WalkthroughActions {
     func recordAdvice(_ advice: VerifiedWalkthroughAdvice) throws -> AcknowledgedWalkthroughAdvice {
         try requireStore().recordAdvice(advice, now: clock())
     }
+    #if DEBUG && targetEnvironment(simulator)
+    func recordAdvice(_ advice: VerifiedWalkthroughAdvice, offlineFailure: OfflineAdviceCaptureFailure?) throws -> AcknowledgedWalkthroughAdvice {
+        // Scope the fixed cut to this actor turn; a concurrent receipt cannot consume it.
+        offlineFailure?.arm(); defer { offlineFailure?.disarm() }
+        return try recordAdvice(advice)
+    }
+    #endif
     /// Storage only. The owner must separately establish live explicit consent before integration.
     func prepareSuccessor(_ advice: AcknowledgedWalkthroughAdvice) throws -> StoredSuccessorSelection {
         try Task.checkCancellation()

@@ -80,6 +80,12 @@ import GitTokCore
         #endif
         return .disabled // A separate reviewed build capability is required for real paid operation.
     }
+    func makeWalkthroughOwner() -> WalkthroughOwner {
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture, let owner = WalkthroughOwner.offlineAdviceCaptureFailure(configuration: walkthroughConfiguration, fixtureID: fixture.id) { return owner }
+        #endif
+        return WalkthroughOwner(configuration: walkthroughConfiguration)
+    }
     func connect(_ walkthrough: WalkthroughOwner) {
         guard self.walkthrough == nil else { return }
         self.walkthrough = walkthrough
@@ -164,6 +170,25 @@ import GitTokCore
         return token
     }
     var canResumeWalkthrough: Bool { signedIn && activeSession && foreground && !signingOut }
+    var canCheckNewWalkthrough: Bool { canResumeWalkthrough && !walkthroughDisarmed }
+    func checkNewWalkthrough(_ store: DetailStore) {
+        guard canCheckNewWalkthrough else { return }
+        reconcile()
+        guard canCheckNewWalkthrough else { return }
+        store.checkNewWalkthrough()
+    }
+    func resumeWalkthroughAccess(_ store: DetailStore) {
+        guard canResumeWalkthrough, store.canResumeWalkthroughAccess, let walkthrough,
+              let capturedSession = sessionID else { return }
+        let capturedOwner = owner, binding = walkthrough.sessionBindingGeneration
+        walkthroughDisarmed = false
+        reconcile() // Owner recovery still blocks wake/attach during this reconciliation.
+        guard owner == capturedOwner, sessionID == capturedSession, canCheckNewWalkthrough,
+              walkthrough.resumeAccess(for: store, binding: binding) else {
+            // An invalid registration or changed binding cannot silently rearm access.
+            walkthroughDisarmed = true; reconcile(); return
+        }
+    }
     func resumeWalkthrough(_ store: DetailStore) {
         guard canResumeWalkthrough, !store.walkthroughIdentityMismatch else { return }
         walkthroughDisarmed = false

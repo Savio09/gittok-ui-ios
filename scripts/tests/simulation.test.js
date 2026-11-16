@@ -164,3 +164,18 @@ test('profile ordering inputs are synthetic, paginated and distinct from detail'
   assert.equal(detail.github_id, first.items[0].github_id);
   assert.equal((await fetch(`${base}/profile-policy/v1/repos/profile/project-0/walkthrough`, {method:'POST'})).status, 501);
 });
+
+test('synthetic Check advice has distinct exact completion proof and never creates another action', async () => {
+  const crypto = require('node:crypto');
+  const endpoint = `${base}/owner/${crypto.randomUUID()}/identity-mismatch`;
+  const headers = { Authorization: 'Bearer offline-session-fixture', 'Idempotency-Key': crypto.randomUUID() };
+  const old = await (await fetch(`${endpoint}/v1/repos/cli/cli/walkthrough`, {method:'POST',headers,body:'{}'})).json();
+  assert.match(old.id,/^[0-9a-f]{32}$/);
+  const response = await fetch(`${endpoint}/v1/walkthroughs/${old.id}/successor-advice`, {method:'POST',headers,body:JSON.stringify({expected_github_id:43})});
+  const bytes=Buffer.from(await response.arrayBuffer()), advice=JSON.parse(bytes);
+  assert.equal(response.status,200); assert.equal(response.headers.get('GitTok-Action-Advice-SHA256'),crypto.createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(advice.predecessor.id,old.id); assert.equal(advice.expected_github_id,43); assert.equal(advice.predecessor.durable_state,'failed');
+  assert.equal(advice.predecessor.retry_until,'2020-01-01T00:00:00.000Z'); // Native canonical milliseconds, matching producer format.
+  const metrics=await(await fetch(`${endpoint}/fixture/metrics`)).json();
+  assert.equal(metrics.advice,1); assert.equal(metrics.posts,1); assert.equal(metrics.gets,0); assert.equal(metrics.keys.length,1);
+});

@@ -58,6 +58,25 @@ struct DetailView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("walkthrough.identity-mismatch")
                         }
+                        if store.canResumeWalkthroughAccess {
+                            Button("Resume walkthrough access") { account.resumeWalkthroughAccess(store) }
+                                .disabled(!walkthroughActive || !account.canResumeWalkthrough)
+                                .font(.caption.weight(.semibold)).frame(minHeight: 44)
+                                .accessibilityIdentifier("walkthrough.resume-access")
+                        }
+                        if store.canCheckNewWalkthrough || store.newWalkthroughAvailability != nil {
+                            VStack(alignment: .leading, spacing: 8) {
+                                if let availability = store.newWalkthroughAvailability {
+                                    Text(availability.message).font(.caption).foregroundStyle(Folio.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .accessibilityIdentifier("walkthrough.availability")
+                                }
+                                Button("Check new walkthrough availability") { account.checkNewWalkthrough(store) }
+                                    .disabled(!walkthroughActive || !account.canCheckNewWalkthrough || !store.canCheckNewWalkthrough)
+                                    .font(.caption.weight(.semibold)).frame(minHeight: 44)
+                                    .accessibilityIdentifier("walkthrough.check-new")
+                            }
+                        }
                         if !store.walkthroughIdentityMismatch && store.walkthroughStorageFailure == nil && (!store.sourceRecoveryRequiresResume || store.canResumeAfterSourceRecovery) && (store.preparationPaused || store.recoveryRequired || store.canResumeAfterSourceRecovery) {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(store.sourceRecoveryRequiresResume ? "Sources are available again. Resume when you’re ready to check the saved walkthrough." : (store.walkthroughMessage ?? "Walkthrough preparation is paused. Resume when you’re ready."))

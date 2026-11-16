@@ -407,7 +407,7 @@ extension WalkthroughCoordinatorTests {
         let owner = ownerWithPreferences(configuration: config, location: location, environment: env)
         try owner.installSession(ownerSession(url)); try await owner.start(.firstUseInspection); try await owner.initializeNewStore()
         let route = owner.openProject(try RepoAddress("o/r")), detail = owner.makeDetailStore(api: OwnerSourceAPI(preview: try source()), route: route)
-        detail.setWalkthroughActive(true); await detail.load(route.address); await ownerUntil { detail.preparationPaused }
+        detail.setWalkthroughActive(true); await detail.load(route.address); await ownerUntil { detail.walkthroughStorageFailure != nil }
         XCTAssertNil(try snapshot(location).records.first?.receiptID)
         fail.change { $0 = false }; forbidden.change { $0 = true }
         try await owner.reopenExistingStore()

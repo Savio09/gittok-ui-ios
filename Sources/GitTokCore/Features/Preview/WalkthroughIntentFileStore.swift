@@ -100,12 +100,12 @@ struct AcknowledgedWalkthroughAdvice: Sendable {
     let captured: StoredWalkthroughIntent
     let currentTip: WalkthroughSelectionStamp
     fileprivate let lifetime: UUID
-    fileprivate let sequence: UInt64
+    let snapshotSequence: UInt64
     fileprivate let checksum: String
     fileprivate let wallHighWater: Int64
     fileprivate init(advice: VerifiedWalkthroughAdvice, snapshot: IntentSnapshot, captured: IntentRecord, tip: IntentRecord, lifetime: UUID) throws {
         self.advice = advice; self.lifetime = lifetime
-        sequence = snapshot.sequence; checksum = snapshot.checksum!; wallHighWater = snapshot.wallHighWater
+        snapshotSequence = snapshot.sequence; checksum = snapshot.checksum!; wallHighWater = snapshot.wallHighWater
         self.captured = try StoredWalkthroughIntent(row: captured, scope: advice.request.action.scope, request: advice.request.action.request, wallHighWater: snapshot.wallHighWater)
         currentTip = try WalkthroughSelectionStamp(snapshot: snapshot, row: tip, scope: advice.request.action.scope)
     }
@@ -256,7 +256,7 @@ final class IntentFileStore {
             return try StoredSuccessorSelection(kind: .alreadyCurrent, snapshot: snapshot, row: tip, scope: action.scope)
         }
         guard parent.current else { throw WalkthroughSuccessorError.changedSelection }
-        guard snapshot.sequence == acknowledgedAdvice.sequence, snapshot.checksum == acknowledgedAdvice.checksum,
+        guard snapshot.sequence == acknowledgedAdvice.snapshotSequence, snapshot.checksum == acknowledgedAdvice.checksum,
               snapshot.wallHighWater == acknowledgedAdvice.wallHighWater else { throw WalkthroughSuccessorError.staleAcknowledgment }
         guard snapshot.records.count < IntentSnapshotCodec.maximumRecords else { throw WalkthroughIntentError.capacity }
         let reservation = try IntentSnapshotCodec.reservation(for: snapshot)

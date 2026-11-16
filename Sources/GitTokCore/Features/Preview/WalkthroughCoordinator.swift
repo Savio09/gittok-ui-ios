@@ -12,6 +12,8 @@ import Foundation
         var identityMismatch = false
         let receive: @MainActor (WalkthroughUpdate) -> Void
     }
+    var checkStateChanged: (@MainActor () -> Void)?
+    var storageRefused: (@MainActor (Error) -> Void)?
     var receiptUnavailable: (@MainActor (WalkthroughWithdrawal, WalkthroughResolverSession) -> Void)?
     var selectionObserved: (@MainActor (WalkthroughSelectedIdentity, WalkthroughResolverSession) -> Void)?
     var selectionAcknowledged: (@MainActor (WalkthroughSelection) -> Void)?
@@ -27,6 +29,7 @@ import Foundation
     private var observedStoreID: String?
     private struct SelectionRead { let id: UUID; let task: Task<Void, Never> }
     private var selectionReads: [WalkthroughSelection: SelectionRead] = [:]
+    private var checks: [WalkthroughSelection: WalkthroughCheckOperation] = [:]
     private var highWater: Int64 = .min
     private var blocked = false
     private var closed = false
@@ -51,6 +54,7 @@ import Foundation
            session?.scope == newSession?.scope, session?.sessionID == newSession?.sessionID { return }
         for operation in operations.values { retire(operation) }
         for read in selectionReads.values { read.task.cancel() }
+        for operation in checks.values { retireCheck(operation) }
         for id in subscriptions.keys { subscriptions[id]?.requested = false; subscriptions[id]?.selectionReadPending = false }
         session = newSession
         if let newSession {
@@ -123,6 +127,150 @@ import Foundation
         }
         selectionReads[selection] = SelectionRead(id: id, task: task)
     }
+    func canCheck(routeID: UUID, action: WalkthroughActionIdentity) -> Bool {
+        guard let route = routes[routeID]?.route, canRequest(route), route.selection == action.selection,
+              currentSelections[route.selection]?.action == action, let entry = memory[action],
+              entry.receiptID != nil, !entry.quarantined, entry.pending == nil else { return false }
+        if let old = checks[route.selection], old.task != nil || old.pending != nil { return false }
+        return true
+    }
+    @discardableResult func checkNewWalkthrough(routeID: UUID, action: WalkthroughActionIdentity,
+        source: WalkthroughCheckSource, isCurrent: @escaping @MainActor () -> Bool,
+        receive: @escaping @MainActor (NewWalkthroughAvailability) -> Void) -> Bool {
+        guard canCheck(routeID: routeID, action: action), source.isCurrent(), isCurrent(),
+              let route = routes[routeID]?.route, let session, let stamp = currentSelections[action.selection] else { return false }
+        let (deadline, overflow) = environment.monotonic().addingReportingOverflow(180_000)
+        guard !overflow else { return false }
+        if let old = checks[route.selection] {
+            if old.acknowledged != nil, old.isCurrent(), old.source.isCurrent(), old.session.isCurrent(),
+               old.session.epoch == session.epoch, currentSelections[route.selection] == old.selectionStamp {
+                old.receive(.expired) // Revoke the still-live label before cancelling its expiry timer.
+            }
+            guard checks[route.selection]?.id == old.id else { return false }
+            retireCheck(old)
+            guard canCheck(routeID: routeID, action: action), source.isCurrent(), isCurrent(),
+                  self.session?.epoch == session.epoch, currentSelections[route.selection] == stamp else { return false }
+        }
+        let operation = WalkthroughCheckOperation(route: route, selectionStamp: stamp, session: session, source: source,
+            deadline: deadline, isCurrent: isCurrent, receive: receive)
+        operation.expectedHighWater = highWater
+        checks[route.selection] = operation
+        operation.task = Task { await self.runCheck(operation) }
+        operation.watchdog = Task {
+            do {
+                try await self.environment.sleep(180_000)
+                guard !Task.isCancelled, self.checks[route.selection]?.id == operation.id else { return }
+                if operation.isCurrent(), operation.source.isCurrent() { operation.receive(.paused) }
+                self.retireCheck(operation)
+            } catch {}
+        }
+        receive(.checking)
+        checkStateChanged?() // Callbacks must observe the physical request already reserved.
+        return true
+    }
+    func cancelCheck(routeID: UUID) {
+        for operation in checks.values where operation.route.id == routeID { retireCheck(operation) }
+    }
+    private func retireCheck(_ operation: WalkthroughCheckOperation) {
+        operation.retiring = true; operation.task?.cancel(); operation.watchdog?.cancel(); operation.expiry?.cancel()
+        operation.acknowledged = nil
+        checkStateChanged?()
+    }
+    private func checkCommand(_ operation: WalkthroughCheckOperation) throws {
+        try Task.checkCancellation()
+        guard !closed, !blocked, !recovering, !operation.retiring, operation.isCurrent(), operation.source.isCurrent(),
+              environment.monotonic() < operation.deadline, operation.expectedHighWater == highWater,
+              session?.epoch == operation.session.epoch, session?.scope == operation.session.scope,
+              session?.sessionID == operation.session.sessionID, session?.eligible == true, operation.session.isCurrent(),
+              routes[operation.route.id]?.route.generation == operation.route.generation,
+              checks[operation.action.selection]?.id == operation.id,
+              currentSelections[operation.action.selection] == operation.selectionStamp else { throw CancellationError() }
+        guard try environment.wall() >= highWater else { throw CancellationError() }
+        guard let entry = memory[operation.action], !entry.quarantined else { throw IntentFileStoreError.blocked }
+    }
+    private func runCheck(_ operation: WalkthroughCheckOperation) async {
+        defer {
+            operation.task = nil; operation.watchdog?.cancel(); operation.watchdog = nil
+            if operation.pending == nil, operation.acknowledged == nil,
+               checks[operation.action.selection]?.id == operation.id { checks.removeValue(forKey: operation.action.selection) }
+            checkStateChanged?()
+        }
+        do {
+            try checkCommand(operation)
+            guard let store else { throw IntentFileStoreError.closed }
+            let acknowledged: AcknowledgedWalkthroughSelection?
+            do { acknowledged = try await store.readSelection(scope: operation.action.scope, request: operation.action.request) }
+            catch { storageFailure(error); throw error }
+            try checkCommand(operation)
+            guard let acknowledged, acknowledged.selection == operation.selectionStamp else { throw CancellationError() }
+            let request = try WalkthroughAdviceRequest(saved: acknowledged.saved, source: operation.source.identity)
+            let context = operation.session
+            let authentication = APIAuthentication(trustedOrigin: context.endpoint.originURL, allowHTTPForLoopback: context.endpoint.scheme == "http") {
+                try await self.checkCommand(operation)
+                let token = try await context.token()
+                try await self.checkCommand(operation)
+                return token
+            }
+            let api = APIClient(protectedEndpoint: context.endpoint, session: environment.urlSession, authentication: authentication,
+                beforeProtectedDispatch: {
+                    try await self.checkCommand(operation)
+                    try await self.environment.afterDispatchGate()
+                    try await self.checkCommand(operation)
+                }, adviceMonotonic: environment.monotonic, afterAdviceCompletion: environment.afterAdviceCompletion)
+            let advice = try await api.successorAdvice(request)
+            // A complete verified fact belongs to this slot even after cancellation.
+            operation.pending = advice
+            let captured = try await captureAdvice(operation, store: store)
+            guard captured.currentTip == operation.selectionStamp else { throw CancellationError() }
+            try checkCommand(operation)
+            let (age, overflow) = environment.monotonic().subtractingReportingOverflow(advice.dispatchedAt)
+            guard !overflow, age >= 0, age < 30_000 else { operation.receive(.expired); return }
+            operation.acknowledged = captured
+            operation.receive(advice.decision == .eligible ? .eligible : .refused)
+            operation.expiry = Task {
+                do {
+                    try await self.environment.sleep(min(30_000 - age, max(0, operation.deadline - self.environment.monotonic())))
+                    guard !Task.isCancelled, self.checks[operation.action.selection]?.id == operation.id else { return }
+                    if operation.isCurrent(), operation.source.isCurrent() { operation.receive(.expired) }
+                    guard self.checks[operation.action.selection]?.id == operation.id else { return }
+                    self.retireCheck(operation)
+                    if operation.task == nil, operation.pending == nil,
+                       self.checks[operation.action.selection]?.id == operation.id {
+                        self.checks.removeValue(forKey: operation.action.selection)
+                    }
+                } catch {}
+            }
+        } catch {
+            if operation.isCurrent(), operation.source.isCurrent(), !closed, !blocked { operation.receive(.paused) }
+        }
+    }
+    private func captureAdvice(_ operation: WalkthroughCheckOperation, store: WalkthroughActions) async throws -> AcknowledgedWalkthroughAdvice {
+        guard let fact = operation.pending, fact.request.action == operation.action else { throw WalkthroughReceiptError.invalidBinding }
+        let captured: AcknowledgedWalkthroughAdvice
+        do {
+            #if DEBUG && targetEnvironment(simulator)
+            captured = try await store.recordAdvice(fact, offlineFailure: environment.adviceCaptureFailure)
+            #else
+            captured = try await store.recordAdvice(fact)
+            #endif
+        }
+        catch {
+            if error is WalkthroughReceiptError || isIntentRefusal(error) {
+                memory[operation.action]?.quarantined = true
+                if error is WalkthroughReceiptError { operation.pending = nil }
+            } else { blockStorage(error) }
+            throw error
+        }
+        // Only this owned advice acknowledgment clears this advice; receipt pending is independent.
+        operation.pending = nil
+        operation.expectedHighWater = captured.captured.wallHighWater
+        _ = try rememberFact(captured.captured, sequence: captured.snapshotSequence, started: operation.deadline - 180_000)
+        if fact.predecessor.durableReason == .sourceUnavailable, captured.captured.state == .unavailable {
+            receiptUnavailable?(WalkthroughWithdrawal(action: operation.action, receiptID: fact.predecessor.id,
+                githubID: captured.captured.githubID, owner: operation.session.owner), operation.session)
+        }
+        return captured
+    }
     func updateSource(subscriptionID: UUID, source: RepoPreview) {
         updateSourceLocally(subscriptionID: subscriptionID, source: source)
         if let sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route { kick(route.selection) }
@@ -173,6 +321,7 @@ import Foundation
     }
     func dismissRoute(_ id: UUID) {
         for token in subscriptions.filter({ $0.value.routeID == id }).keys { unsubscribe(token) }
+        cancelCheck(routeID: id)
         let selection = routes.removeValue(forKey: id)?.route.selection
         if let selection, !routes.values.contains(where: { $0.route.selection == selection }) { selectionReads[selection]?.task.cancel() }
     }
@@ -246,6 +395,10 @@ import Foundation
     }
     private func observe(_ watermark: Int64) {
         highWater = max(highWater, watermark)
+        for operation in checks.values where operation.expectedHighWater != highWater && !operation.retiring {
+            if operation.acknowledged != nil, operation.isCurrent(), operation.source.isCurrent() { operation.receive(.expired) }
+            retireCheck(operation)
+        }
         let now = try? environment.wall(), monotonic = environment.monotonic()
         var shortened = Set<WalkthroughActionIdentity>()
         for (action, entry) in memory {
@@ -362,21 +515,24 @@ import Foundation
         guard let error = error as? WalkthroughIntentError else { return false }
         return [.capacity, .arithmeticOverflow, .invalidIdentity].contains(error)
     }
-    private func blockStorage() {
+    private func blockStorage(_ error: Error = IntentFileStoreError.blocked) {
+        let newlyBlocked = !blocked
         blocked = true
         for operation in operations.values { retire(operation) }
         for read in selectionReads.values { read.task.cancel() }
+        for operation in checks.values { retireCheck(operation) }
+        if newlyBlocked { storageRefused?(error) }
     }
     private func storageFailure(_ error: Error) {
         if error is CancellationError || error is WalkthroughSubmissionError || error is WalkthroughReceiptError || isIntentRefusal(error) { return }
-        blockStorage()
+        blockStorage(error)
     }
     private func captureFailure(_ error: Error, entry: WalkthroughActionMemory) {
         if error is WalkthroughReceiptError {
             entry.pending = nil // Conclusively invalid metadata is not retryable I/O evidence.
         } else if !isIntentRefusal(error) {
             // Capture ignores caller cancellation: any unexpected failure remains uncertain.
-            blockStorage(); return
+            blockStorage(error); return
         }
         // Valid facts refused by a pure storage bound remain retained, never overwritten by GET.
         entry.quarantined = true
@@ -534,7 +690,8 @@ import Foundation
     private func performReopen() async throws {
         for operation in operations.values { retire(operation) }
         for read in selectionReads.values { read.task.cancel() }
-        let tasks = operations.values.compactMap(\.task) + selectionReads.values.map(\.task)
+        for operation in checks.values { retireCheck(operation) }
+        let tasks = operations.values.compactMap(\.task) + selectionReads.values.map(\.task) + checks.values.compactMap(\.task)
         for task in tasks { await task.value }
         let previous = store; store = nil
         try await previous?.close()
@@ -570,6 +727,13 @@ import Foundation
             }
             entry.pending = nil
         }
+        for operation in Array(checks.values) where operation.pending != nil {
+            do { _ = try await captureAdvice(operation, store: reopened) }
+            catch {
+                if memory[operation.action]?.quarantined != true { throw error }
+            }
+            if operation.pending == nil || memory[operation.action]?.quarantined == true { checks.removeValue(forKey: operation.action.selection) }
+        }
         guard !closed else { throw IntentFileStoreError.closed }
         for id in subscriptions.keys { subscriptions[id]?.requested = false; subscriptions[id]?.selectionReadPending = false }
         blocked = false // Explicit resume is still required; reopening never dispatches.
@@ -579,10 +743,11 @@ import Foundation
         closed = true; blocked = true
         for operation in operations.values { retire(operation) }
         for read in selectionReads.values { read.task.cancel() }
+        for operation in checks.values { retireCheck(operation) }
         let pendingRecovery = recoveryTask
         let task = Task {
             let recoveryResult = await pendingRecovery?.result
-            let tasks = self.operations.values.compactMap(\.task) + self.selectionReads.values.map(\.task)
+            let tasks = self.operations.values.compactMap(\.task) + self.selectionReads.values.map(\.task) + self.checks.values.compactMap(\.task)
             for task in tasks { await task.value }
             let previous = self.store; self.store = nil
             try await previous?.close()

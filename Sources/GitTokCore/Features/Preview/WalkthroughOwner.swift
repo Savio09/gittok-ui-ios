@@ -57,6 +57,7 @@ import Observation
     private var boundOwner: PreferenceOwner?
     private var boundSessionID: String?
     private var recoveryDisarmed = false
+    private var checkRevision = UUID()
     private var acquisition: Task<Void, Error>?
     private var closing: Task<Void, Error>?
     private(set) var underlyingFailure: Error?
@@ -75,6 +76,29 @@ import Observation
         self.configuration = configuration; environment = .init()
         status = configuration.endpoint == nil ? .disabled : .idle
     }
+    #if DEBUG && targetEnvironment(simulator)
+    /// Available only for the existing runner's fully validated offline session tuple.
+    public static func offlineAdviceCaptureFailure(configuration: Configuration, fixtureID: String) -> WalkthroughOwner? {
+        let env = ProcessInfo.processInfo.environment
+        guard env["GITTOK_CHECK_CAPTURE_FAILURE"] == "1", UUID(uuidString: fixtureID) != nil,
+              env["GITTOK_SESSION_FIXTURE"] == fixtureID,
+              let simulator = env["SIMULATOR_UDID"], UUID(uuidString: simulator) != nil,
+              env["GITTOK_OFFLINE_RUN"] == simulator, env["GITTOK_AUTH_DISABLED"] == "1",
+              env["GITTOK_PREFERENCES_SUITE"] == "dev.gittok.uitests." + fixtureID,
+              let endpoint = configuration.endpoint,
+              endpoint.baseURL.absoluteString == "http://127.0.0.1:18580/gittok/owner/" + fixtureID + "/identity-mismatch",
+              env["GITTOK_BASE_URL"] == endpoint.baseURL.absoluteString else { return nil }
+        let cut = OfflineAdviceCaptureFailure()
+        var environment = WalkthroughResolverEnvironment()
+        environment.adviceCaptureFailure = cut
+        environment.beforeFileOperation = { try cut.before($0) }
+        return WalkthroughOwner(configuration: configuration, offlineEnvironment: environment)
+    }
+    private init(configuration: Configuration, offlineEnvironment: WalkthroughResolverEnvironment) {
+        self.configuration = configuration; environment = offlineEnvironment
+        status = configuration.endpoint == nil ? .disabled : .idle
+    }
+    #endif
     init(configuration: Configuration, location: IntentStoreLocation, environment: WalkthroughResolverEnvironment,
          coordinator: WalkthroughCoordinator? = nil) {
         self.configuration = configuration; self.location = location; self.environment = environment
@@ -84,6 +108,12 @@ import Observation
         }
     }
     private func connect(_ coordinator: WalkthroughCoordinator) {
+        coordinator.checkStateChanged = { [weak self] in self?.checkRevision = UUID() }
+        coordinator.storageRefused = { [weak self] error in
+            guard let self, !self.isClosing else { return }
+            self.underlyingFailure = error; self.status = .refused(Self.failure(error))
+            self.requireRecovery()
+        }
         coordinator.receiptUnavailable = { [weak self] withdrawal, session in self?.withdraw(withdrawal, observed: session) }
         coordinator.selectionAcknowledged = { [weak self] selection in self?.selected(selection) }
         coordinator.selectionObserved = { [weak self] selection, session in self?.observeSelection(selection, observed: session) }
@@ -147,7 +177,7 @@ import Observation
             acquired.installSession(session)
             for id in routes.keys { handOff(id) }
             underlyingFailure = nil; status = .ready
-            wakeConsumers()
+            if operation != .reopen { wakeConsumers() }
         } catch {
             if isClosing { throw error }
             if operation == .inspect, error as? IntentFileStoreError == .uninitialized {
@@ -316,6 +346,42 @@ import Observation
     }
     func canResumeAfterSourceRecovery(_ store: DetailStore) -> Bool {
         eligible && hasSourceRecoveryResumeAuthority(store)
+    }
+    private func checkRoute(_ store: DetailStore) -> RouteEntry? {
+        guard status == .ready, eligible, !recoveryDisarmed, preferences?.owner == boundOwner,
+              preferences != nil, store.walkthroughDesiredActive,
+              let registered = registrations[ObjectIdentifier(store)], registered.store === store,
+              let entry = routes[registered.routeID], store.matchesWalkthroughAddress(entry.route.address) else { return nil }
+        return entry // Participation recovery is deliberately not Check authorization.
+    }
+    func requiresAccessRecovery(_ store: DetailStore) -> Bool {
+        recoveryDisarmed && hasSourceRecoveryResumeAuthority(store)
+    }
+    public func resumeAccess(for store: DetailStore, binding: UUID) -> Bool {
+        guard binding == sessionBindingGeneration, eligible, requiresAccessRecovery(store) else { return false }
+        recoveryDisarmed = false // No attach/wake, route/source latch clear, or request.
+        return true
+    }
+    func canCheckNewWalkthrough(_ store: DetailStore) -> Bool {
+        _ = checkRevision // Shared physical ownership changes must refresh every route’s control.
+        guard let entry = checkRoute(store), let action = store.checkSelection, store.checkSource != nil else { return false }
+        return coordinator?.canCheck(routeID: entry.captured.id, action: action) == true
+    }
+    func checkNewWalkthrough(_ store: DetailStore) {
+        guard let entry = checkRoute(store), let action = store.checkSelection, let source = store.checkSource,
+              let coordinator else { return }
+        let registration = ObjectIdentifier(store), binding = sessionBindingGeneration
+        _ = coordinator.checkNewWalkthrough(routeID: entry.captured.id, action: action, source: source,
+            isCurrent: { [weak self, weak store] in
+                guard let self, let store, self.sessionBindingGeneration == binding,
+                      self.registrations[registration]?.store === store else { return false }
+                return self.checkRoute(store)?.route == entry.route && store.checkSelection == action
+                    && store.checkSource?.revision == source.revision
+            }, receive: { [weak store] result in store?.receiveAvailability(result) })
+    }
+    func cancelCheck(_ store: DetailStore) {
+        guard let registered = registrations[ObjectIdentifier(store)], let entry = routes[registered.routeID] else { return }
+        coordinator?.cancelCheck(routeID: entry.captured.id)
     }
     func resume(_ store: DetailStore) {
         guard !store.walkthroughIdentityMismatch, eligible, let registered = registrations[ObjectIdentifier(store)], routes[registered.routeID] != nil,
