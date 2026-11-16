@@ -233,6 +233,85 @@ import XCTest
         XCTAssertTrue(repo.waitForExistence(timeout: 15)); repo.tap()
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
     }
+    private func withdrawalControl(_ endpoint: URL, _ name: String) async throws -> [String: Any] {
+        var request = URLRequest(url: endpoint.appendingPathComponent("fixture/" + name)); request.httpMethod = "POST"
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+    func testHistoricalPaidWithdrawalPreservesNewerSavedThroughActualViewCallbacks() async throws {
+        let (app, endpoint) = try application("paid-withdrawal")
+        app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
+        app.buttons["save.cli/cli"].tap()
+        app.tabBars.buttons["Saved"].tap()
+        XCTAssertTrue(app.buttons["saved.cli/cli"].waitForExistence(timeout: 5))
+        _ = try await withdrawalControl(endpoint, "newer-source")
+        _ = try await withdrawalControl(endpoint, "arm-withdrawal")
+        app.buttons["saved.cli/cli"].tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
+        let deadline = Date().addingTimeInterval(5)
+        var pending = try await metrics(endpoint)
+        while pending["gets"] as? Int != 1 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50)); pending = try await metrics(endpoint)
+        }
+        XCTAssertEqual(pending["gets"] as? Int, 1)
+        let released = try await withdrawalControl(endpoint, "release-withdrawal")
+        XCTAssertEqual(released["released"] as? Int, 1)
+        // Returning to the old detail processes its withdrawal-caused source fallback callback.
+        app.tabBars.buttons["Discover"].tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["preview.story"].exists)
+        app.terminate(); app.launchForReturningUser(); app.tabBars.buttons["Saved"].tap()
+        XCTAssertTrue(app.buttons["saved.cli/cli"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["New independent source survives historical withdrawal"].exists)
+        XCTAssertFalse(app.staticTexts["Withdrawal fixture accepted paid description"].exists)
+        let after = try await metrics(endpoint)
+        XCTAssertEqual(after["posts"] as? Int, 1)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "newer-source-saved-after-historical-withdrawal"; shot.lifetime = .keepAlways; add(shot)
+    }
+
+    func testConcreteWithdrawalClosesCopiedPaidEvidenceAndPersistsSourceSaved() async throws {
+        let (app, endpoint) = try application("paid-withdrawal")
+        app.launchForReturningUser(); openProject(app)
+        let story = app.staticTexts["preview.story"]
+        XCTAssertTrue(story.waitForExistence(timeout: 10))
+        let bookmark = app.buttons["save.cli/cli"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 5)); bookmark.tap()
+        XCTAssertEqual(bookmark.value as? String, "Saved")
+        let before = try await metrics(endpoint)
+        XCTAssertEqual(before["posts"] as? Int, 1)
+        _ = try await withdrawalControl(endpoint, "arm-withdrawal")
+        action("observe-paid-peer", app)
+        let deadline = Date().addingTimeInterval(5)
+        var pending = try await metrics(endpoint)
+        while pending["gets"] as? Int != 1 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50)); pending = try await metrics(endpoint)
+        }
+        XCTAssertEqual(pending["gets"] as? Int, 1)
+        let evidenceButton = app.buttons["preview.sources"]
+        reveal(evidenceButton, in: app); evidenceButton.tap()
+        let sheet = app.otherElements["evidence.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Ordinary evidence opening must preserve its paid copy")
+        let opened = XCTAttachment(screenshot: app.screenshot()); opened.name = "paid-evidence-before-concrete-withdrawal"; opened.lifetime = .keepAlways; add(opened)
+        let released = try await withdrawalControl(endpoint, "release-withdrawal")
+        XCTAssertEqual(released["released"] as? Int, 1)
+        let dismissed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)
+        await fulfillment(of: [dismissed], timeout: 10)
+        XCTAssertFalse(story.exists, "The invalid paid story must not return after copied sheet dismissal")
+        XCTAssertTrue(app.staticTexts["preview.title"].exists)
+        let after = try await metrics(endpoint)
+        XCTAssertEqual(after["posts"] as? Int, 1)
+        XCTAssertEqual(after["keys"] as? [String], before["keys"] as? [String])
+        let withdrawn = XCTAttachment(screenshot: app.screenshot()); withdrawn.name = "independent-source-after-paid-withdrawal"; withdrawn.lifetime = .keepAlways; add(withdrawn)
+        app.tabBars.buttons["Saved"].tap()
+        XCTAssertTrue(app.buttons["saved.cli/cli"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Withdrawal fixture accepted paid description"].exists)
+        app.terminate(); app.launchForReturningUser(); app.tabBars.buttons["Saved"].tap()
+        XCTAssertTrue(app.buttons["saved.cli/cli"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Withdrawal fixture accepted paid description"].exists, "Exact reconciliation must persist without remounting the old detail")
+    }
+
     func testDeliberateOpenUsesDurableReceiptAndExplicitResume() async throws {
         let (app, endpoint) = try application(); app.launchForReturningUser(); openProject(app)
         let resume = app.buttons["walkthrough.resume"]

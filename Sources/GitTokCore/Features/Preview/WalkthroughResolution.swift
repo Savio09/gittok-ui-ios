@@ -36,7 +36,8 @@ struct WalkthroughFirstOpenCommand: Sendable {
     init(route: WalkthroughRoute) { self.route = route }
 }
 enum WalkthroughUpdate: Sendable {
-    case sourceOnly, preparing, pending, paused(String), ready(RepoPreview)
+    case sourceOnly, preparing, pending, paused(String)
+    case ready(RepoPreview, WalkthroughAcceptedIdentity), unavailable(WalkthroughWithdrawal)
     case selected(WalkthroughSelectedIdentity), identityMismatch
 }
 /// One acknowledged current selection, retained locally across same-binding suspension.

@@ -12,6 +12,7 @@ import Observation
     public private(set) var onboardingDisposition = OnboardingDisposition.notStarted
     public private(set) var onboardingDraft: OnboardingDraft?
     public private(set) var resetID = UUID()
+    let owner: PreferenceOwner
     private let defaults: UserDefaults
     private let key: String
     private struct LegacySnapshot: Codable { let saved: [RepoPreview]; let interests: [String] }
@@ -23,7 +24,7 @@ import Observation
         let draft: OnboardingDraft?
     }
     public init(defaults: UserDefaults = .standard, owner: PreferenceOwner = .guest) {
-        self.defaults = defaults
+        self.defaults = defaults; self.owner = owner
         key = "gittok.folio.preferences.v2." + owner.storageID
         if let data = defaults.data(forKey: key), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
             saved = Self.uniqueSaved(snapshot.saved)
@@ -84,6 +85,22 @@ import Observation
         guard saved[index].savedGitHubID == nil || repo.savedGitHubID != nil else { return }
         saved[index] = repo
         saved = Self.uniqueSaved(saved)
+        persist()
+    }
+    /// Compare exact paid bytes, never an informational receipt reason or a reused slug alone.
+    func withdrawPaidSnapshot(_ accepted: PaidWalkthroughPresentation, source: RepoPreview?) {
+        guard owner == accepted.identity.owner else { return }
+        guard let index = saved.firstIndex(where: { candidate in
+            candidate.isWalkthrough && PreviewEvidenceIdentity.digest(candidate) == accepted.fingerprint
+                && (accepted.identity.githubID == nil || candidate.githubId == nil || candidate.githubId.flatMap(UInt64.init(exactly:)) == accepted.identity.githubID)
+        }) else { return }
+        let old = saved[index]
+        if let source, !source.isWalkthrough,
+           source.slug.caseInsensitiveCompare(old.slug) == .orderedSame,
+           (old.savedGitHubID == nil || source.savedGitHubID == old.savedGitHubID),
+           (accepted.identity.githubID == nil || source.githubId.flatMap(UInt64.init(exactly:)) == accepted.identity.githubID) {
+            saved[index] = source
+        } else { saved.remove(at: index) }
         persist()
     }
     public func toggleInterest(_ raw: String) {

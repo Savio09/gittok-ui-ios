@@ -214,6 +214,7 @@ import GitTokCore
     var holdToken = false
     var tokenWaiting = false
     var holdSignOut = false
+    var withdrawalPeer: DetailStore?
     private var tokenWaiters: [CheckedContinuation<Void, Never>] = []
     private var signOutWaiter: CheckedContinuation<Void, Error>?
     var owner: PreferenceOwner { .account(instance: "offline-fixture", userID: user + "-" + id) }
@@ -225,7 +226,7 @@ import GitTokCore
               let id = env["GITTOK_SESSION_FIXTURE"], UUID(uuidString: id) != nil,
               env["GITTOK_PREFERENCES_SUITE"] == "dev.gittok.uitests." + id,
               let raw = env["GITTOK_BASE_URL"], let url = URL(string: raw),
-              ["paused", "ready", "retry", "identity-mismatch", "walkthrough", "visual-walkthrough", "source-context", "walkthrough-failed"].contains(url.lastPathComponent),
+              ["paused", "ready", "retry", "identity-mismatch", "paid-withdrawal", "walkthrough", "visual-walkthrough", "source-context", "walkthrough-failed"].contains(url.lastPathComponent),
               raw == "http://127.0.0.1:18580/gittok/owner/" + id + "/" + url.lastPathComponent else { return nil }
         return SessionFixture(id: id, endpoint: url, establishedOnly: env["GITTOK_EMPTY_STORE"] == "1", paidCapability: env["GITTOK_PAID_FIXTURE"] != "0")
     }
@@ -244,6 +245,14 @@ extension AccountSession {
     func fixtureAction(_ action: String) {
         guard let fixture else { return }
         switch action {
+        case "observe-paid-peer":
+            guard fixture.endpoint.lastPathComponent == "paid-withdrawal", fixture.withdrawalPeer == nil,
+                  let walkthrough, let address = try? RepoAddress("cli/cli") else { return }
+            let route = walkthrough.openProject(address)
+            let peer = walkthrough.makeDetailStore(api: APIClient(baseURL: fixture.endpoint), route: route)
+            fixture.withdrawalPeer = peer; peer.setWalkthroughActive(true)
+            Task { await peer.load(address) }
+            return
         case "nil": fixture.session = nil
         case "renew": fixture.session = "B"; fixture.active = true
         case "inactive-silent": fixture.active = false; return
@@ -280,7 +289,7 @@ struct SessionFixtureControls: View {
                     .font(.caption2).accessibilityIdentifier("fixture.state")
                 Spacer()
                 Menu("Session fixture") {
-                    ForEach(["nil", "renew", "connection-other", "connection-invalid", "connection-original", "signout-userless", "old-userless-signout", "inactive-silent", "release-token-silent", "inactive", "active", "different", "old-signout", "deleted", "hold-token", "release-token", "fail-signout", "hold-signout", "finish-signout", "reconcile"], id: \.self) { action in
+                    ForEach(["observe-paid-peer", "nil", "renew", "connection-other", "connection-invalid", "connection-original", "signout-userless", "old-userless-signout", "inactive-silent", "release-token-silent", "inactive", "active", "different", "old-signout", "deleted", "hold-token", "release-token", "fail-signout", "hold-signout", "finish-signout", "reconcile"], id: \.self) { action in
                         Button(action) { account.fixtureAction(action) }.accessibilityIdentifier("fixture." + action)
                     }
                 }.accessibilityIdentifier("fixture.controls")

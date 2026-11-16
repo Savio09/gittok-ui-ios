@@ -53,6 +53,7 @@ import Observation
     private var location: IntentStoreLocation?
     private var coordinator: WalkthroughCoordinator?
     private var session: WalkthroughResolverSession?
+    @ObservationIgnored private weak var preferences: DiscoveryPreferences?
     private var boundOwner: PreferenceOwner?
     private var boundSessionID: String?
     private var recoveryDisarmed = false
@@ -133,6 +134,7 @@ import Observation
                 throw Failure.closed
             }
             coordinator = acquired
+            acquired.receiptUnavailable = { [weak self] withdrawal, session in self?.withdraw(withdrawal, observed: session) }
             acquired.selectionAcknowledged = { [weak self] selection in self?.selected(selection) }
             acquired.installSession(session)
             for id in routes.keys { handOff(id) }
@@ -292,7 +294,7 @@ import Observation
         for registration in registrations.values { if let store = registration.store { attach(store) } }
     }
     func attach(_ store: DetailStore) {
-        guard status == .ready, eligible, !recoveryDisarmed, let coordinator,
+        guard status == .ready, eligible, preferences?.owner == boundOwner, preferences != nil, !recoveryDisarmed, let coordinator,
               let registered = registrations[ObjectIdentifier(store)], let entry = routes[registered.routeID],
               !entry.recoveryRequired, store.walkthroughDesiredActive else { return }
         store.attachWalkthrough(coordinator: coordinator, routeID: entry.captured.id)
@@ -302,6 +304,40 @@ import Observation
               store.walkthroughDesiredActive else { return }
         recoveryDisarmed = false; routes[registered.routeID]?.recoveryRequired = false
         attach(store)
+    }
+    /// The shell owns this concrete instance; never reconstruct preferences during a receipt callback.
+    public func registerPreferences(_ value: DiscoveryPreferences, owner: PreferenceOwner) {
+        guard !isClosing, value.owner == owner, boundOwner == nil || boundOwner == owner else { return }
+        guard preferences !== value else { return }
+        preferences = value
+        wakeConsumers() // attach is idempotent; paused subscriptions do not acquire fresh demand.
+    }
+    public func unregisterPreferences(_ value: DiscoveryPreferences) {
+        guard preferences === value else { return }
+        preferences = nil
+        suspendConsumers()
+    }
+    private func withdraw(_ withdrawal: WalkthroughWithdrawal, observed: WalkthroughResolverSession) {
+        func current() -> Bool {
+            !isClosing && session?.epoch == observed.epoch && session?.sessionID == observed.sessionID
+                && session?.scope == observed.scope && session?.owner == observed.owner
+                && session?.eligible == true && observed.isCurrent() && !recoveryDisarmed
+        }
+        pruneRegistrations()
+        for (id, registration) in Array(registrations) {
+            guard current() else { return }
+            guard let store = registration.store, let entry = routes[registration.routeID],
+                  entry.captured.selection == withdrawal.action.selection,
+                  store.matchesWalkthroughAddress(entry.route.address),
+                  let preferences, preferences.owner == observed.owner else { continue }
+            // Each preceding recipient may replace routes, the session or the current preferences instance.
+            guard current(), self.preferences === preferences, registrations[id]?.store === store,
+                  routes[registration.routeID]?.route == entry.route else { continue }
+            store.withdraw(withdrawal, preferences: preferences) {
+                current() && self.preferences === preferences && self.registrations[id]?.store === store
+                    && self.routes[registration.routeID]?.route == entry.route
+            }
+        }
     }
     private func selected(_ selection: WalkthroughSelection) {
         for id in routes.keys where routes[id]?.captured.selection == selection {

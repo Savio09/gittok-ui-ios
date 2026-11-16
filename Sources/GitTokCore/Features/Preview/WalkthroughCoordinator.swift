@@ -11,6 +11,7 @@ import Foundation
         var identityMismatch = false
         let receive: @MainActor (WalkthroughUpdate) -> Void
     }
+    var receiptUnavailable: (@MainActor (WalkthroughWithdrawal, WalkthroughResolverSession) -> Void)?
     var selectionAcknowledged: (@MainActor (WalkthroughSelection) -> Void)?
     private let location: IntentStoreLocation
     private let environment: WalkthroughResolverEnvironment
@@ -260,7 +261,7 @@ import Foundation
                   routes[sub.routeID]?.route.selection == operation.selection else { continue }
             if sub.identityMismatch { continue }
             switch update {
-            case .ready, .pending:
+            case .ready, .pending, .unavailable:
                 guard operation.session.isCurrent() else { retire(operation); return }
                 guard !Task.isCancelled, !blocked, !recovering, session?.eligible == true,
                       environment.monotonic() < operation.deadline else { return }
@@ -356,7 +357,19 @@ import Foundation
                 if entry.saved.state == .ready, response.observation?.disposition == .ready {
                     let preview = try response.validatePresentationBinding(.init(savedReceiptID: entry.receiptID, savedGitHubID: entry.saved.githubID,
                         currentSourceSlug: operation.source.slug, currentSourceGitHubID: operation.source.githubID))
-                    emit(.ready(preview), operation: operation); return
+                    guard let action = operation.action, let receiptID = entry.receiptID else { throw WalkthroughReceiptError.invalidBinding }
+                    let githubID = entry.saved.githubID ?? response.observation?.githubID
+                        ?? preview.githubId.map(UInt64.init) ?? operation.source.githubID.map(UInt64.init)
+                    emit(.ready(preview, WalkthroughAcceptedIdentity(action: action, receiptID: receiptID,
+                        githubID: githubID, owner: operation.session.owner)), operation: operation); return
+                }
+                if let observation = response.observation, observation.disposition == .concreteUnavailable,
+                   let action = operation.action, observation.receiptID == entry.receiptID {
+                    let withdrawal = WalkthroughWithdrawal(action: action, receiptID: observation.receiptID,
+                        githubID: entry.saved.githubID ?? observation.githubID, owner: operation.session.owner)
+                    receiptUnavailable?(withdrawal, operation.session)
+                    emit(.unavailable(withdrawal), operation: operation)
+                    return
                 }
                 guard entry.saved.state?.isPending == true, response.observation?.disposition.storedState?.isPending == true,
                       let polling = response.polling else {

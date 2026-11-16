@@ -6,6 +6,7 @@ import Observation
     public private(set) var preview: RepoPreview?
     /// Cached at publication, never recomputed by SwiftUI body evaluation. Nil cannot restore a cursor.
     public private(set) var previewIdentity: String?
+    public private(set) var publication = PreviewPublication(.initial)
     public private(set) var isLoading = false
     public private(set) var error: String?
     public private(set) var isRefreshing = false
@@ -15,6 +16,13 @@ import Observation
     public private(set) var preparationPaused = false
     public private(set) var walkthroughIdentityMismatch = false
     private var selectedIdentity: WalkthroughSelectedIdentity?
+    private var acceptedPresentation: PaidWalkthroughPresentation?
+    public private(set) var withdrawnWalkthroughPresentationToken: UUID?
+    public var walkthroughPresentationToken: UUID? {
+        guard preview?.isWalkthrough == true, let acceptedPresentation,
+              previewIdentity == acceptedPresentation.fingerprint else { return nil }
+        return acceptedPresentation.token
+    }
     private weak var walkthroughOwner: WalkthroughOwner?
     private var ownerRoute: WalkthroughOwner.Route?
     private(set) var walkthroughDesiredActive = false
@@ -57,10 +65,10 @@ import Observation
     func suspendWalkthrough() {
         unsubscribe()
         if walkthroughOwner != nil { coordinator = nil; routeID = nil }
-        if preview?.isWalkthrough == true { preview = sourcePreview; previewIdentity = sourcePreviewIdentity }
+        if preview?.isWalkthrough == true { publish(sourcePreview, identity: sourcePreviewIdentity, cause: .suspension) }
     }
     func detachWalkthroughOwner() {
-        selectedIdentity = nil; walkthroughIdentityMismatch = false
+        selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil
         suspendWalkthrough(); walkthroughOwner = nil; ownerRoute = nil; coordinator = nil; routeID = nil
     }
     private func unsubscribe() {
@@ -81,7 +89,11 @@ import Observation
             walkthroughIdentityMismatch = identity.relationship(to: selectedIdentity.githubID) == .mismatch
         }
         if walkthroughIdentityMismatch {
-            preview = sourcePreview; previewIdentity = sourcePreviewIdentity
+            // Only a displaced paid presentation needs a new publication. Rechecking an already
+            // displayed source must preserve its withdrawal or genuine-source provenance.
+            if preview?.isWalkthrough == true {
+                publish(sourcePreview, identity: sourcePreviewIdentity, cause: .identityProjection)
+            }
             walkthroughProgress = nil; preparationPaused = false
             walkthroughMessage = "The saved walkthrough belongs to a different repository than this source preview. You can keep reading sources."
         } else if previous {
@@ -108,8 +120,16 @@ import Observation
                 self.walkthroughProgress = "Walkthrough preparation is in progress…"; self.walkthroughMessage = nil; self.preparationPaused = false
             case .paused(let message):
                 self.walkthroughProgress = nil; self.walkthroughMessage = message; self.preparationPaused = true
-            case .ready(let preview):
-                self.preview = preview; self.previewIdentity = Self.evidenceIdentity(preview); self.walkthroughProgress = nil; self.walkthroughMessage = nil; self.preparationPaused = false
+            case .ready(let preview, let identity):
+                guard let fingerprint = PreviewEvidenceIdentity.digest(preview) else { return }
+                let old = self.acceptedPresentation
+                let token = old?.identity == identity && old?.fingerprint == fingerprint ? old!.token : UUID()
+                self.acceptedPresentation = PaidWalkthroughPresentation(identity: identity, fingerprint: fingerprint, token: token)
+                self.publish(preview, identity: fingerprint, cause: .accepted); self.walkthroughProgress = nil; self.walkthroughMessage = nil; self.preparationPaused = false
+            case .unavailable(let withdrawal):
+                self.walkthroughProgress = nil; self.preparationPaused = true
+                if !self.walkthroughIdentityMismatch { self.walkthroughMessage = "This saved walkthrough is unavailable. You can keep reading sources." }
+                self.withdraw(withdrawal)
             }
         }
     }
@@ -134,8 +154,8 @@ import Observation
     public func load(_ address: RepoAddress) async {
         guard !Task.isCancelled else { return }
         if loadedAddress != address {
-            selectedIdentity = nil; walkthroughIdentityMismatch = false
-            unsubscribe(); preview = nil; sourcePreview = nil; previewIdentity = nil; sourcePreviewIdentity = nil
+            selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil
+            unsubscribe(); publish(nil, identity: nil, cause: .initial); sourcePreview = nil; sourcePreviewIdentity = nil
         }
         if let coordinator, let routeID, !coordinator.matchesRoute(routeID, address: address) { unsubscribe() }
         loadedAddress = address
@@ -155,8 +175,8 @@ import Observation
             let repo = try await api.preview(address)
             try Task.checkCancellation()
             guard generation == token else { return }
-            let identity = Self.evidenceIdentity(repo)
-            preview = repo; sourcePreview = repo; previewIdentity = identity; sourcePreviewIdentity = identity
+            let identity = PreviewEvidenceIdentity.digest(repo)
+            sourcePreview = repo; sourcePreviewIdentity = identity; publish(repo, identity: identity, cause: .source)
             projectIdentity()
             if let subscriptionID { coordinator?.updateSource(subscriptionID: subscriptionID, source: repo) }
         } catch {
@@ -165,10 +185,32 @@ import Observation
             else { refreshError = error.localizedDescription }
         }
     }
-    private static func evidenceIdentity(_ preview: RepoPreview) -> String? {
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(preview) else { return nil }
-        return IntentEncoding.digest(data)
+    /// Uses the current publication, so a delayed SwiftUI callback cannot bypass withdrawal reconciliation.
+    public func updateSavedPreview(in preferences: DiscoveryPreferences, publication expected: PreviewPublication) {
+        guard expected == publication, let preview else { return }
+        switch publication.cause {
+        case .source, .accepted, .suspension: break
+        case .initial, .identityProjection, .withdrawal: return
+        }
+        if let owner = acceptedPresentation?.identity.owner, preferences.owner != owner { return }
+        preferences.updateSaved(preview)
+    }
+    private func publish(_ preview: RepoPreview?, identity: String?, cause: PreviewPublication.Cause) {
+        self.preview = preview; previewIdentity = identity; publication = PreviewPublication(cause)
+    }
+    func withdraw(_ withdrawal: WalkthroughWithdrawal, preferences: DiscoveryPreferences? = nil, mayApply: () -> Bool = { true }) {
+        guard mayApply(), let accepted = acceptedPresentation, withdrawal.matches(accepted.identity),
+              withdrawnWalkthroughPresentationToken != accepted.token else { return }
+        if let preferences, preferences.owner == accepted.identity.owner {
+            preferences.withdrawPaidSnapshot(accepted, source: sourcePreview)
+        }
+        guard mayApply() else { return }
+        if preview?.isWalkthrough == true, previewIdentity == accepted.fingerprint {
+            publish(sourcePreview, identity: sourcePreviewIdentity, cause: .withdrawal)
+        } else { publication = PreviewPublication(.withdrawal) }
+        walkthroughProgress = nil; preparationPaused = true
+        walkthroughMessage = "This saved walkthrough is unavailable. You can keep reading sources."
+        withdrawnWalkthroughPresentationToken = accepted.token
     }
 
 }

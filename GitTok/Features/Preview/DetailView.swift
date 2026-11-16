@@ -73,7 +73,7 @@ struct DetailView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("detail.missing-description")
                         }
-                        PreviewPlayer(repo: repo, onEvidence: { evidence = EvidencePresentation(repo: repo, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
+                        PreviewPlayer(repo: repo, onEvidence: { presentEvidence(repo: repo, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
                             // Explicit reading navigation starts the next source page below the fixed header.
                             // https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)
                             scroll.scrollTo("detail.preview-player", anchor: .top)
@@ -108,15 +108,25 @@ struct DetailView: View {
             }
             .onChange(of: walkthroughActive) { _, active in if !active { handledAttempt = loadAttempt; store.cancel() } }
             .onDisappear { handledAttempt = loadAttempt; store.cancel() }
-            .onChange(of: store.preview?.previewPages.map(\.id)) { _, _ in previewChanged() }
+            // Publication revisions distinguish genuine refreshes from withdrawal fallbacks, including identical pages.
+            // https://developer.apple.com/documentation/swiftui/view/onchange(of:initial:_:)-4psgg
+            .onChange(of: store.publication, initial: true) { _, publication in previewChanged(publication) }
+            .onChange(of: store.withdrawnWalkthroughPresentationToken, initial: true) { _, token in
+                if let token, evidence?.paidPresentationToken == token { evidence = nil }
+            }
             .sheet(item: $evidence) { EvidenceSheet(presentation: $0) }
     }
-    private func previewChanged() {
+    private func presentEvidence(repo: RepoPreview, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0) {
+        evidence = EvidencePresentation(repo: repo, selectedID: selectedID, metric: metric, metricIndex: metricIndex,
+                                        paidPresentationToken: repo.isWalkthrough ? store.walkthroughPresentationToken : nil)
+    }
+    private func previewChanged(_ publication: PreviewPublication) {
+        guard publication == store.publication else { return }
         if let repo = store.preview {
-            preferences.updateSaved(repo)
+            store.updateSavedPreview(in: preferences, publication: publication)
             if openEvidenceOnLoad && !openedInitialEvidence {
                 openedInitialEvidence = true
-                evidence = EvidencePresentation(repo: repo)
+                presentEvidence(repo: repo)
             }
         }
     }
@@ -148,14 +158,14 @@ struct DetailView: View {
             HStack {
                 Text("What the preview is based on").font(.subheadline.weight(.semibold))
                 Spacer(minLength: 4)
-                Button("View all") { evidence = EvidencePresentation(repo: repo) }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44).accessibilityIdentifier("detail.sources")
+                Button("View all") { presentEvidence(repo: repo) }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44).accessibilityIdentifier("detail.sources")
             }
             if repo.evidenceEntries.isEmpty {
                 Text("No source claims were supplied for this preview. Metadata alone does not verify the project’s behavior.").font(.footnote).foregroundStyle(Folio.secondary)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(repo.evidenceEntries.prefix(4).enumerated()), id: \.element.id) { index, entry in
-                        Button { evidence = EvidencePresentation(repo: repo, selectedID: entry.id) } label: {
+                        Button { presentEvidence(repo: repo, selectedID: entry.id) } label: {
                             HStack(alignment: .center, spacing: 10) {
                                 Image(systemName: "link").foregroundStyle(Folio.accentText).frame(width: 30, height: 30).background(Folio.accentLight, in: RoundedRectangle(cornerRadius: 8))
                                 VStack(alignment: .leading, spacing: 5) {
@@ -169,7 +179,7 @@ struct DetailView: View {
                     }
                 }.background(Folio.surface, in: RoundedRectangle(cornerRadius: 4)).overlay(RoundedRectangle(cornerRadius: 4).stroke(Folio.rule))
                 if repo.evidenceEntries.count > 4 {
-                    Button("Explore all \(repo.evidenceEntries.count) source claims →") { evidence = EvidencePresentation(repo: repo) }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44)
+                    Button("Explore all \(repo.evidenceEntries.count) source claims →") { presentEvidence(repo: repo) }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44)
                 }
             }
         }
@@ -182,7 +192,7 @@ struct DetailView: View {
             Text(narration.isEmpty ? (section.body ?? "Inspect the cited repository sources.") : narration)
                 .font(.footnote).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detail.handoff")
             if let entry {
-                Button { evidence = EvidencePresentation(repo: repo, selectedID: entry.id) } label: {
+                Button { presentEvidence(repo: repo, selectedID: entry.id) } label: {
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "text.magnifyingglass")
                         Text(entry.claim.source.ref).font(.system(.caption, design: .monospaced)).fixedSize(horizontal: false, vertical: true)
@@ -217,7 +227,7 @@ struct DetailView: View {
             }
             if let setupEntry {
                 Button("Inspect setup sources →") {
-                    evidence = EvidencePresentation(repo: repo, selectedID: setupEntry.id)
+                    presentEvidence(repo: repo, selectedID: setupEntry.id)
                 }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44)
             }
             ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
@@ -227,7 +237,7 @@ struct DetailView: View {
             if !(repo.metrics ?? []).isEmpty {
                 DisclosureGroup("Repository notes") {
                     ForEach(Array((repo.metrics ?? []).enumerated()), id: \.offset) { index, metric in
-                        Button { evidence = EvidencePresentation(repo: repo, metric: metric, metricIndex: index) } label: {
+                        Button { presentEvidence(repo: repo, metric: metric, metricIndex: index) } label: {
                             HStack { Text(metric.label); Spacer(); Text(metric.value); Image(systemName: "info.circle") }.font(.caption).padding(.vertical, 9)
                         }.buttonStyle(.plain)
                     }

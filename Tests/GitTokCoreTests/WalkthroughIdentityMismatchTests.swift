@@ -70,7 +70,7 @@ extension WalkthroughCoordinatorTests {
         try await seedMismatch(location, session: context)
         let before = try mismatchBytes(location)
         var env = environment(); env.makeKey = { XCTFail("mismatch allocated replacement key"); throw WalkthroughIntentError.capacity }
-        let owner = WalkthroughOwner(configuration: try .init(configuredBaseURL: url, deployment: "d", realm: "r"), location: location, environment: env)
+        let owner = ownerWithPreferences(configuration: try .init(configuredBaseURL: url, deployment: "d", realm: "r"), location: location, environment: env)
         let session = WalkthroughOwner.Session(owner: context.owner, sessionID: context.sessionID, browsingBaseURL: url,
             isActive: true, eligible: true, token: { tokens.change { $0 += 1 }; return "fixture.token" }, isCurrent: { true })
         try owner.installSession(session); try await owner.start(.established)

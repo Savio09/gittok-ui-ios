@@ -364,7 +364,7 @@ actor CoordinatorGate {
         let stale = expectation(description: "pending refused"), ready = expectation(description: "same receipt resolved")
         let subscription = coordinator.subscribe(routeID: route.id, source: try source()) {
             if case .paused = $0 { stale.fulfill() }
-            if case .ready(let preview) = $0 { XCTAssertTrue(preview.isWalkthrough); ready.fulfill() }
+            if case .ready(let preview, _) = $0 { XCTAssertTrue(preview.isWalkthrough); ready.fulfill() }
         }
         await fulfillment(of: [stale], timeout: 5)
         XCTAssertEqual(try snapshot(location).records.first?.state, .ready)

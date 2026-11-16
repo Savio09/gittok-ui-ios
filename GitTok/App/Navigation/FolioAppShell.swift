@@ -89,6 +89,9 @@ struct FolioAppShell: View {
         .toolbarBackground(.visible, for: .tabBar)
         .background(Folio.paper).foregroundStyle(Folio.ink).environment(preferences)
         .task { await feed.refresh() }
+        .onChange(of: ObjectIdentifier(preferences), initial: true) { _, _ in
+            walkthrough.registerPreferences(preferences, owner: owner)
+        }
         .sheet(item: $navigation.sheet, onDismiss: finishSheet) { item in
             switch item {
             case .search:
@@ -111,6 +114,8 @@ struct FolioAppShell: View {
             let suite = ProcessInfo.processInfo.environment["GITTOK_PREFERENCES_SUITE"]
             let defaults = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
             let replacement = DiscoveryPreferences(defaults: defaults, owner: current)
+            walkthrough.unregisterPreferences(preferences)
+            walkthrough.registerPreferences(replacement, owner: current)
             observedPreferenceResetID = replacement.resetID; preferences = replacement
             personalized = false; filter = "All"; editingProfile = false
             showOnboarding = false
