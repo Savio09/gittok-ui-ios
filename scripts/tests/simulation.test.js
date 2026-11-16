@@ -179,3 +179,20 @@ test('synthetic Check advice has distinct exact completion proof and never creat
   const metrics=await(await fetch(`${endpoint}/fixture/metrics`)).json();
   assert.equal(metrics.advice,1); assert.equal(metrics.posts,1); assert.equal(metrics.gets,0); assert.equal(metrics.keys.length,1);
 });
+
+test('existing-child fixture requires the exact successor body and retains the original child key', async () => {
+  const crypto=require('node:crypto'), endpoint=`${base}/owner/${crypto.randomUUID()}/existing-child`;
+  const parentKey=crypto.randomUUID(), childKey=crypto.randomUUID();
+  const post=(key,body)=>fetch(`${endpoint}/v1/repos/cli/cli/walkthrough`,{method:'POST',headers:{Authorization:'Bearer offline-session-fixture','Idempotency-Key':key},body:JSON.stringify(body)});
+  const parent=await(await post(parentKey,{})).json(); assert.match(parent.id,/^[0-9a-f]{32}$/);
+  const body={request_version:2,predecessor_receipt_id:parent.id,expected_github_id:43};
+  assert.equal((await post(childKey,{...body,expected_github_id:42})).status,409);
+  assert.equal((await post(childKey,{...body,extra:true})).status,409);
+  assert.equal((await post(parentKey,body)).status,409);
+  const child=await(await post(childKey,body)).json(); assert.equal(child.state,'ready');assert.equal(child.preview.github_id,43);
+  const observed=await(await fetch(`${endpoint}/v1/walkthroughs/${child.id}`,{headers:{Authorization:'Bearer offline-session-fixture'}})).json();
+  assert.equal(observed.id,child.id);assert.equal(observed.preview.github_id,43);
+  const metrics=await(await fetch(`${endpoint}/fixture/metrics`)).json();
+  assert.equal(metrics.posts,2);assert.equal(metrics.childPosts,1);assert.equal(metrics.gets,1);
+  assert.deepEqual(metrics.keys,[parentKey,childKey]);assert.deepEqual(metrics.childBody,body);
+});

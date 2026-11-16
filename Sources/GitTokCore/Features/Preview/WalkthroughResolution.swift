@@ -99,7 +99,11 @@ struct WalkthroughSourceIdentity: Equatable, Sendable {
               try ReceiptWireValidation.slug(source.owner + "/" + source.name) == slug else { throw WalkthroughIntentError.invalidIdentity }
     }
     func matches(_ saved: StoredWalkthroughIntent) -> Bool {
-        relationship(to: saved.githubID) != .mismatch
+        if let expected = saved.request.successor?.expectedGitHubID {
+            return githubID.map { $0 > 0 && UInt64($0) == expected } == true
+                && relationship(to: saved.githubID) != .mismatch
+        }
+        return relationship(to: saved.githubID) != .mismatch
     }
     func relationship(to savedID: UInt64?) -> Relationship {
         guard let savedID, savedID > 0, savedID <= UInt64(Int64.max), let githubID else { return .unconfirmed }
@@ -113,6 +117,8 @@ struct WalkthroughSourceIdentity: Equatable, Sendable {
     let source: WalkthroughSourceIdentity
     let commands: [WalkthroughFirstOpenCommand]
     let deadline: Int64
+    let resume: WalkthroughOwner.ResumeCommand?
+    let resumeSubscriberID: UUID?
     var subscribers: Set<UUID> = []
     var action: WalkthroughActionIdentity?
     var posting = false
@@ -120,8 +126,9 @@ struct WalkthroughSourceIdentity: Equatable, Sendable {
     var task: Task<Void, Never>?
     var watchdog: Task<Void, Never>?
     init(selection: WalkthroughSelection, session: WalkthroughResolverSession, source: WalkthroughSourceIdentity,
-         commands: [WalkthroughFirstOpenCommand], deadline: Int64) {
+         commands: [WalkthroughFirstOpenCommand], deadline: Int64, resume: WalkthroughOwner.ResumeCommand? = nil, resumeSubscriberID: UUID? = nil) {
         self.selection = selection; self.session = session; self.source = source; self.commands = commands; self.deadline = deadline
+        self.resume = resume; self.resumeSubscriberID = resumeSubscriberID
     }
 }
 @MainActor final class WalkthroughActionMemory {

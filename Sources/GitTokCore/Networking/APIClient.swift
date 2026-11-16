@@ -92,6 +92,24 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
         let url = endpoint.baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(receiptID.rawValue)
         return try await receipt(URLRequest(url: url), origin: .receiptGET)
     }
+    private struct SuccessorBody: Encodable {
+        let request_version = 2
+        let predecessor_receipt_id: String
+        let expected_github_id: UInt64
+    }
+    func startSuccessor(_ attempt: WalkthroughCoordinator.SuccessorAttempt) async throws -> WalkthroughReceiptResponse {
+        let action = try await attempt.claim()
+        guard let successor = action.request.successor else { throw WalkthroughIntentError.invalidIdentity }
+        let endpoint = try requireProtectedEndpoint()
+        let url = endpoint.baseURL.appendingPathComponent("v1/repos").appendingPathComponent(action.request.owner)
+            .appendingPathComponent(action.request.name).appendingPathComponent("walkthrough")
+        var outgoing = URLRequest(url: url); outgoing.httpMethod = "POST"
+        outgoing.httpBody = try IntentEncoding.encode(SuccessorBody(predecessor_receipt_id: successor.predecessorReceiptID.rawValue,
+            expected_github_id: successor.expectedGitHubID))
+        outgoing.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        outgoing.setValue(action.key.rawValue, forHTTPHeaderField: "Idempotency-Key")
+        return try await receipt(outgoing, origin: .postResponse)
+    }
     /// Created only by this protected API after authentication and the live dispatch gate.
     struct AdviceDispatch: Sendable {
         let outgoing: URLRequest

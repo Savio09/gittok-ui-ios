@@ -98,6 +98,37 @@ import Observation
         self.configuration = configuration; environment = offlineEnvironment
         status = configuration.endpoint == nil ? .disabled : .idle
     }
+    public func prepareOfflineExistingChild(fixtureID: String) async throws {
+        let env = ProcessInfo.processInfo.environment
+        let expectedOwner = PreferenceOwner.account(instance: "offline-fixture", userID: "A-" + fixtureID)
+        guard UUID(uuidString: fixtureID) != nil, env["GITTOK_SESSION_FIXTURE"] == fixtureID,
+              let simulator = env["SIMULATOR_UDID"], UUID(uuidString: simulator) != nil,
+              env["GITTOK_OFFLINE_RUN"] == simulator, env["GITTOK_AUTH_DISABLED"] == "1",
+              env["GITTOK_PREFERENCES_SUITE"] == "dev.gittok.uitests." + fixtureID,
+              configuration.deployment == fixtureID, configuration.realm == "offline-ui",
+              let endpoint = configuration.endpoint,
+              endpoint.baseURL.absoluteString == "http://127.0.0.1:18580/gittok/owner/" + fixtureID + "/existing-child",
+              env["GITTOK_BASE_URL"] == endpoint.baseURL.absoluteString,
+              boundOwner == expectedOwner, session?.owner == expectedOwner, session?.sessionID == "A",
+              eligible, !recoveryDisarmed, status == .ready, let coordinator else { throw Failure.invalidTransition }
+        pruneRegistrations()
+        let matches = registrations.compactMap { id, registered -> (ObjectIdentifier, DetailStore, RouteEntry, WalkthroughCheckSource, WalkthroughActionIdentity)? in
+            guard let detail = registered.store, let entry = checkRoute(detail), entry.route.address.slug == "cli/cli",
+                  let source = detail.checkSource, source.identity.githubID == 43,
+                  let known = detail.checkSelection, known.request.version == 1 else { return nil }
+            return (id, detail, entry, source, known)
+        }
+        guard matches.count == 1 else { throw Failure.invalidTransition }
+        let (registration, detail, entry, source, known) = matches[0], binding = sessionBindingGeneration
+        try await coordinator.prepareOfflineChild(route: entry.captured, source: source, known: known,
+            isCurrent: { [weak self, weak detail] in
+                guard let self, let detail, self.sessionBindingGeneration == binding,
+                      self.session?.owner == expectedOwner, self.session?.sessionID == "A",
+                      self.registrations[registration]?.store === detail else { return false }
+                return self.checkRoute(detail)?.route == entry.route && detail.checkSelection == known
+                    && detail.checkSource?.revision == source.revision
+            })
+    }
     #endif
     init(configuration: Configuration, location: IntentStoreLocation, environment: WalkthroughResolverEnvironment,
          coordinator: WalkthroughCoordinator? = nil) {
@@ -383,11 +414,79 @@ import Observation
         guard let registered = registrations[ObjectIdentifier(store)], let entry = routes[registered.routeID] else { return }
         coordinator?.cancelCheck(routeID: entry.captured.id)
     }
-    func resume(_ store: DetailStore) {
+    /// Created only by the registered owner's deliberate Resume entry; never by attachment.
+    @MainActor final class ResumeCommand {
+        let id = UUID()
+        let route: WalkthroughRoute
+        let source: WalkthroughCheckSource
+        let knownAction: WalkthroughActionIdentity?
+        let deadline: Int64
+        let isCurrent: @MainActor () -> Bool
+        let didBind: @MainActor (ResumeCommand, WalkthroughActionIdentity) -> Void
+        private(set) var action: WalkthroughActionIdentity?
+        var cancelled = false
+        fileprivate init(route: WalkthroughRoute, source: WalkthroughCheckSource, knownAction: WalkthroughActionIdentity?,
+                         deadline: Int64, isCurrent: @escaping @MainActor () -> Bool,
+                         didBind: @escaping @MainActor (ResumeCommand, WalkthroughActionIdentity) -> Void) {
+            self.route = route; self.source = source; self.knownAction = knownAction; self.deadline = deadline
+            self.isCurrent = isCurrent; self.didBind = didBind
+        }
+        func bind(_ selected: WalkthroughActionIdentity) throws {
+            guard !cancelled, action == nil, isCurrent(), source.isCurrent(),
+                  selected.selection == route.selection, knownAction == nil || knownAction == selected else { throw CancellationError() }
+            action = selected; didBind(self, selected)
+            guard !cancelled, isCurrent(), source.isCurrent() else { throw CancellationError() }
+        }
+    }
+    /// True means this entry handled (or safely refused) exact-action Resume.
+    @discardableResult func resume(_ store: DetailStore) -> Bool {
         guard !store.walkthroughIdentityMismatch, eligible, let registered = registrations[ObjectIdentifier(store)], routes[registered.routeID] != nil,
-              store.walkthroughDesiredActive else { return }
+              store.walkthroughDesiredActive else { return true }
+        if store.checkSelection?.request.version != 1, let source = store.checkSource {
+            guard status == .ready, preferences?.owner == boundOwner, preferences != nil, let coordinator,
+                  let entry = routes[registered.routeID] else { return true }
+            let binding = sessionBindingGeneration, registration = ObjectIdentifier(store), known = store.checkSelection
+            let (deadline, overflow) = environment.monotonic().addingReportingOverflow(180_000)
+            guard !overflow else { return true }
+            recoveryDisarmed = false
+            let current: @MainActor () -> Bool = { [weak self, weak store] in
+                guard let self, let store, self.sessionBindingGeneration == binding,
+                      self.registrations[registration]?.store === store else { return false }
+                return self.checkRoute(store)?.route == entry.route && store.checkSource?.revision == source.revision
+            }
+            let command = ResumeCommand(route: entry.captured, source: source, knownAction: known, deadline: deadline,
+                isCurrent: current, didBind: { [weak self, weak store] command, action in
+                    guard let self, let store else { return }
+                    let live = { !command.cancelled && command.action == action && current() && source.isCurrent()
+                        && self.environment.monotonic() < deadline && store.checkSelection == action }
+                    guard live() else { return }
+                    self.routes[registered.routeID]?.recoveryRequired = false
+                    guard live() else { return } // Observation callbacks can retire this exact command.
+                    self.routes[registered.routeID]?.hasRecoveryAuthority = true
+                    guard live() else { return }
+                    store.acknowledgeResume(action, isCurrent: live)
+                })
+            store.attachWalkthrough(coordinator: coordinator, routeID: entry.captured.id, resume: command)
+            return true
+        }
+        guard store.checkSelection?.request.version != 2 else { return true }
         recoveryDisarmed = false; routes[registered.routeID]?.recoveryRequired = false
         attach(store)
+        return false // Preserve the legacy consumer's source/receipt rules.
+    }
+    func cancelResume(_ store: DetailStore) {
+        guard let registered = registrations[ObjectIdentifier(store)], let entry = routes[registered.routeID] else { return }
+        coordinator?.cancelResume(routeID: entry.captured.id)
+    }
+    func isStillSaved(_ accepted: PaidWalkthroughPresentation, for store: DetailStore) -> Bool {
+        guard !isClosing, let registered = registrations[ObjectIdentifier(store)], registered.store === store,
+              routes[registered.routeID] != nil, let preferences, preferences.owner == accepted.identity.owner,
+              preferences.owner == boundOwner else { return false }
+        return preferences.saved.contains {
+            $0.isWalkthrough && PreviewEvidenceIdentity.digest($0) == accepted.fingerprint
+                && (accepted.identity.githubID == nil || $0.githubId == nil
+                    || $0.githubId.flatMap(UInt64.init(exactly:)) == accepted.identity.githubID)
+        }
     }
     /// The shell owns this concrete instance; never reconstruct preferences during a receipt callback.
     public func registerPreferences(_ value: DiscoveryPreferences, owner: PreferenceOwner) {

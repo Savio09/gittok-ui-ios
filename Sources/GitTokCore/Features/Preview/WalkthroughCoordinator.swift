@@ -10,6 +10,7 @@ import Foundation
         var selectionReadPending = false
         var selected: WalkthroughActionIdentity?
         var identityMismatch = false
+        var resume: WalkthroughOwner.ResumeCommand?
         let receive: @MainActor (WalkthroughUpdate) -> Void
     }
     var checkStateChanged: (@MainActor () -> Void)?
@@ -36,6 +37,29 @@ import Foundation
     private var recovering = false
     private var recoveryTask: Task<Void, Error>?
     private var closingTask: Task<Void, Error>?
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor private final class OfflineChildSetup {
+        let id = UUID(), selection: WalkthroughSelection, routeID: UUID
+        var task: Task<Void, Error>?, watchdog: Task<Void, Never>?
+        init(_ route: WalkthroughRoute) { selection = route.selection; routeID = route.id }
+    }
+    private var offlineChildSetup: OfflineChildSetup?
+    #endif
+
+    /// One concrete wire attempt, constructible only by this bound worker.
+    @MainActor final class SuccessorAttempt {
+        private let action: WalkthroughActionIdentity
+        private let validate: @MainActor () throws -> Void
+        private var claimed = false
+        fileprivate init(action: WalkthroughActionIdentity, validate: @escaping @MainActor () throws -> Void) {
+            self.action = action; self.validate = validate
+        }
+        func claim() throws -> WalkthroughActionIdentity {
+            guard !claimed, action.request.version == 2 else { throw CancellationError() }
+            try validate(); claimed = true
+            return action
+        }
+    }
 
     init(location: IntentStoreLocation, environment: WalkthroughResolverEnvironment, store: WalkthroughActions) {
         self.location = location; self.environment = environment; self.store = store
@@ -52,10 +76,16 @@ import Foundation
         guard !closed else { return }
         if session?.epoch == newSession?.epoch, session?.eligible == newSession?.eligible,
            session?.scope == newSession?.scope, session?.sessionID == newSession?.sessionID { return }
+        #if DEBUG && targetEnvironment(simulator)
+        offlineChildSetup?.task?.cancel()
+        #endif
         for operation in operations.values { retire(operation) }
         for read in selectionReads.values { read.task.cancel() }
         for operation in checks.values { retireCheck(operation) }
-        for id in subscriptions.keys { subscriptions[id]?.requested = false; subscriptions[id]?.selectionReadPending = false }
+        for id in subscriptions.keys {
+            subscriptions[id]?.resume?.cancelled = true; subscriptions[id]?.resume = nil
+            subscriptions[id]?.requested = false; subscriptions[id]?.selectionReadPending = false
+        }
         session = newSession
         if let newSession {
             for id in routes.keys where routes[id]?.route.scope != newSession.scope { routes[id]?.command = nil }
@@ -72,13 +102,18 @@ import Foundation
         return route.request.sameRoute(as: request)
     }
     private func canRequest(_ route: WalkthroughRoute) -> Bool {
-        !closed && !blocked && !recovering && session?.eligible == true && session?.scope == route.scope && session?.isCurrent() == true
+        #if DEBUG && targetEnvironment(simulator)
+        if offlineChildSetup?.selection == route.selection { return false }
+        #endif
+        return !closed && !blocked && !recovering && session?.eligible == true && session?.scope == route.scope && session?.isCurrent() == true
     }
-    func subscribe(routeID: UUID, source: RepoPreview?, receive: @escaping @MainActor (WalkthroughUpdate) -> Void) -> UUID {
+    func subscribe(routeID: UUID, source: RepoPreview?, resume command: WalkthroughOwner.ResumeCommand? = nil,
+                   receive: @escaping @MainActor (WalkthroughUpdate) -> Void) -> UUID {
         let id = UUID()
         guard !closed, let route = routes[routeID]?.route else { receive(.sourceOnly); return id }
         let identity = source.flatMap { try? WalkthroughSourceIdentity($0, request: route.request) }
         subscriptions[id] = Subscription(routeID: routeID, source: identity, requested: canRequest(route), receive: receive)
+        if let command { resume(subscriptionID: id, command: command); return id }
         if operations[route.selection] != nil {
             subscriptions[id]?.selectionReadPending = true
             refreshSelection(route.selection)
@@ -169,6 +204,9 @@ import Foundation
         return true
     }
     func cancelCheck(routeID: UUID) {
+        #if DEBUG && targetEnvironment(simulator)
+        if offlineChildSetup?.routeID == routeID { offlineChildSetup?.task?.cancel() }
+        #endif
         for operation in checks.values where operation.route.id == routeID { retireCheck(operation) }
     }
     private func retireCheck(_ operation: WalkthroughCheckOperation) {
@@ -294,13 +332,33 @@ import Foundation
         if projectIdentity(subscriptionID) { return }
         subscriptions[subscriptionID]?.requested = canRequest(route); kick(route.selection)
     }
+    func resume(subscriptionID: UUID, command: WalkthroughOwner.ResumeCommand) {
+        guard let sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route,
+              canRequest(route), route.id == command.route.id, route.generation == command.route.generation,
+              command.isCurrent(), command.source.isCurrent(), environment.monotonic() < command.deadline,
+              operations[route.selection]?.resume == nil,
+              !subscriptions.values.contains(where: { $0.resume != nil && routes[$0.routeID]?.route.selection == route.selection }) else { return }
+        subscriptions[subscriptionID]?.resume = command
+        subscriptions[subscriptionID]?.requested = true
+        // Explicit consent gets its own acknowledged read after any old physical worker drains.
+        if let operation = operations[route.selection] { retire(operation) }
+        kick(route.selection)
+    }
+    func cancelResume(routeID: UUID) {
+        for id in subscriptions.keys where subscriptions[id]?.routeID == routeID {
+            if let command = subscriptions[id]?.resume {
+                command.cancelled = true; subscriptions[id]?.resume = nil; subscriptions[id]?.requested = false
+            }
+        }
+        for operation in operations.values where operation.resume?.route.id == routeID { retire(operation) }
+    }
     /// Local facts only: no action lookup, observation demand, or transport.
     @discardableResult private func projectIdentity(_ id: UUID) -> Bool {
         guard let sub = subscriptions[id], let route = routes[sub.routeID]?.route,
               canRequest(route), let observedSession = session, let source = sub.source, let selected = sub.selected,
               selected.selection == route.selection, let entry = memory[selected] else { return false }
         guard currentSelections[route.selection]?.action == selected else { return false }
-        let mismatch = source.relationship(to: entry.saved.githubID) == .mismatch
+        let mismatch = !source.matches(entry.saved)
         let wasMismatch = sub.identityMismatch
         subscriptions[id]?.identityMismatch = mismatch
         if mismatch || wasMismatch { subscriptions[id]?.requested = false }
@@ -315,6 +373,8 @@ import Foundation
         return mismatch
     }
     func unsubscribe(_ id: UUID) {
+        subscriptions[id]?.resume?.cancelled = true
+        for operation in operations.values where operation.resumeSubscriberID == id { retire(operation) }
         guard let sub = subscriptions.removeValue(forKey: id), let route = routes[sub.routeID]?.route,
               let operation = operations[route.selection], participants(operation).isEmpty else { return }
         retire(operation)
@@ -333,9 +393,18 @@ import Foundation
         }
     }
     private func kick(_ selection: WalkthroughSelection) {
+        #if DEBUG && targetEnvironment(simulator)
+        if offlineChildSetup?.selection == selection { return }
+        #endif
         guard !closed, !blocked, !recovering, let session, session.eligible, session.scope == selection.scope, session.isCurrent() else { return }
+        for id in subscriptions.keys {
+            if let command = subscriptions[id]?.resume,
+               command.cancelled || !command.isCurrent() || !command.source.isCurrent() || environment.monotonic() >= command.deadline {
+                command.cancelled = true; subscriptions[id]?.resume = nil; subscriptions[id]?.requested = false
+            }
+        }
         let eligible = subscriptions.filter { _, sub in routes[sub.routeID]?.route.selection == selection && sub.source != nil && !sub.identityMismatch && !sub.selectionReadPending }
-        guard let first = eligible.first(where: { $0.value.requested }), let source = first.value.source else { return }
+        guard let first = eligible.first(where: { $0.value.requested && $0.value.resume != nil }) ?? eligible.first(where: { $0.value.requested }), let source = first.value.source else { return }
         if let operation = operations[selection] {
             if !operation.retiring {
                 for (id, sub) in eligible where sub.source == operation.source {
@@ -347,7 +416,10 @@ import Foundation
         let (deadline, overflow) = environment.monotonic().addingReportingOverflow(180_000)
         guard !overflow else { return }
         let commands = eligible.values.compactMap { routes[$0.routeID]?.command }
-        let operation = WalkthroughOperation(selection: selection, session: session, source: source, commands: commands, deadline: deadline)
+        let command = first.value.resume
+        let operation = WalkthroughOperation(selection: selection, session: session, source: source, commands: commands,
+            deadline: command?.deadline ?? deadline, resume: command, resumeSubscriberID: command == nil ? nil : first.key)
+        subscriptions[first.key]?.resume = nil
         operation.subscribers = Set(eligible.filter { $0.value.source == source }.keys)
         operations[selection] = operation // Reserve before actor hopping, including admission.
         for id in participants(operation) { subscriptions[id]?.requested = false }
@@ -355,6 +427,7 @@ import Foundation
         armWatchdog(operation, deadline: operation.deadline)
         Task {
             await operation.task?.value // Actual worker completion includes receipt capture.
+            operation.resume?.cancelled = true
             operation.watchdog?.cancel()
             guard self.operations[selection]?.id == operation.id else { return }
             self.operations.removeValue(forKey: selection)
@@ -375,10 +448,17 @@ import Foundation
         }
     }
     private func retire(_ operation: WalkthroughOperation) {
+        operation.resume?.cancelled = true
         operation.retiring = true; operation.task?.cancel()
     }
     private func check(_ operation: WalkthroughOperation) throws {
         try Task.checkCancellation()
+        if let command = operation.resume {
+            guard !command.cancelled, command.isCurrent(), command.source.isCurrent(),
+                  command.source.identity == operation.source,
+                  operation.resumeSubscriberID.map({ subscriptions[$0] != nil }) == true,
+                  command.action == nil || command.action == operation.action else { throw CancellationError() }
+        }
         guard operation.session.isCurrent() else { retire(operation); throw CancellationError() }
         guard !closed, !blocked, !recovering, !operation.retiring, session?.epoch == operation.session.epoch,
               session?.scope == operation.selection.scope, session?.sessionID == operation.session.sessionID,
@@ -516,6 +596,9 @@ import Foundation
         return [.capacity, .arithmeticOverflow, .invalidIdentity].contains(error)
     }
     private func blockStorage(_ error: Error = IntentFileStoreError.blocked) {
+        #if DEBUG && targetEnvironment(simulator)
+        offlineChildSetup?.task?.cancel()
+        #endif
         let newlyBlocked = !blocked
         blocked = true
         for operation in operations.values { retire(operation) }
@@ -567,10 +650,17 @@ import Foundation
             }
             let entry = memory[acknowledged!.selection.action]!
             try check(operation)
-            // Representation-only increment: no v2 submission or observation until the
-            // exact-action consent and versioned wire consumer are implemented together.
-            guard entry.saved.request.version == 1 else {
-                emit(.paused("This saved action requires a newer walkthrough consumer."), operation: operation); return
+            if entry.saved.request.version == 2 {
+                selectionAcknowledged?(selection) // Current-row control authority; no demand or latch clearance.
+                if let command = operation.resume {
+                    try command.bind(acknowledged!.selection.action)
+                    try check(operation)
+                } else if entry.receiptID == nil {
+                    emit(.paused("Resume when you’re ready to submit this saved walkthrough action."), operation: operation); return
+                }
+            } else if let command = operation.resume {
+                try command.bind(acknowledged!.selection.action)
+                try check(operation)
             }
             if entry.receiptID == nil {
                 operation.posting = true
@@ -606,6 +696,10 @@ import Foundation
             if let expectedReceipt {
                 getAttempts += 1 // Charge before APIClient can acquire a token, including failed attempts.
                 response = try await api.walkthrough(expectedReceipt)
+            } else if entry.saved.request.version == 2 {
+                guard let action = operation.action, operation.resume?.action == action else { throw CancellationError() }
+                let attempt = SuccessorAttempt(action: action) { try self.check(operation) }
+                response = try await api.startSuccessor(attempt)
             } else { response = try await api.startWalkthrough(entry.saved.request, actionKey: entry.saved.key) }
             while true {
                 guard try await capture(response, store: store, operation: operation, entry: entry) else { return }
@@ -613,6 +707,9 @@ import Foundation
                 if entry.saved.state == .ready, response.observation?.disposition == .ready {
                     let preview = try response.validatePresentationBinding(.init(savedReceiptID: entry.receiptID, savedGitHubID: entry.saved.githubID,
                         currentSourceSlug: operation.source.slug, currentSourceGitHubID: operation.source.githubID))
+                    if let expected = entry.saved.request.successor?.expectedGitHubID {
+                        guard preview.githubId.map({ $0 > 0 && UInt64($0) == expected }) == true else { throw WalkthroughReceiptWireFailure.binding }
+                    }
                     guard let action = operation.action, let receiptID = entry.receiptID else { throw WalkthroughReceiptError.invalidBinding }
                     let githubID = entry.saved.githubID ?? response.observation?.githubID
                         ?? preview.githubId.map(UInt64.init) ?? operation.source.githubID.map(UInt64.init)
@@ -688,6 +785,10 @@ import Foundation
         try await task.value
     }
     private func performReopen() async throws {
+        #if DEBUG && targetEnvironment(simulator)
+        offlineChildSetup?.task?.cancel()
+        _ = await offlineChildSetup?.task?.result
+        #endif
         for operation in operations.values { retire(operation) }
         for read in selectionReads.values { read.task.cancel() }
         for operation in checks.values { retireCheck(operation) }
@@ -741,11 +842,17 @@ import Foundation
     func close() async throws {
         if let closingTask { return try await closingTask.value }
         closed = true; blocked = true
+        #if DEBUG && targetEnvironment(simulator)
+        offlineChildSetup?.task?.cancel()
+        #endif
         for operation in operations.values { retire(operation) }
         for read in selectionReads.values { read.task.cancel() }
         for operation in checks.values { retireCheck(operation) }
         let pendingRecovery = recoveryTask
         let task = Task {
+            #if DEBUG && targetEnvironment(simulator)
+            _ = await self.offlineChildSetup?.task?.result
+            #endif
             let recoveryResult = await pendingRecovery?.result
             let tasks = self.operations.values.compactMap(\.task) + self.selectionReads.values.map(\.task) + self.checks.values.compactMap(\.task)
             for task in tasks { await task.value }
@@ -756,4 +863,57 @@ import Foundation
         closingTask = task // Every caller joins physical cleanup, even a cancelled waiter.
         try await task.value
     }
+    #if DEBUG && targetEnvironment(simulator)
+    /// Fixed offline setup only. It records real advice and transaction acknowledgments, never execution demand.
+    func prepareOfflineChild(route: WalkthroughRoute, source: WalkthroughCheckSource,
+                             known: WalkthroughActionIdentity, isCurrent: @escaping @MainActor () -> Bool) async throws {
+        guard let store, let context = session, canRequest(route), offlineChildSetup == nil,
+              operations[route.selection] == nil, selectionReads[route.selection] == nil, checks[route.selection] == nil,
+              !subscriptions.values.contains(where: { routes[$0.routeID]?.route.selection == route.selection && ($0.requested || $0.resume != nil) }),
+              source.identity.githubID == 43, known.request.version == 1, known.selection == route.selection else { throw CancellationError() }
+        let (deadline, overflow) = environment.monotonic().addingReportingOverflow(180_000)
+        guard !overflow else { throw CancellationError() }
+        let setup = OfflineChildSetup(route); offlineChildSetup = setup
+        let task = Task {
+            defer {
+                setup.watchdog?.cancel()
+                if self.offlineChildSetup?.id == setup.id { self.offlineChildSetup = nil }
+                // Retirement never kicks, attaches, wakes or carries a deferred demand.
+            }
+            let check: @MainActor @Sendable () throws -> Void = {
+                try Task.checkCancellation()
+                guard self.offlineChildSetup?.id == setup.id, !self.closed, !self.blocked, !self.recovering,
+                      self.environment.monotonic() < deadline, self.store === store,
+                      self.session?.epoch == context.epoch, self.session?.sessionID == context.sessionID,
+                      self.session?.scope == context.scope, self.session?.eligible == true, context.isCurrent(),
+                      self.routes[route.id]?.route.generation == route.generation,
+                      self.currentSelections[route.selection]?.action == known, source.isCurrent(), isCurrent() else { throw CancellationError() }
+            }
+            try check()
+            guard let selected = try await store.readSelection(scope: known.scope, request: known.request),
+                  selected.selection.action == known, selected.saved.state == .failed, selected.saved.githubID == 42 else { throw CancellationError() }
+            try check()
+            let authentication = APIAuthentication(trustedOrigin: context.endpoint.originURL, allowHTTPForLoopback: true) {
+                try await check(); let token = try await context.token(); try await check(); return token
+            }
+            let api = APIClient(protectedEndpoint: context.endpoint, session: self.environment.urlSession, authentication: authentication,
+                beforeProtectedDispatch: { try await check() }, adviceMonotonic: self.environment.monotonic)
+            let fresh = try await api.preview(RepoAddress("cli/cli"))
+            try check()
+            let identity = try WalkthroughSourceIdentity(adviceSource: fresh, request: known.request)
+            guard identity == source.identity else { throw CancellationError() }
+            let fact = try await api.successorAdvice(WalkthroughAdviceRequest(saved: selected.saved, source: identity))
+            // Complete verified history survives cancellation; successor creation does not.
+            let acknowledged = try await store.recordAdvice(fact)
+            try check()
+            guard acknowledged.currentTip == selected.selection else { throw CancellationError() }
+            let child = try await store.prepareSuccessor(acknowledged)
+            try check()
+            guard case .newlyPrepared = child.kind else { throw CancellationError() }
+        }
+        setup.task = task
+        setup.watchdog = Task { do { try await self.environment.sleep(180_000); if !Task.isCancelled { task.cancel() } } catch {} }
+        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+    #endif
 }

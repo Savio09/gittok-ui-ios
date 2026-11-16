@@ -34,6 +34,7 @@ import Observation
     }
     private var selectedIdentity: WalkthroughSelectedIdentity?
     private var acceptedPresentation: PaidWalkthroughPresentation?
+    private var savedPresentations: [WalkthroughActionIdentity: PaidWalkthroughPresentation] = [:]
     public private(set) var withdrawnWalkthroughPresentationToken: UUID?
     public private(set) var replacedWalkthroughPresentationToken: UUID?
     public var walkthroughPresentationToken: UUID? {
@@ -114,10 +115,13 @@ import Observation
         if active { walkthroughOwner?.attach(self) }
         else { suspendWalkthrough() }
     }
-    func attachWalkthrough(coordinator: WalkthroughCoordinator, routeID: UUID) {
-        guard walkthroughDesiredActive, !sourceDenied, !sourceRecoveryRequiresResume else { return }
+    func attachWalkthrough(coordinator: WalkthroughCoordinator, routeID: UUID, resume: WalkthroughOwner.ResumeCommand? = nil) {
+        guard walkthroughDesiredActive, !sourceDenied, !sourceRecoveryRequiresResume || resume != nil else { return }
         self.coordinator = coordinator; self.routeID = routeID
-        if let loadedAddress { subscribe(loadedAddress) }
+        if let loadedAddress {
+            if let subscriptionID, let resume { coordinator.resume(subscriptionID: subscriptionID, command: resume) }
+            else { subscribe(loadedAddress, resume: resume) }
+        }
     }
     func suspendWalkthrough() {
         invalidateCheck()
@@ -127,7 +131,7 @@ import Observation
     }
     func detachWalkthroughOwner() {
         evidenceGeneration = UUID()
-        selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil
+        selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil; savedPresentations = [:]
         suspendWalkthrough(); walkthroughOwner = nil; ownerRoute = nil; coordinator = nil; routeID = nil
     }
     private func unsubscribe() {
@@ -147,7 +151,10 @@ import Observation
            let request = try? WalkthroughRequest(loadedAddress), request.sameRoute(as: selectedIdentity.action.request),
            let identity = try? WalkthroughSourceIdentity(sourcePreview, request: request) {
             let acceptedID = acceptedPresentation?.identity.action == selectedIdentity.action ? acceptedPresentation?.identity.githubID : nil
-            walkthroughIdentityMismatch = identity.relationship(to: selectedIdentity.githubID ?? acceptedID) == .mismatch
+            if let expected = selectedIdentity.action.request.successor?.expectedGitHubID {
+                walkthroughIdentityMismatch = identity.githubID.map { $0 > 0 && UInt64($0) == expected } != true
+                    || identity.relationship(to: selectedIdentity.githubID ?? acceptedID) == .mismatch
+            } else { walkthroughIdentityMismatch = identity.relationship(to: selectedIdentity.githubID ?? acceptedID) == .mismatch }
         }
         if walkthroughIdentityMismatch {
             // Only a displaced paid presentation needs a new publication. Rechecking an already
@@ -162,11 +169,13 @@ import Observation
             walkthroughMessage = "Source preview changed. Resume to check the saved walkthrough."
         }
     }
-    private func subscribe(_ address: RepoAddress) {
-        guard walkthroughDesiredActive, !sourceDenied, !sourceRecoveryRequiresResume, subscriptionID == nil, let coordinator, let routeID, coordinator.matchesRoute(routeID, address: address) else { return }
+    private func subscribe(_ address: RepoAddress, resume: WalkthroughOwner.ResumeCommand? = nil) {
+        guard walkthroughDesiredActive, !sourceDenied, !sourceRecoveryRequiresResume || resume != nil, subscriptionID == nil, let coordinator, let routeID, coordinator.matchesRoute(routeID, address: address) else { return }
         let token = resolverGeneration
-        subscriptionID = coordinator.subscribe(routeID: routeID, source: sourcePreview) { [weak self] update in
-            guard let self, !self.sourceDenied, !self.sourceRecoveryRequiresResume, self.resolverGeneration == token, self.loadedAddress == address else { return }
+        subscriptionID = coordinator.subscribe(routeID: routeID, source: sourcePreview, resume: resume) { [weak self] update in
+            guard let self, !self.sourceDenied, self.resolverGeneration == token, self.loadedAddress == address else { return }
+            if case .selected(let selected) = update { self.observeSelection(selected); return }
+            guard !self.sourceRecoveryRequiresResume else { return }
             switch update {
             case .selected(let selected):
                 self.observeSelection(selected)
@@ -184,6 +193,7 @@ import Observation
             case .ready(let preview, let identity):
                 guard self.selectedIdentity?.action == identity.action else { return }
                 guard let fingerprint = PreviewEvidenceIdentity.digest(preview) else { return }
+                guard self.retainSavedPresentation() else { return }
                 let old = self.acceptedPresentation
                 let token = old?.identity == identity && old?.fingerprint == fingerprint ? old!.token : UUID()
                 self.acceptedPresentation = PaidWalkthroughPresentation(identity: identity, fingerprint: fingerprint, token: token)
@@ -217,14 +227,22 @@ import Observation
     }
     public func resumeWalkthrough() {
         guard !sourceDenied, !walkthroughIdentityMismatch else { return }
+        if checkSelection?.request.version != 1, walkthroughOwner?.resume(self) == true { return }
         if sourceRecoveryRequiresResume {
             guard canResumeAfterSourceRecovery, walkthroughOwner?.canResumeAfterSourceRecovery(self) == true else { return }
             sourceRecoveryRequiresResume = false
         }
-        walkthroughOwner?.resume(self)
+        if checkSelection?.request.version == 1 { walkthroughOwner?.resume(self) }
         guard let loadedAddress else { return }
         if subscriptionID == nil { subscribe(loadedAddress) }
         else if let subscriptionID { coordinator?.resume(subscriptionID: subscriptionID) }
+    }
+    func acknowledgeResume(_ action: WalkthroughActionIdentity, isCurrent: () -> Bool) {
+        guard selectedIdentity?.action == action, !sourceDenied, isCurrent() else { return }
+        let required = sourceRecoveryRequiresResume
+        sourceRecoveryRequiresResume = false
+        // The latch's own will-change observer can also retire the command synchronously.
+        if !isCurrent() { sourceRecoveryRequiresResume = required }
     }
     public func cancel() {
         if walkthroughOwner != nil { walkthroughDesiredActive = false }
@@ -252,6 +270,7 @@ import Observation
         if !sourceIsCurrent() { cancelSource() }
     }
     private func cancelSource() {
+        walkthroughOwner?.cancelResume(self)
         sourceObservation = nil; invalidateCheck()
         generation = UUID(); pendingSource = nil; sourceTask?.cancel()
         if isLoading && preview == nil { error = sourceDenied ? unavailableMessage : "Preview loading paused. Please try again." }
@@ -274,7 +293,7 @@ import Observation
     @discardableResult private func requestSource(_ address: RepoAddress, automatic: Bool) -> UUID {
         if loadedAddress != address {
             cancelSource(); sourceDenied = false; sourceRecoveryRequiresResume = false; evidenceGeneration = UUID()
-            selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil
+            selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil; savedPresentations = [:]
             unsubscribe(); publish(nil, identity: nil, cause: .initial); sourcePreview = nil; sourcePreviewIdentity = nil
             loadedAddress = address
         }
@@ -282,6 +301,7 @@ import Observation
            request.context == sourceDemand.context, request.isCurrent(), !request.cancellation.isCancelled, sourceTask?.isCancelled == false { return request.id }
         if let pending = pendingSource, pending.address == address, pending.context == sourceDemand.context,
            !pending.cancellation.isCancelled, pending.isCurrent() { return pending.id }
+        walkthroughOwner?.cancelResume(self)
         sourceObservation = nil; invalidateCheck()
         let request = SourceRequest(address: address, automatic: automatic, context: sourceDemand.context, isCurrent: sourceIsCurrent)
         if sourceTask != nil { pendingSource = request }
@@ -376,19 +396,39 @@ import Observation
         }
         if let owner = acceptedPresentation?.identity.owner, preferences.owner != owner { return }
         preferences.updateSaved(preview)
+        _ = retainSavedPresentation()
     }
     private func publish(_ preview: RepoPreview?, identity: String?, cause: PreviewPublication.Cause) {
         self.preview = preview; previewIdentity = identity; publication = PreviewPublication(cause)
     }
+    /// Keep only the exact locally accepted descriptor that still matches registered Saved bytes.
+    private func retainSavedPresentation() -> Bool {
+        guard let walkthroughOwner else { return true }
+        savedPresentations = savedPresentations.filter { walkthroughOwner.isStillSaved($0.value, for: self) }
+        guard let accepted = acceptedPresentation, walkthroughOwner.isStillSaved(accepted, for: self) else { return true }
+        if let old = savedPresentations[accepted.identity.action], old.fingerprint != accepted.fingerprint {
+            return false // Never silently discard a second still-Saved fingerprint for this action.
+        }
+        guard savedPresentations[accepted.identity.action] != nil || savedPresentations.count < IntentSnapshotCodec.maximumRecords else { return false }
+        savedPresentations[accepted.identity.action] = accepted
+        return true
+    }
     func withdraw(_ withdrawal: WalkthroughWithdrawal, preferences: DiscoveryPreferences? = nil, mayApply: () -> Bool = { true }) {
-        guard mayApply(), let accepted = acceptedPresentation, withdrawal.matches(accepted.identity),
-              withdrawnWalkthroughPresentationToken != accepted.token else { return }
+        guard mayApply() else { return }
+        _ = retainSavedPresentation()
+        let current = acceptedPresentation.flatMap { withdrawal.matches($0.identity) ? $0 : nil }
+        let saved = savedPresentations[withdrawal.action].flatMap { withdrawal.matches($0.identity) ? $0 : nil }
+        guard let accepted = current ?? saved else { return }
+        // Saved reconciliation is independent of an already-emitted copied-token signal.
         if let preferences, preferences.owner == accepted.identity.owner {
-            preferences.withdrawPaidSnapshot(accepted, source: sourcePreview)
+            if let saved { preferences.withdrawPaidSnapshot(saved, source: sourcePreview) }
+            guard mayApply() else { return }
+            if let current, current.fingerprint != saved?.fingerprint { preferences.withdrawPaidSnapshot(current, source: sourcePreview) }
         }
         guard mayApply() else { return }
+        guard withdrawnWalkthroughPresentationToken != accepted.token else { return }
         withdrawnWalkthroughPresentationToken = accepted.token
-        guard selectedIdentity?.action == withdrawal.action else { return }
+        guard current != nil, selectedIdentity?.action == withdrawal.action else { return }
         if preview?.isWalkthrough == true, previewIdentity == accepted.fingerprint {
             publish(sourcePreview, identity: sourcePreviewIdentity, cause: .withdrawal)
         } else { publication = PreviewPublication(.withdrawal) }

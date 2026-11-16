@@ -255,6 +255,7 @@ import GitTokCore
     var tokenWaiting = false
     var holdSignOut = false
     var withdrawalPeer: DetailStore?
+    var childSeedState = "idle"
     private var tokenWaiters: [CheckedContinuation<Void, Never>] = []
     private var signOutWaiter: CheckedContinuation<Void, Error>?
     var owner: PreferenceOwner { .account(instance: "offline-fixture", userID: user + "-" + id) }
@@ -266,7 +267,7 @@ import GitTokCore
               let id = env["GITTOK_SESSION_FIXTURE"], UUID(uuidString: id) != nil,
               env["GITTOK_PREFERENCES_SUITE"] == "dev.gittok.uitests." + id,
               let raw = env["GITTOK_BASE_URL"], let url = URL(string: raw),
-              ["paused", "ready", "retry", "identity-mismatch", "paid-withdrawal", "walkthrough", "visual-walkthrough", "source-context", "walkthrough-failed"].contains(url.lastPathComponent),
+              ["paused", "ready", "retry", "identity-mismatch", "existing-child", "paid-withdrawal", "walkthrough", "visual-walkthrough", "source-context", "walkthrough-failed"].contains(url.lastPathComponent),
               raw == "http://127.0.0.1:18580/gittok/owner/" + id + "/" + url.lastPathComponent else { return nil }
         return SessionFixture(id: id, endpoint: url, establishedOnly: env["GITTOK_EMPTY_STORE"] == "1", paidCapability: env["GITTOK_PAID_FIXTURE"] != "0")
     }
@@ -285,6 +286,14 @@ extension AccountSession {
     func fixtureAction(_ action: String) {
         guard let fixture else { return }
         switch action {
+        case "prepare-existing-child":
+            guard fixture.endpoint.lastPathComponent == "existing-child", fixture.childSeedState != "preparing", let walkthrough else { return }
+            fixture.childSeedState = "preparing"
+            Task {
+                do { try await walkthrough.prepareOfflineExistingChild(fixtureID: fixture.id); fixture.childSeedState = "prepared" }
+                catch { fixture.childSeedState = "refused" }
+            }
+            return
         case "observe-paid-peer":
             guard fixture.endpoint.lastPathComponent == "paid-withdrawal", fixture.withdrawalPeer == nil,
                   let walkthrough, let address = try? RepoAddress("cli/cli") else { return }
@@ -329,10 +338,17 @@ struct SessionFixtureControls: View {
                     .font(.caption2).accessibilityIdentifier("fixture.state")
                 Spacer()
                 Menu("Session fixture") {
+                    if fixture.endpoint.lastPathComponent == "existing-child" {
+                        Button("Prepare existing child fixture") { account.fixtureAction("prepare-existing-child") }
+                            .accessibilityIdentifier("fixture.prepare-existing-child")
+                    }
                     ForEach(["observe-paid-peer", "nil", "renew", "connection-other", "connection-invalid", "connection-original", "signout-userless", "old-userless-signout", "inactive-silent", "release-token-silent", "inactive", "active", "different", "old-signout", "deleted", "hold-token", "release-token", "fail-signout", "hold-signout", "finish-signout", "reconcile"], id: \.self) { action in
                         Button(action) { account.fixtureAction(action) }.accessibilityIdentifier("fixture." + action)
                     }
                 }.accessibilityIdentifier("fixture.controls")
+                if fixture.endpoint.lastPathComponent == "existing-child" {
+                    Text(fixture.childSeedState).font(.caption2).accessibilityIdentifier("fixture.child-seed")
+                }
             }.padding(.horizontal).frame(minHeight: 44)
                 .accessibilityValue(owner.navigationGeneration.uuidString + ":" + owner.sessionBindingGeneration.uuidString)
         }

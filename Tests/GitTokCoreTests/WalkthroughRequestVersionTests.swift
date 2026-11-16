@@ -107,10 +107,13 @@ import XCTest
         XCTAssertEqual(tokens.read(), 0); XCTAssertEqual(requests.read(), 0)
     }
 
-    func testInterimRestorationFirstOpenAndResumeCannotSubmitVersionTwo() async throws {
+    func testRestorationFirstOpenAndUntypedResumeCannotSubmitVersionTwo() async throws {
         for phase: WalkthroughActionPhase in [.prepared, .possiblySubmitted, .terminal] {
             let tokens = CoordinatorBox(0), requests = CoordinatorBox(0), writes = CoordinatorBox(0), keys = CoordinatorBox(0)
-            let url = CoordinatorHTTP.register { _ in requests.change { $0 += 1 }; return Data(#"{"id":"childreceipt","state":"failed","github_id":43}"#.utf8) }
+            let url = CoordinatorHTTP.register { request in
+                XCTAssertEqual(request.httpMethod, "GET", "Receipt-bearing restoration grants only bounded observation")
+                requests.change { $0 += 1 }; return Data(#"{"id":"childreceipt","state":"failed","github_id":43}"#.utf8)
+            }
             let session = try WalkthroughResolverSession(owner: .account(instance: "clerk.example", userID: "user_A"), sessionID: "session",
                 endpoint: WalkthroughEndpoint(configuredBaseURL: url), deployment: "deploy", realm: "realm", token: { tokens.change { $0 += 1 }; return "fixture.token" })
             var snapshot = try IntentSnapshotCodec.decode(childBytes())
@@ -139,7 +142,9 @@ import XCTest
             }
             await fulfillment(of: [paused], timeout: 5)
             try await coordinator.close()
-            XCTAssertEqual(tokens.read(), 0, "\(phase)"); XCTAssertEqual(requests.read(), 0); XCTAssertEqual(writes.read(), 0); XCTAssertEqual(keys.read(), 0)
+            let observations = phase == .terminal ? 2 : 0
+            XCTAssertEqual(tokens.read(), observations, "\(phase)"); XCTAssertEqual(requests.read(), observations)
+            XCTAssertEqual(writes.read(), 0); XCTAssertEqual(keys.read(), 0)
             XCTAssertEqual(try pair(location), original)
         }
     }

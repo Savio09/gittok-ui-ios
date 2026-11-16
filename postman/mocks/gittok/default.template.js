@@ -41,7 +41,7 @@ http.createServer((req,res) => {
   if (parts.shift() !== 'gittok') { res.writeHead(501); return res.end('Unknown simulation member'); }
  }
  let ownerRun, ownerMode;
- if (parts[0] === 'owner' && /^[0-9a-f-]{36}$/i.test(parts[1] || '') && ['paused','ready','retry','identity-mismatch','paid-withdrawal','walkthrough','visual-walkthrough','source-context','walkthrough-failed'].includes(parts[2])) {
+ if (parts[0] === 'owner' && /^[0-9a-f-]{36}$/i.test(parts[1] || '') && ['paused','ready','retry','identity-mismatch','existing-child','paid-withdrawal','walkthrough','visual-walkthrough','source-context','walkthrough-failed'].includes(parts[2])) {
   parts.shift(); ownerRun = parts.shift(); ownerMode = parts.shift();
  }
  const mode = ownerRun ? (modes.has(ownerMode) ? ownerMode : 'owner-' + ownerMode) : modes.has(parts[0]) ? parts.shift() : 'default';
@@ -63,7 +63,7 @@ http.createServer((req,res) => {
  if (ownerRun && !modes.has(ownerMode)) {
   if (!ownerRuns.has(ownerRun)) ownerRuns.set(ownerRun,{posts:0,gets:0,sources:0,advice:0,keys:[],receipts:new Map(),withdrawalWaiters:[],holdWithdrawal:false,withdrawn:false});
   const run=ownerRuns.get(ownerRun);
-  if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,advice:run.advice,keys:run.keys});
+  if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,advice:run.advice,keys:run.keys,...(ownerMode==='existing-child'?{childPosts:run.childPosts||0,childBody:run.childBody}: {})});
   if (route === '/fixture/hold-source' && req.method === 'POST') { run.holdSource=true;run.sourceWaiters=[];return send(200,{held:true}); }
   if (route === '/fixture/release-source-denied' && req.method === 'POST') { run.sourceStatus=404;run.holdSource=false;const waiting=run.sourceWaiters.splice(0);for(const release of waiting)release();return send(200,{released:waiting.length}); }
   if (route === '/fixture/recover-source' && req.method === 'POST') { run.sourceStatus=0;return send(200,{recovered:true}); }
@@ -74,12 +74,13 @@ http.createServer((req,res) => {
   }
   if (ownerMode === 'paid-withdrawal' && route === '/fixture/newer-source' && req.method === 'POST') { run.newerSource=true;return send(200,{updated:true}); }
   const originalSource=previews.get('cli/cli');
-  const source=['identity-mismatch','paid-withdrawal'].includes(ownerMode) ? {...originalSource,github_id:42} : originalSource;
+  const source=['identity-mismatch','existing-child','paid-withdrawal'].includes(ownerMode) ? {...originalSource,github_id:42} : originalSource;
   if (route === '/v1/feed' && req.method === 'GET') return send(200,{items:[source]});
   if (route === '/v1/repos/cli/cli/preview' && req.method === 'GET') {
    run.sources++;
    const respond=()=>{
    if (run.sourceStatus) return send(run.sourceStatus,{error:'Explicit source return status fixture.'});
+   if (ownerMode === 'existing-child' && run.sources > 1) return send(200,{...source,github_id:43});
    if (ownerMode === 'identity-mismatch' && run.sources === 3) return send(503,{error:'Explicit source refresh failure fixture.'});
    if (ownerMode === 'identity-mismatch' && run.sources === 2) return send(200,{...source,github_id:43});
    if (ownerMode === 'retry' && run.sources !== 2) return send(503,{error:'Explicit source refresh failure fixture.'});
@@ -91,7 +92,7 @@ http.createServer((req,res) => {
   if (req.headers.authorization !== 'Bearer offline-session-fixture') return send(401,{error:'Synthetic session required.'});
   // Synthetic UI advice only; this is not backend-produced financial eligibility evidence.
   const adviceMatch=route.match(/^\/v1\/walkthroughs\/([^/]+)\/successor-advice$/);
-  if (ownerMode === 'identity-mismatch' && adviceMatch && req.method === 'POST') {
+  if (['identity-mismatch','existing-child'].includes(ownerMode) && adviceMatch && req.method === 'POST') {
    const id=adviceMatch[1]; if(!run.receipts.has(id))return send(404,{error:'Unknown fixture receipt'});
    let input='';req.on('data',chunk=>{input+=chunk;});req.on('end',()=>{
     let target;try{target=JSON.parse(input).expected_github_id;}catch{return send(400,{error:'Invalid fixture target'});}
@@ -103,6 +104,20 @@ http.createServer((req,res) => {
   if (route === '/v1/repos/cli/cli/walkthrough' && req.method === 'POST') {
    const key=req.headers['idempotency-key'];
    if (typeof key !== 'string' || !/^[A-Za-z0-9_:.-]{16,128}$/.test(key)) return send(400,{error:'Saved action key required.'});
+   if (ownerMode === 'existing-child') {
+    let input='';req.on('data',chunk=>{input+=chunk;});req.on('end',()=>{
+     let body;try{body=JSON.parse(input);}catch{return send(400,{error:'Invalid fixture body'});}
+     const id=crypto.createHash('sha256').update(ownerRun+key).digest('hex').slice(0,32);
+     if (body && Object.keys(body).length===0) {
+      if(run.parentID&&run.parentID!==id)return send(409,{error:'Fixture parent already exists'});
+      run.parentID=id;run.parentKey=key;run.posts++;run.keys.push(key);run.receipts.set(id,{polls:0,child:false});
+      return send(200,{id,state:'failed',github_id:42});
+     }
+     if(!body||Object.keys(body).sort().join(',')!=='expected_github_id,predecessor_receipt_id,request_version'||body.request_version!==2||body.expected_github_id!==43||body.predecessor_receipt_id!==run.parentID||key===run.parentKey||(run.childKey&&run.childKey!==key))return send(409,{error:'Exact existing-child binding required'});
+     run.childKey=key;run.childBody=body;run.childPosts=(run.childPosts||0)+1;run.posts++;run.keys.push(key);run.receipts.set(id,{polls:0,child:true});
+     return send(200,{id,state:'ready',github_id:43,preview:{...walkthroughFixture.ready,id:source.id,owner:source.owner,name:source.name,slug:source.slug,github_url:source.github_url,github_id:43,description:'Explicit child walkthrough fixture'}});
+    });return;
+   }
    const digest=crypto.createHash('sha256').update(ownerRun+key).digest('hex');
    const id=ownerMode==='identity-mismatch'?digest.slice(0,32):'receipt_'+digest.slice(0,24);
    run.posts++; run.keys.push(key); if (!run.receipts.has(id)) run.receipts.set(id,{polls:0});
@@ -114,6 +129,7 @@ http.createServer((req,res) => {
    run.gets++; const id=route.split('/').pop(), receipt=run.receipts.get(id);
    if (!receipt) return send(404,{error:'Unknown fixture receipt; never retry POST.'});
    receipt.polls++;
+   if (ownerMode === 'existing-child') return send(200,receipt.child?{id,state:'ready',github_id:43,preview:{...walkthroughFixture.ready,id:source.id,owner:source.owner,name:source.name,slug:source.slug,github_url:source.github_url,github_id:43,description:'Explicit child walkthrough fixture'}}:{id,state:'failed',github_id:42});
    if (ownerMode === 'identity-mismatch') return send(200,{id,state:'failed',github_id:42});
    if (ownerMode === 'paid-withdrawal') {
     const unavailable=()=>send(200,{id,state:'unavailable',github_id:42,reason_code:'source_unavailable',unavailability_kind:'terminal'});
