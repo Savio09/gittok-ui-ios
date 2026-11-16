@@ -27,8 +27,10 @@ struct EvidencePresentation: Identifiable {
     let repo: RepoPreview
     let items: [EvidenceItem]
     let selectedID: String?
+    let sourceAdmission: SourceEvidenceAdmission?
     let paidPresentationToken: UUID?
-    init(repo: RepoPreview, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0, paidPresentationToken: UUID? = nil) {
+    init(repo: RepoPreview, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0, paidPresentationToken: UUID? = nil, sourceAdmission: SourceEvidenceAdmission? = nil) {
+        self.sourceAdmission = sourceAdmission
         self.paidPresentationToken = paidPresentationToken
         self.repo = repo; self.selectedID = selectedID
         items = metric.map { [EvidenceItem(metric: $0, index: metricIndex)] } ?? repo.evidenceEntries.map(EvidenceItem.init(entry:))

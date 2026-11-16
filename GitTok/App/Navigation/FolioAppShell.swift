@@ -148,7 +148,7 @@ struct FolioAppShell: View {
                     let generation = account.sourceGeneration, sourceOwner = account.owner, session = account.sessionID
                     DetailView(route: route.intent, api: api, walkthrough: walkthrough, openEvidenceOnLoad: route.evidence,
                         sourceContext: SourceReadingContext(generation: generation, foregroundReturn: foregroundReturn,
-                            selected: navigation.tab == value && navigation.paths[value]?.last == route, foreground: account.foreground),
+                            selected: navigation.tab == value && navigation.paths[value]?.last == route, foreground: account.foreground, readingIdentity: account.sourceReadingIdentity),
                         sourceIsCurrent: {
                             navigation.tab == value && navigation.paths[value]?.last == route
                                 && account.sourceContextIsCurrent(generation, owner: sourceOwner, session: session, endpoint: sourceEndpoint)

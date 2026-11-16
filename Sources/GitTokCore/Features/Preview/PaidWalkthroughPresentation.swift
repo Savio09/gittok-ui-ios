@@ -35,7 +35,7 @@ enum PreviewEvidenceIdentity {
 
 public struct PreviewPublication: Equatable, Sendable {
     public let revision: UUID
-    enum Cause: Sendable { case initial, source, accepted, suspension, identityProjection, withdrawal }
+    enum Cause: Sendable { case initial, source, accepted, suspension, identityProjection, withdrawal, sourceDenial }
     let cause: Cause
     init(_ cause: Cause) { revision = UUID(); self.cause = cause }
 }

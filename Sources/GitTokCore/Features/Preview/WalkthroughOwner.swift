@@ -299,6 +299,16 @@ import Observation
               !entry.recoveryRequired, store.walkthroughDesiredActive else { return }
         store.attachWalkthrough(coordinator: coordinator, routeID: entry.captured.id)
     }
+    func hasSourceRecoveryResumeAuthority(_ store: DetailStore) -> Bool {
+        guard status == .ready, preferences?.owner == boundOwner, preferences != nil, coordinator != nil,
+              let registration = registrations[ObjectIdentifier(store)], registration.store === store,
+              let entry = routes[registration.routeID], entry.hasRecoveryAuthority,
+              store.matchesWalkthroughAddress(entry.route.address) else { return false }
+        return true
+    }
+    func canResumeAfterSourceRecovery(_ store: DetailStore) -> Bool {
+        eligible && hasSourceRecoveryResumeAuthority(store)
+    }
     func resume(_ store: DetailStore) {
         guard !store.walkthroughIdentityMismatch, eligible, let registered = registrations[ObjectIdentifier(store)], routes[registered.routeID] != nil,
               store.walkthroughDesiredActive else { return }

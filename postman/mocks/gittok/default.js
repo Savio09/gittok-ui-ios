@@ -51,6 +51,9 @@ http.createServer((req,res) => {
   if (!ownerRuns.has(ownerRun)) ownerRuns.set(ownerRun,{posts:0,gets:0,sources:0,keys:[],receipts:new Map(),withdrawalWaiters:[],holdWithdrawal:false,withdrawn:false});
   const run=ownerRuns.get(ownerRun);
   if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,keys:run.keys});
+  if (route === '/fixture/hold-source' && req.method === 'POST') { run.holdSource=true;run.sourceWaiters=[];return send(200,{held:true}); }
+  if (route === '/fixture/release-source-denied' && req.method === 'POST') { run.sourceStatus=404;run.holdSource=false;const waiting=run.sourceWaiters.splice(0);for(const release of waiting)release();return send(200,{released:waiting.length}); }
+  if (route === '/fixture/recover-source' && req.method === 'POST') { run.sourceStatus=0;return send(200,{recovered:true}); }
   if (['/fixture/source-unavailable','/fixture/source-transient'].includes(route) && req.method === 'POST') { run.sourceStatus=route.endsWith('unavailable')?404:503;return send(200,{status:run.sourceStatus}); }
   if (ownerMode === 'paid-withdrawal' && route === '/fixture/arm-withdrawal' && req.method === 'POST') { run.holdWithdrawal=true; return send(200,{armed:true}); }
   if (ownerMode === 'paid-withdrawal' && route === '/fixture/release-withdrawal' && req.method === 'POST') {
@@ -62,11 +65,15 @@ http.createServer((req,res) => {
   if (route === '/v1/feed' && req.method === 'GET') return send(200,{items:[source]});
   if (route === '/v1/repos/cli/cli/preview' && req.method === 'GET') {
    run.sources++;
+   const respond=()=>{
    if (run.sourceStatus) return send(run.sourceStatus,{error:'Explicit source return status fixture.'});
    if (ownerMode === 'identity-mismatch' && run.sources === 3) return send(503,{error:'Explicit source refresh failure fixture.'});
    if (ownerMode === 'identity-mismatch' && run.sources === 2) return send(200,{...source,github_id:43});
    if (ownerMode === 'retry' && run.sources !== 2) return send(503,{error:'Explicit source refresh failure fixture.'});
    return send(200,ownerMode === 'paid-withdrawal' && run.newerSource ? {...source,description:'New independent source survives historical withdrawal'} : source);
+   };
+   if (run.holdSource) { run.sourceWaiters.push(respond);return; }
+   return respond();
   }
   if (req.headers.authorization !== 'Bearer offline-session-fixture') return send(401,{error:'Synthetic session required.'});
   if (route === '/v1/repos/cli/cli/walkthrough' && req.method === 'POST') {

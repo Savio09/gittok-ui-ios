@@ -44,6 +44,28 @@ import Observation
     private var sourcePreviewIdentity: String?
     private let api: any RepositoryAPI
     private var generation = UUID()
+    public private(set) var sourceDenied = false
+    public private(set) var sourceRecoveryRequiresResume = false
+    public private(set) var evidenceGeneration = UUID()
+    public var evidenceAdmission: SourceEvidenceAdmission? {
+        guard !sourceDenied, let previewIdentity else { return nil }
+        return SourceEvidenceAdmission(generation: evidenceGeneration, fingerprint: previewIdentity)
+    }
+    public func mayPresentEvidence(_ repo: RepoPreview, admission: SourceEvidenceAdmission?) -> Bool {
+        guard let admission, isEvidenceCurrent(admission), sourceIsCurrent(),
+              sourceDemand.context.map({ $0.selected && $0.foreground }) ?? true else { return false }
+        return previewIdentity == admission.fingerprint && PreviewEvidenceIdentity.digest(repo) == admission.fingerprint
+    }
+    public func isEvidenceCurrent(_ admission: SourceEvidenceAdmission) -> Bool {
+        !sourceDenied && admission.generation == evidenceGeneration
+    }
+    /// Availability of the explicit account-consent control; execution rechecks live paid eligibility.
+    public var canResumeAfterSourceRecovery: Bool {
+        sourceRecoveryRequiresResume && !sourceDenied && sourcePreview != nil && !walkthroughIdentityMismatch
+            && walkthroughDesiredActive && sourceIsCurrent() && (sourceDemand.context.map { $0.selected && $0.foreground } ?? true)
+            && walkthroughOwner?.hasSourceRecoveryResumeAuthority(self) == true
+    }
+    private let unavailableMessage = "This repository preview is unavailable at this address."
     public private(set) var sourceCheck = SourceCheckState.retained
     public var sourceCheckMessage: String? { sourceCheck.message(showingWalkthrough: preview?.isWalkthrough == true) }
     private var sourceDemand = SourceReturnDemand()
@@ -74,7 +96,7 @@ import Observation
         else { suspendWalkthrough() }
     }
     func attachWalkthrough(coordinator: WalkthroughCoordinator, routeID: UUID) {
-        guard walkthroughDesiredActive else { return }
+        guard walkthroughDesiredActive, !sourceDenied, !sourceRecoveryRequiresResume else { return }
         self.coordinator = coordinator; self.routeID = routeID
         if let loadedAddress { subscribe(loadedAddress) }
     }
@@ -84,6 +106,7 @@ import Observation
         if preview?.isWalkthrough == true { publish(sourcePreview, identity: sourcePreviewIdentity, cause: .suspension) }
     }
     func detachWalkthroughOwner() {
+        evidenceGeneration = UUID()
         selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil
         suspendWalkthrough(); walkthroughOwner = nil; ownerRoute = nil; coordinator = nil; routeID = nil
     }
@@ -97,6 +120,7 @@ import Observation
     /// Re-evaluate only the held source and acknowledged selection. Suspension
     /// and source refresh cannot grant a request or discover an unread action.
     private func projectIdentity() {
+        guard !sourceDenied else { return }
         let previous = walkthroughIdentityMismatch
         walkthroughIdentityMismatch = false
         if let selectedIdentity, let sourcePreview, let loadedAddress,
@@ -119,10 +143,10 @@ import Observation
         }
     }
     private func subscribe(_ address: RepoAddress) {
-        guard walkthroughDesiredActive, subscriptionID == nil, let coordinator, let routeID, coordinator.matchesRoute(routeID, address: address) else { return }
+        guard walkthroughDesiredActive, !sourceDenied, !sourceRecoveryRequiresResume, subscriptionID == nil, let coordinator, let routeID, coordinator.matchesRoute(routeID, address: address) else { return }
         let token = resolverGeneration
         subscriptionID = coordinator.subscribe(routeID: routeID, source: sourcePreview) { [weak self] update in
-            guard let self, self.resolverGeneration == token, self.loadedAddress == address else { return }
+            guard let self, !self.sourceDenied, !self.sourceRecoveryRequiresResume, self.resolverGeneration == token, self.loadedAddress == address else { return }
             switch update {
             case .selected(let selected):
                 self.selectedIdentity = selected; self.projectIdentity()
@@ -151,7 +175,11 @@ import Observation
         }
     }
     public func resumeWalkthrough() {
-        guard !walkthroughIdentityMismatch else { return }
+        guard !sourceDenied, !walkthroughIdentityMismatch else { return }
+        if sourceRecoveryRequiresResume {
+            guard canResumeAfterSourceRecovery, walkthroughOwner?.canResumeAfterSourceRecovery(self) == true else { return }
+            sourceRecoveryRequiresResume = false
+        }
         walkthroughOwner?.resume(self)
         guard let loadedAddress else { return }
         if subscriptionID == nil { subscribe(loadedAddress) }
@@ -161,7 +189,7 @@ import Observation
         if walkthroughOwner != nil { walkthroughDesiredActive = false }
         suspendWalkthrough()
         cancelSource()
-        if isLoading && preview == nil { error = "Preview loading paused. Please try again." }
+        if isLoading && preview == nil { error = sourceDenied ? unavailableMessage : "Preview loading paused. Please try again." }
         isLoading = false; isRefreshing = false
     }
     public func loadIfNeeded(_ address: RepoAddress) async {
@@ -171,6 +199,7 @@ import Observation
     /// Context delivery is synchronous so departure fences precede any late network completion.
     public func updateSourceContext(_ address: RepoAddress, context: SourceReadingContext, isCurrent: @escaping @MainActor () -> Bool) {
         let old = sourceDemand.context
+        if let old, old.readingIdentity != context.readingIdentity { evidenceGeneration = UUID() }
         let automatic = sourceDemand.update(context, eligible: isCurrent())
         sourceIsCurrent = isCurrent
         if old != context || !context.selected || !context.foreground || !isCurrent() { cancelSource() }
@@ -183,7 +212,7 @@ import Observation
     }
     private func cancelSource() {
         generation = UUID(); pendingSource = nil; sourceTask?.cancel()
-        if isLoading && preview == nil { error = "Preview loading paused. Please try again." }
+        if isLoading && preview == nil { error = sourceDenied ? unavailableMessage : "Preview loading paused. Please try again." }
         isLoading = false; isRefreshing = false
         if sourceCheck == .checking { sourceCheck = .retained }
     }
@@ -202,7 +231,8 @@ import Observation
     }
     @discardableResult private func requestSource(_ address: RepoAddress, automatic: Bool) -> UUID {
         if loadedAddress != address {
-            cancelSource(); selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil
+            cancelSource(); sourceDenied = false; sourceRecoveryRequiresResume = false; evidenceGeneration = UUID()
+            selectedIdentity = nil; walkthroughIdentityMismatch = false; acceptedPresentation = nil
             unsubscribe(); publish(nil, identity: nil, cause: .initial); sourcePreview = nil; sourcePreviewIdentity = nil
             loadedAddress = address
         }
@@ -228,7 +258,7 @@ import Observation
         sourceTask = Task { [self] in
             defer {
                 if currentSource(request, allowCancelled: true) {
-                    if Task.isCancelled || request.cancellation.isCancelled { sourceCheck = .retained; if preview == nil { error = "Preview loading paused. Please try again." } }
+                    if Task.isCancelled || request.cancellation.isCancelled { sourceCheck = .retained; if preview == nil { error = sourceDenied ? unavailableMessage : "Preview loading paused. Please try again." } }
                     isLoading = false; isRefreshing = false
                 }
                 request.cancellation.retire()
@@ -242,6 +272,7 @@ import Observation
                 try Task.checkCancellation()
                 guard currentSource(request) else { return }
                 let identity = PreviewEvidenceIdentity.digest(repo)
+                sourceDenied = false
                 sourcePreview = repo; sourcePreviewIdentity = identity; sourceCheck = .succeeded
                 guard currentSource(request) else { return }
                 if request.automatic {
@@ -263,16 +294,24 @@ import Observation
                 guard currentSource(request), !Task.isCancelled else { return }
                 if error is CancellationError {
                     sourceCheck = .retained
-                    if preview == nil { self.error = "Preview loading paused. Please try again." }
+                    if preview == nil { self.error = sourceDenied ? unavailableMessage : "Preview loading paused. Please try again." }
                     return
                 }
-                if case APIError.http(404, _) = error { sourceCheck = .unavailable }
+                if case APIError.http(404, _) = error { denySource(); return }
                 else { sourceCheck = .unverified }
-                if preview == nil { self.error = error.localizedDescription }
+                if preview == nil { self.error = sourceDenied ? unavailableMessage : error.localizedDescription }
                 else if !request.automatic { refreshError = sourceCheckMessage }
             }
         }
         if let sourceTask { request.cancellation.install(sourceTask) }
+    }
+    private func denySource() {
+        // Gate callbacks before subscription retirement; the receipt remains historical authority only.
+        sourceDenied = true; sourceRecoveryRequiresResume = true; evidenceGeneration = UUID()
+        sourcePreview = nil; sourcePreviewIdentity = nil
+        publish(nil, identity: nil, cause: .sourceDenial)
+        suspendWalkthrough()
+        sourceCheck = .unavailable; error = unavailableMessage; refreshError = nil
     }
     private func publishSource(_ preview: RepoPreview, identity: String?, request: SourceRequest) {
         sourcePublicationIsCurrent = { [weak self] in self?.currentSource(request) == true }
@@ -284,7 +323,7 @@ import Observation
         switch publication.cause {
         case .source: guard sourcePublicationIsCurrent() else { return }
         case .accepted, .suspension: break
-        case .initial, .identityProjection, .withdrawal: return
+        case .initial, .identityProjection, .withdrawal, .sourceDenial: return
         }
         if let owner = acceptedPresentation?.identity.owner, preferences.owner != owner { return }
         preferences.updateSaved(preview)

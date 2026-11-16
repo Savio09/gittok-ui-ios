@@ -14,6 +14,7 @@ import GitTokCore
     private(set) var walkthroughDisarmed = false
     private weak var walkthrough: WalkthroughOwner?
     private var browsingURL: URL?
+    private(set) var sourceReadingIdentity = UUID()
     private(set) var sourceGeneration = UUID()
     private var sourceReturn: UInt64 = 0
     private struct SourceBinding: Equatable { let owner: PreferenceOwner; let session: String?; let endpoint: URL? }
@@ -129,7 +130,7 @@ import GitTokCore
     }
     func reconcile() {
         let binding = SourceBinding(owner: owner, session: sessionID, endpoint: browsingURL)
-        if sourceBinding != binding { sourceBinding = binding; sourceGeneration = UUID() }
+        if sourceBinding != binding { sourceBinding = binding; sourceGeneration = UUID(); sourceReadingIdentity = UUID() }
         guard let walkthrough else { return }
         guard signedIn, let sessionID, let browsingURL else { walkthrough.invalidateEligibility(); return }
         let currentOwner = owner

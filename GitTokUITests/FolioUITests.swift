@@ -530,25 +530,43 @@ import XCTest
         XCTAssertEqual(returned["keys"] as? [String], [])
         XCTAssertEqual(app.staticTexts["preview.position"].label, position); XCTAssertEqual(app.staticTexts["preview.title"].label, title)
     }
-    func testSourceReturn404KeepsCopiedEvidenceAndLabelsHistoricalContent() async throws {
+    func testSourceDenialClosesEvidenceOpenedDuringReturnCheckAndRetryRestoresSourcesOnly() async throws {
         for paid in [false, true] {
             let (app, endpoint) = try application(paid ? "paid-withdrawal" : "paused")
             app.launchEnvironment["GITTOK_PAID_FIXTURE"] = paid ? "1" : "0"
             app.launchForReturningUser(); openProject(app)
             if paid { XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10)) }
+            _ = try await withdrawalControl(endpoint, "hold-source")
+            XCUIDevice.shared.press(.home); app.activate()
+            _ = try await waitForSourceCount(2, at: endpoint)
             let sources = app.buttons["detail.sources"]; reveal(sources, in: app); sources.tap()
             let sheet = app.otherElements["evidence.sheet"]; XCTAssertTrue(sheet.waitForExistence(timeout: 5))
             let before = try await metrics(endpoint)
-            _ = try await withdrawalControl(endpoint, "source-unavailable")
+            let released = try await withdrawalControl(endpoint, "release-source-denied")
+            XCTAssertEqual(released["released"] as? Int, 1)
+            await fulfillment(of: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)], timeout: 5)
+            XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].exists)
+            XCTAssertFalse(app.staticTexts["preview.title"].exists); XCTAssertFalse(app.staticTexts["preview.story"].exists)
+            XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
+            _ = try await withdrawalControl(endpoint, "recover-source")
+            app.buttons["detail.retry"].tap()
+            _ = try await waitForSourceCount(3, at: endpoint)
+            XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.staticTexts["preview.story"].exists)
+            let recoveredSources = app.buttons["detail.sources"]; reveal(recoveredSources, in: app); recoveredSources.tap()
+            XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+            let top = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+            top.press(forDuration: 0.1, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+            await fulfillment(of: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)], timeout: 5)
             XCUIDevice.shared.press(.home); app.activate()
-            let result = try await waitForSourceCount(2, at: endpoint)
-            let status = app.staticTexts["evidence.source-check"]
-            let expected = paid ? "previously accepted walkthrough" : "previously loaded source preview"
-            await fulfillment(of: [expectation(for: NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "currently unavailable through the preview service", expected), evaluatedWith: status)], timeout: 5)
-            XCTAssertTrue(sheet.exists, "Slice A retains copied evidence under the explicit historical label")
+            let result = try await waitForSourceCount(4, at: endpoint)
+            XCTAssertFalse(app.staticTexts["preview.story"].exists)
             XCTAssertEqual(result["posts"] as? Int, before["posts"] as? Int); XCTAssertEqual(result["gets"] as? Int, before["gets"] as? Int)
             XCTAssertEqual(result["keys"] as? [String], before["keys"] as? [String])
-            let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = paid ? "paid-copy-retained-after-source-404" : "source-copy-retained-after-source-404"; shot.lifetime = .keepAlways; add(shot)
+            if paid { XCTAssertTrue(app.buttons["walkthrough.resume"].exists) }
+            else { XCTAssertFalse(app.buttons["walkthrough.resume"].exists) }
+            let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = paid ? "paid-route-source-recovery-requires-resume" : "guest-source-recovery"; shot.lifetime = .keepAlways; add(shot)
             app.terminate()
         }
     }

@@ -93,7 +93,7 @@ private func returnSource(_ text: String = "Source", id: Int = 42) throws -> Rep
         XCTAssertNil(store.refreshError); XCTAssertNil(store.error)
     }
     func testReturnFailureRetainsSourceWithoutPublicationOrAutomaticRetry() async throws {
-        let failures: [APIError] = [.http(404, "missing"), .http(401, "auth"), .http(403, "auth"), .http(429, "rate"), .http(502, "upstream"), .http(503, "temporary"), .http(504, "timeout"), .decoding, .transport("offline")]
+        let failures: [APIError] = [.http(401, "auth"), .http(403, "auth"), .http(429, "rate"), .http(502, "upstream"), .http(503, "temporary"), .http(504, "timeout"), .decoding, .transport("offline")]
         for failure in failures {
             let api = ReturnSourceAPI(), store = DetailStore(api: api), address = try RepoAddress("o/r"), epoch = UUID()
             store.updateSourceContext(address, context: .init(generation: epoch, foregroundReturn: 0, selected: true, foreground: true), isCurrent: { true })
@@ -103,7 +103,7 @@ private func returnSource(_ text: String = "Source", id: Int = 42) throws -> Rep
             store.updateSourceContext(address, context: returning, isCurrent: { true }); try await api.wait(2)
             await api.finish(2, .failure(failure)); try await settle { !store.isRefreshing }
             XCTAssertEqual(try IntentEncoding.encode(XCTUnwrap(store.preview)), before); XCTAssertEqual(store.publication, publication)
-            XCTAssertEqual(store.sourceCheck, failure == .http(404, "missing") ? .unavailable : .unverified)
+            XCTAssertEqual(store.sourceCheck, .unverified)
             store.updateSourceContext(address, context: returning, isCurrent: { true })
             let count = await api.calls; XCTAssertEqual(count, 2)
         }
@@ -197,7 +197,10 @@ extension WalkthroughCoordinatorTests {
             if let code = Int(outcome) { await api.finish(2, .failure(APIError.http(code, "fixture"))) }
             else { await api.finish(2, .success(try returnSource("Returned", id: outcome == "conflict" ? 43 : 42))) }
             try await settle { !store.isRefreshing }
-            if outcome == "404" || outcome == "503" {
+            if outcome == "404" {
+                XCTAssertNil(store.preview); XCTAssertTrue(store.sourceDenied)
+                XCTAssertNil(store.withdrawnWalkthroughPresentationToken)
+            } else if outcome == "503" {
                 XCTAssertEqual(try IntentEncoding.encode(XCTUnwrap(store.preview)), paid)
                 XCTAssertEqual(store.publication, publication); XCTAssertEqual(store.walkthroughPresentationToken, token)
                 XCTAssertNil(store.withdrawnWalkthroughPresentationToken)
@@ -363,5 +366,282 @@ extension SourceReturnTests {
         store.updateSourceContext(address, context: .init(generation: returned, foregroundReturn: 1, selected: true, foreground: true), isCurrent: { liveEpoch == returned })
         try await api.wait(2); await api.finish(2, .success(try returnSource("Current"))); try await settle { !store.isLoading }
         XCTAssertEqual(store.preview?.description, "Current")
+    }
+}
+
+
+extension SourceReturnTests {
+    func testCurrentSourceDenialClearsRouteWithoutMutatingSaved() async throws {
+        let api = ReturnSourceAPI(), store = DetailStore(api: api), address = try RepoAddress("o/r")
+        let initial = Task { await store.load(address) }; try await api.wait(1)
+        await api.finish(1, .success(try returnSource())); await initial.value
+        let suite = "denial-source-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = DiscoveryPreferences(defaults: defaults, owner: .guest)
+        preferences.toggleSaved(try XCTUnwrap(store.preview))
+        let saved = try IntentEncoding.encode(preferences.saved), oldPublication = store.publication
+        let aliasAPI = ReturnSourceAPI(), aliasAddress = try RepoAddress("o/old-name")
+        let peer = DetailStore(api: aliasAPI)
+        let aliasLoad = Task { await peer.load(aliasAddress) }; try await aliasAPI.wait(1)
+        await aliasAPI.finish(1, .success(try returnSource("Canonical source through alias"))); await aliasLoad.value
+        let peerBytes = try IntentEncoding.encode(XCTUnwrap(peer.preview)), peerAdmission = try XCTUnwrap(peer.evidenceAdmission)
+        let refresh = Task { await store.load(address) }; try await api.wait(2)
+        await api.finish(2, .failure(APIError.http(404, "missing"))); await refresh.value
+        XCTAssertNil(store.preview, "Current address denial must remove this route's retained source")
+        XCTAssertEqual(store.error, "This repository preview is unavailable at this address.")
+        store.updateSavedPreview(in: preferences, publication: oldPublication)
+        store.updateSavedPreview(in: preferences, publication: store.publication)
+        store.cancel()
+        XCTAssertNil(store.preview, "Suspension must not restore the refused fallback")
+        XCTAssertEqual(try IntentEncoding.encode(preferences.saved), saved)
+        XCTAssertEqual(try IntentEncoding.encode(XCTUnwrap(peer.preview)), peerBytes)
+        XCTAssertTrue(peer.isEvidenceCurrent(peerAdmission), "Alias reading and copied evidence remain independent of this route's denial")
+    }
+}
+
+extension WalkthroughCoordinatorTests {
+    func testCurrentSourceDenialClearsPaidRouteWithoutChangingIntentOrSaved() async throws {
+        let calls = CoordinatorBox(0)
+        let url = CoordinatorHTTP.register { _ in
+            calls.change { $0 += 1 }
+            return Data(#"{"id":"receipt","state":"ready","preview":{"presentation":"walkthrough","id":"story","owner":"o","name":"r","slug":"o/r","kind":"library","description":"Accepted","github_url":"https://github.com/o/r"}}"#.utf8)
+        }
+        let location = try location(), context = try session(url), route = route(context)
+        let coordinator = try await WalkthroughCoordinator.initializeEmpty(at: location, environment: environment())
+        coordinator.installSession(context); coordinator.registerRoute(route, firstOpen: WalkthroughFirstOpenCommand(route: route))
+        let api = ReturnSourceAPI(), store = DetailStore(api: api, coordinator: coordinator, routeID: route.id), address = try RepoAddress("o/r")
+        let initial = Task { await store.load(address) }; try await api.wait(1)
+        await api.finish(1, .success(try returnSource())); await initial.value
+        try await settle { store.preview?.isWalkthrough == true }
+        let suite = "denial-paid-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = DiscoveryPreferences(defaults: defaults, owner: context.owner)
+        preferences.toggleSaved(try XCTUnwrap(store.preview))
+        let saved = try IntentEncoding.encode(preferences.saved), before = try IntentEncoding.encode(snapshot(location)), count = calls.read()
+        let refresh = Task { await store.load(address) }; try await api.wait(2)
+        await api.finish(2, .failure(APIError.http(404, "missing"))); await refresh.value
+        XCTAssertNil(store.preview, "Current address denial must remove this route's paid presentation")
+        store.setWalkthroughActive(false); store.setWalkthroughActive(true)
+        store.updateSavedPreview(in: preferences, publication: store.publication)
+        XCTAssertNil(store.preview, "Lifecycle suspension must not refill the refused route")
+        XCTAssertEqual(try IntentEncoding.encode(preferences.saved), saved)
+        XCTAssertEqual(try IntentEncoding.encode(snapshot(location)), before)
+        XCTAssertEqual(calls.read(), count)
+        try await coordinator.close()
+    }
+}
+
+
+extension WalkthroughCoordinatorTests {
+    func testSourceDenialRecoveryRequiresExplicitEligibleResumeAcrossOwnerWake() async throws {
+        for acceptedFirst in [false, true] {
+            let calls = CoordinatorBox<[String]>([])
+            let url = CoordinatorHTTP.register { request in
+                calls.change { $0.append(request.httpMethod ?? "") }
+                return Data(#"{"id":"receipt","state":"ready","preview":{"presentation":"walkthrough","id":"story","owner":"o","name":"r","slug":"o/r","kind":"library","description":"Accepted","github_url":"https://github.com/o/r"}}"#.utf8)
+            }
+            let location = try location(), config = try WalkthroughOwner.Configuration(configuredBaseURL: url, deployment: "d", realm: "r")
+            let owner = ownerWithPreferences(configuration: config, location: location, environment: environment())
+            func session() -> WalkthroughOwner.Session {
+                .init(owner: .account(instance: "instance", userID: "user"), sessionID: "s", browsingBaseURL: url,
+                      isActive: true, eligible: true, token: { "fixture.token" }, isCurrent: { true })
+            }
+            try owner.installSession(session())
+            let route = owner.openProject(try RepoAddress("o/r")), api = ReturnSourceAPI()
+            let detail = owner.makeDetailStore(api: api, route: route)
+            detail.setWalkthroughActive(true)
+            if acceptedFirst { try await owner.start(.firstUseInspection); try await owner.initializeNewStore() }
+            let first = Task { await detail.load(route.address) }; try await api.wait(1)
+            await api.finish(1, acceptedFirst ? .success(try returnSource()) : .failure(APIError.http(404, "missing"))); await first.value
+            var n = 1
+            if acceptedFirst {
+                try await settle { detail.preview?.isWalkthrough == true }
+                n += 1; let denied = Task { await detail.load(route.address) }; try await api.wait(n)
+                await api.finish(n, .failure(APIError.http(404, "missing"))); await denied.value
+            } else { try await owner.start(.firstUseInspection); try await owner.initializeNewStore() }
+            let count = calls.read().count
+            XCTAssertTrue(detail.sourceDenied); detail.resumeWalkthrough()
+            XCTAssertTrue(detail.sourceRecoveryRequiresResume, "Refused resume cannot clear local consent")
+            n += 1; let recover = Task { await detail.load(route.address) }; try await api.wait(n)
+            await api.finish(n, .success(try returnSource("Recovered"))); await recover.value
+            XCTAssertFalse(detail.sourceDenied); XCTAssertTrue(detail.sourceRecoveryRequiresResume)
+            for _ in 0..<2 {
+                detail.setWalkthroughActive(false); detail.setWalkthroughActive(true)
+                owner.invalidateEligibility(); try owner.installSession(session())
+                await detail.loadIfNeeded(route.address)
+            }
+            XCTAssertEqual(detail.preview?.description, "Recovered"); XCTAssertEqual(calls.read().count, count)
+            detail.resumeWalkthrough()
+            try await settle { detail.preview?.isWalkthrough == true }
+            XCTAssertFalse(detail.sourceRecoveryRequiresResume)
+            XCTAssertEqual(calls.read().count, count + 1)
+            XCTAssertEqual(calls.read().filter { $0 == "POST" }.count, 1)
+            XCTAssertEqual(try snapshot(location).records.count, 1)
+            XCTAssertEqual(try snapshot(location).records.first?.key, key.rawValue)
+            try await owner.close()
+        }
+    }
+}
+
+extension SourceReturnTests {
+    func testSourceDenialSurvivesAllUnverifiedRetriesAndGuestRecoveryHasNoPaidConsent() async throws {
+        let api = ReturnSourceAPI(), store = DetailStore(api: api), address = try RepoAddress("o/r")
+        let first = Task { await store.load(address) }; try await api.wait(1)
+        await api.finish(1, .failure(APIError.http(404, "missing"))); await first.value
+        let failures: [any Error] = [APIError.http(401, "auth"), APIError.http(403, "auth"), APIError.http(429, "rate"), APIError.http(500, "server"), APIError.http(503, "temporary"), APIError.decoding, APIError.transport("offline"), CancellationError()]
+        for (index, failure) in failures.enumerated() {
+            let retry = Task { await store.load(address) }; try await api.wait(index + 2)
+            XCTAssertTrue(store.sourceDenied); XCTAssertNil(store.preview)
+            await api.finish(index + 2, .failure(failure)); await retry.value
+            store.setWalkthroughActive(false); store.setWalkthroughActive(true); store.resumeWalkthrough()
+            XCTAssertTrue(store.sourceDenied); XCTAssertNil(store.preview)
+            XCTAssertTrue(store.sourceRecoveryRequiresResume)
+        }
+        let retry = Task { await store.load(address) }; try await api.wait(failures.count + 2)
+        await api.finish(failures.count + 2, .success(try returnSource("Recovered"))); await retry.value
+        XCTAssertFalse(store.sourceDenied); XCTAssertEqual(store.preview?.description, "Recovered")
+        store.resumeWalkthrough(); XCTAssertTrue(store.sourceRecoveryRequiresResume)
+    }
+}
+
+
+extension SourceReturnTests {
+    func testSourceDenialEvidenceGenerationRejectsStaleAdmissionAndPreservesRecoveredCopy() async throws {
+        let api = ReturnSourceAPI(), store = DetailStore(api: api), address = try RepoAddress("o/r"), binding = UUID()
+        func context(_ epoch: UUID, _ returning: UInt64, _ identity: UUID) {
+            store.updateSourceContext(address, context: .init(generation: epoch, foregroundReturn: returning, selected: true, foreground: true, readingIdentity: identity), isCurrent: { true })
+        }
+        context(UUID(), 0, binding); try await api.wait(1)
+        await api.finish(1, .success(try returnSource())); try await settle { store.preview != nil }
+        let old = try XCTUnwrap(store.preview), oldAdmission = try XCTUnwrap(store.evidenceAdmission)
+        XCTAssertTrue(store.mayPresentEvidence(old, admission: oldAdmission))
+        context(UUID(), 1, binding); try await api.wait(2)
+        XCTAssertTrue(store.isEvidenceCurrent(oldAdmission), "A genuine return leaves copied evidence while its check is pending")
+        XCTAssertTrue(store.mayPresentEvidence(old, admission: oldAdmission), "Opening evidence during the check is permitted")
+        await api.finish(2, .failure(APIError.http(404, "missing"))); try await settle { store.sourceDenied }
+        XCTAssertFalse(store.isEvidenceCurrent(oldAdmission)); XCTAssertFalse(store.mayPresentEvidence(old, admission: oldAdmission))
+        let retry = Task { await store.load(address) }; try await api.wait(3)
+        await api.finish(3, .success(old)); await retry.value // Identical recovered bytes are still a new context.
+        let recovered = try XCTUnwrap(store.evidenceAdmission)
+        XCTAssertTrue(store.mayPresentEvidence(old, admission: recovered)); XCTAssertFalse(store.mayPresentEvidence(old, admission: oldAdmission))
+        XCTAssertTrue(store.isEvidenceCurrent(recovered), "A delayed invalidation observer must check the current copy")
+        context(UUID(), 2, UUID()); try await api.wait(4) // Identity replacement can coincide with genuine return.
+        XCTAssertFalse(store.isEvidenceCurrent(recovered)); XCTAssertFalse(store.mayPresentEvidence(old, admission: recovered))
+        await api.finish(4, .success(try returnSource("New context"))); try await settle { !store.isRefreshing }
+        let current = try XCTUnwrap(store.evidenceAdmission)
+        XCTAssertTrue(store.isEvidenceCurrent(current)); XCTAssertFalse(store.isEvidenceCurrent(oldAdmission))
+        XCTAssertFalse(store.mayPresentEvidence(old, admission: current), "A new generation cannot authorize mismatched captured bytes")
+    }
+    func testSourceDenialLate404CannotDenyReplacedAddressOrContext() async throws {
+        let api = ReturnSourceAPI(), store = DetailStore(api: api), original = try RepoAddress("o/r"), replacement = try RepoAddress("o/new")
+        let first = Task { await store.load(original) }; try await api.wait(1)
+        let second = Task { await store.load(replacement) }
+        for _ in 0..<20 { await Task.yield() }
+        await api.finish(1, .failure(APIError.http(404, "old"))); await first.value
+        try await api.wait(2); XCTAssertFalse(store.sourceDenied)
+        await api.finish(2, .success(try returnSource("New"))); await second.value
+        XCTAssertFalse(store.sourceDenied); XCTAssertEqual(store.preview?.description, "New")
+        let pending = Task { await store.load(replacement) }; try await api.wait(3)
+        var generation = UUID(); let captured = generation
+        store.updateSourceContext(replacement, context: .init(generation: captured, foregroundReturn: 0, selected: true, foreground: true), isCurrent: { generation == captured })
+        generation = UUID(); generation = UUID() // A→B→A still has a different epoch before observer delivery.
+        await api.finish(3, .failure(APIError.http(404, "stale"))); await pending.value
+        XCTAssertFalse(store.sourceDenied); XCTAssertEqual(store.preview?.description, "New")
+    }
+}
+
+
+extension WalkthroughCoordinatorTests {
+    func testSourceDenialKeepsPeerAndSavedThenIndependentWithdrawalRemainsExact() async throws {
+        let calls = CoordinatorBox(0), terminal = CoordinatorBox(false)
+        let url = CoordinatorHTTP.register { _ in
+            calls.change { $0 += 1 }
+            return Data((terminal.read()
+                ? #"{"id":"receipt","state":"unavailable","github_id":42,"reason_code":"source_unavailable","unavailability_kind":"terminal"}"#
+                : #"{"id":"receipt","state":"ready","github_id":42,"preview":{"presentation":"walkthrough","id":"story","owner":"o","name":"r","slug":"o/r","kind":"library","description":"Accepted","github_url":"https://github.com/o/r","github_id":42}}"#).utf8)
+        }
+        let location = try location(), context = try session(url)
+        let owner = WalkthroughOwner(configuration: try .init(configuredBaseURL: url, deployment: "d", realm: "r"), location: location, environment: environment())
+        let suite = "denial-peer-" + UUID().uuidString, defaults: UserDefaults
+        defaults = UserDefaults(suiteName: suite)!; defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = DiscoveryPreferences(defaults: defaults, owner: context.owner)
+        owner.registerPreferences(preferences, owner: context.owner)
+        try owner.installSession(.init(owner: context.owner, sessionID: "s", browsingBaseURL: url, isActive: true, eligible: true, token: { "fixture.token" }, isCurrent: { true }))
+        try await owner.start(.firstUseInspection); try await owner.initializeNewStore()
+        let route = owner.openProject(try RepoAddress("o/r")), api = ReturnSourceAPI(), peerAPI = ReturnSourceAPI()
+        let peerRoute = owner.openProject(try RepoAddress("o/r"))
+        let detail = owner.makeDetailStore(api: api, route: route), peer = owner.makeDetailStore(api: peerAPI, route: peerRoute)
+        detail.setWalkthroughActive(true)
+        let initial = Task { await detail.load(route.address) }; try await api.wait(1)
+        await api.finish(1, .success(try returnSource())); await initial.value; try await settle { detail.preview?.isWalkthrough == true }
+        peer.setWalkthroughActive(true)
+        let peerLoad = Task { await peer.load(peerRoute.address) }; try await peerAPI.wait(1)
+        await peerAPI.finish(1, .success(try returnSource("Peer"))); await peerLoad.value; try await settle { peer.preview?.isWalkthrough == true }
+        let peerBytes = try IntentEncoding.encode(XCTUnwrap(peer.preview)), peerAdmission = try XCTUnwrap(peer.evidenceAdmission)
+        let token = detail.walkthroughPresentationToken
+        preferences.toggleSaved(try returnSource("Newer Saved", id: 43))
+        let saved = try IntentEncoding.encode(preferences.saved), history = try IntentEncoding.encode(snapshot(location)), count = calls.read()
+        let denied = Task { await detail.load(route.address) }; try await api.wait(2)
+        await api.finish(2, .failure(APIError.http(404, "missing"))); await denied.value
+        detail.updateSavedPreview(in: preferences, publication: detail.publication)
+        XCTAssertNil(detail.preview); XCTAssertNil(detail.withdrawnWalkthroughPresentationToken)
+        XCTAssertEqual(try IntentEncoding.encode(XCTUnwrap(peer.preview)), peerBytes); XCTAssertTrue(peer.isEvidenceCurrent(peerAdmission))
+        XCTAssertEqual(try IntentEncoding.encode(preferences.saved), saved); XCTAssertEqual(try IntentEncoding.encode(snapshot(location)), history)
+        XCTAssertEqual(calls.read(), count)
+        // An independent, exact receipt withdrawal remains paid-only authority while this source route is denied.
+        terminal.change { $0 = true }; peer.resumeWalkthrough()
+        try await settle { detail.withdrawnWalkthroughPresentationToken == token }
+        XCTAssertTrue(detail.sourceDenied); XCTAssertNil(detail.preview); XCTAssertTrue(detail.sourceRecoveryRequiresResume)
+        XCTAssertEqual(try IntentEncoding.encode(preferences.saved), saved, "Newer independent Saved content survives the separate paid event")
+        let recover = Task { await detail.load(route.address) }; try await api.wait(3)
+        await api.finish(3, .success(try returnSource("Reused address", id: 43))); await recover.value
+        XCTAssertTrue(detail.walkthroughIdentityMismatch); XCTAssertFalse(detail.canResumeAfterSourceRecovery)
+        let afterWithdrawal = calls.read(); detail.resumeWalkthrough(); XCTAssertEqual(calls.read(), afterWithdrawal)
+        XCTAssertTrue(detail.sourceRecoveryRequiresResume); XCTAssertEqual(detail.preview?.githubId, 43)
+        let compatible = Task { await detail.load(route.address) }; try await api.wait(4)
+        await api.finish(4, .success(try returnSource("Compatible recovery"))); await compatible.value
+        XCTAssertFalse(detail.walkthroughIdentityMismatch); XCTAssertTrue(detail.canResumeAfterSourceRecovery)
+        detail.setWalkthroughActive(false); detail.setWalkthroughActive(true)
+        XCTAssertEqual(calls.read(), afterWithdrawal); XCTAssertFalse(detail.preview?.isWalkthrough == true)
+        try await owner.close()
+    }
+}
+
+
+extension WalkthroughCoordinatorTests {
+    func testSourceDenialRecoveryAffordanceSurvivesDisarmingWithoutGrantingDemand() async throws {
+        let calls = CoordinatorBox(0)
+        let url = CoordinatorHTTP.register { _ in
+            calls.change { $0 += 1 }
+            return Data(#"{"id":"receipt","state":"ready","preview":{"presentation":"walkthrough","id":"story","owner":"o","name":"r","slug":"o/r","kind":"library","description":"Accepted","github_url":"https://github.com/o/r"}}"#.utf8)
+        }
+        let location = try location(), config = try WalkthroughOwner.Configuration(configuredBaseURL: url, deployment: "d", realm: "r")
+        let owner = ownerWithPreferences(configuration: config, location: location, environment: environment())
+        func session() -> WalkthroughOwner.Session {
+            .init(owner: .account(instance: "instance", userID: "user"), sessionID: "s", browsingBaseURL: url, isActive: true, eligible: true, token: { "fixture.token" }, isCurrent: { true })
+        }
+        try owner.installSession(session()); try await owner.start(.firstUseInspection); try await owner.initializeNewStore()
+        let route = owner.openProject(try RepoAddress("o/r")), api = ReturnSourceAPI()
+        let store = owner.makeDetailStore(api: api, route: route)
+        store.setWalkthroughActive(true)
+        let initial = Task { await store.load(route.address) }; try await api.wait(1)
+        await api.finish(1, .success(try returnSource())); await initial.value; try await settle { store.preview?.isWalkthrough == true }
+        let denial = Task { await store.load(route.address) }; try await api.wait(2)
+        await api.finish(2, .failure(APIError.http(404, "missing"))); await denial.value
+        let recovery = Task { await store.load(route.address) }; try await api.wait(3)
+        await api.finish(3, .success(try returnSource())); await recovery.value
+        let count = calls.read()
+        owner.requireRecovery() // AccountSession does this before awaiting sign-out; a failed sign-out leaves the route.
+        XCTAssertTrue(store.recoveryRequired)
+        XCTAssertTrue(store.canResumeAfterSourceRecovery, "The control must remain reachable so explicit account consent can reconcile eligibility")
+        store.resumeWalkthrough() // No AccountSession consent/reconcile yet: execution must still refuse.
+        XCTAssertTrue(store.sourceRecoveryRequiresResume); XCTAssertEqual(calls.read(), count)
+        try owner.installSession(session()) // Model only the existing explicit account consent boundary.
+        XCTAssertTrue(store.sourceRecoveryRequiresResume); XCTAssertEqual(calls.read(), count)
+        store.resumeWalkthrough(); try await settle { store.preview?.isWalkthrough == true }
+        XCTAssertFalse(store.sourceRecoveryRequiresResume); XCTAssertEqual(calls.read(), count + 1)
+        try await owner.close()
     }
 }

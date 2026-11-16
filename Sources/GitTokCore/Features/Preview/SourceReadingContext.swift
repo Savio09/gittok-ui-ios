@@ -2,11 +2,13 @@ import Foundation
 
 /// A route's source-reading lifecycle, independent of sheets and paid/playback eligibility.
 public struct SourceReadingContext: Equatable, Sendable {
+    public let readingIdentity: UUID
     public let generation: UUID
     public let foregroundReturn: UInt64
     public let selected: Bool
     public let foreground: Bool
-    public init(generation: UUID, foregroundReturn: UInt64, selected: Bool, foreground: Bool) {
+    public init(generation: UUID, foregroundReturn: UInt64, selected: Bool, foreground: Bool, readingIdentity: UUID? = nil) {
+        self.readingIdentity = readingIdentity ?? generation
         self.generation = generation; self.foregroundReturn = foregroundReturn
         self.selected = selected; self.foreground = foreground
     }
@@ -21,7 +23,7 @@ public enum SourceCheckState: Equatable, Sendable {
         case .checking: return "Checking this repository… " + retained
         case .succeeded: return "Repository checked."
         case .unverified: return "Couldn’t check this repository. " + retained
-        case .unavailable: return "This address is currently unavailable through the preview service. " + retained
+        case .unavailable: return "This repository preview is unavailable at this address."
         }
     }
 }
@@ -56,4 +58,10 @@ final class SourceRequestCancellation: @unchecked Sendable {
         let worker = lock.withLock { cancelled = true; return self.worker }
         worker?.cancel() // Never cancel a task while holding the lock.
     }
+}
+
+/// Captured with a rendered evidence action; generation is route-local, fingerprint is already cached.
+public struct SourceEvidenceAdmission: Equatable, Sendable {
+    let generation: UUID
+    let fingerprint: String
 }
