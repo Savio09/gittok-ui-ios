@@ -27,12 +27,14 @@ enum WalkthroughAdviceReason: String, Sendable {
     case eligible, unsupportedPredecessor = "unsupported_predecessor", priorActive = "prior_active"
     case accountingUnresolved = "accounting_unresolved", priorDraining = "prior_draining", targetCooldown = "target_cooldown"
     case admissionLimited = "admission_limited", sourceUnverified = "source_unverified", targetUnverified = "target_unverified", useExisting = "use_existing"
+    case successorExists = "successor_exists"
 }
 enum WalkthroughAdviceOutcomeReason: String, Sendable {
     case none = "", interrupted, legacyArtifactMissing = "legacy_artifact_missing", sourceUnavailable = "source_unavailable"
     case identityWithheld = "identity_withheld", generationFailed = "generation_failed", providerOutcomeUnknown = "provider_outcome_unknown"
     case queueExpired = "queue_expired", artifactExpired = "artifact_expired", receiptExpired = "receipt_expired"
     case artifactUnavailable = "artifact_unavailable", cancelled, budgetExhausted = "budget_exhausted", storageCapacityExhausted = "storage_capacity_exhausted"
+    case targetIdentityChanged = "target_identity_changed"
 }
 struct WalkthroughAdviceAvailability: Sendable {
     let state: WalkthroughAdviceAvailabilityState
