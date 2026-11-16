@@ -86,6 +86,42 @@
       "backend_path": "internal/walkthrough/testdata/source-context/walkthrough-selected.json",
       "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
       "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-standalone-source-refused.json",
+      "sha256": "4e281c02f8aa5feb537c1002293ecd577c2183c2856383754e70f3f57d5940cd",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/standalone_documents_test.go:TestStandaloneDocumentsCompositionAndReciprocalFixtures",
+      "producer_baseline": "8951dc168735b5c6c41a485599211d513f160143",
+      "producer_manifest_sha256": "822e4255b8be360db61942dfb2eb636be384fc0a3adaa16b5c94bf26d8e8c0a1",
+      "producer_revision": "90fbbbec699d6c81c335c48c09c3fe33abd7639c"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-standalone-walkthrough-mixed.json",
+      "sha256": "84062b0c4c329272166f69db8315eebb60d85c776a9f8b4845816a7bc8e085b6",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/standalone_documents_test.go:TestStandaloneDocumentsCompositionAndReciprocalFixtures",
+      "producer_baseline": "8951dc168735b5c6c41a485599211d513f160143",
+      "producer_manifest_sha256": "822e4255b8be360db61942dfb2eb636be384fc0a3adaa16b5c94bf26d8e8c0a1",
+      "producer_revision": "90fbbbec699d6c81c335c48c09c3fe33abd7639c"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-standalone-walkthrough-standalone.json",
+      "sha256": "c678babbce5c088febe2a357cd2493f67d0d7def4f8f24a657c43d6a933d7fb8",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/standalone_documents_test.go:TestStandaloneDocumentsCompositionAndReciprocalFixtures",
+      "producer_baseline": "8951dc168735b5c6c41a485599211d513f160143",
+      "producer_manifest_sha256": "822e4255b8be360db61942dfb2eb636be384fc0a3adaa16b5c94bf26d8e8c0a1",
+      "producer_revision": "90fbbbec699d6c81c335c48c09c3fe33abd7639c"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-standalone-walkthrough-unavailable.json",
+      "sha256": "17390f34beb609f826da84cc6d4ffb97c73de462d5ad4a56a245ae55866cc322",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/standalone_documents_test.go:TestStandaloneDocumentsCompositionAndReciprocalFixtures",
+      "producer_baseline": "8951dc168735b5c6c41a485599211d513f160143",
+      "producer_manifest_sha256": "822e4255b8be360db61942dfb2eb636be384fc0a3adaa16b5c94bf26d8e8c0a1",
+      "producer_revision": "90fbbbec699d6c81c335c48c09c3fe33abd7639c"
     }
   ],
   "synthetic_scenarios": {
