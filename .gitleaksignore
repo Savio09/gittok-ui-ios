@@ -5,3 +5,23 @@
 47cbe526ba0fcd23fddf90ec21eb52b13d762d2c:Tests/GitTokCoreTests/WalkthroughEndpointTests.swift:generic-api-key:14
 47cbe526ba0fcd23fddf90ec21eb52b13d762d2c:Tests/GitTokCoreTests/WalkthroughEndpointTests.swift:generic-api-key:8
 47cbe526ba0fcd23fddf90ec21eb52b13d762d2c:Tests/GitTokCoreTests/WalkthroughEndpointTests.swift:generic-api-key:9
+
+# Frozen synthetic native intent snapshots and literal regression keys.
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/possibly-submitted.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/prepared.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-cancelled.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-expired.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-failed.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-interrupted.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-probe.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-publishing.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-queued.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-reading.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-ready.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-reviewing.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-unavailable.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-unknown.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/receipt-writing.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/Fixtures/IntentV1/terminal-history-and-current-v1.json:generic-api-key:1
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/WalkthroughRequestVersionTests.swift:generic-api-key:189
+c266e5d453d75755b7ef8d88070f521625780b0b:Tests/GitTokCoreTests/WalkthroughRequestVersionTests.swift:generic-api-key:46
