@@ -17,12 +17,13 @@ import XCTest
         app.tabBars.buttons["Saved"].tap()
         XCTAssertTrue(app.staticTexts["Keep something good."].waitForExistence(timeout: 5))
         app.tabBars.buttons["You"].tap()
-        XCTAssertTrue(app.buttons["interest.TypeScript"].waitForExistence(timeout: 5))
-        app.buttons["interest.TypeScript"].tap()
-        XCTAssertEqual(app.buttons["interest.TypeScript"].value as? String, "Selected")
+        app.buttons["profile.edit"].tap()
+        XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 5)); app.buttons["onboarding.continue"].tap()
+        app.buttons["onboarding.choice.TypeScript"].tap()
+        for _ in 0..<4 { app.buttons["onboarding.continue"].tap() }
         app.buttons["profile.for-you"].tap()
         XCTAssertTrue(app.buttons["feed.for-you"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Based on your interests")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Ranks these loaded projects")).firstMatch.exists)
     }
     func testSavedProjectSurvivesRestartAndOpensFreshPreview() {
         let app = application(server: "http://127.0.0.1:18580/gittok")

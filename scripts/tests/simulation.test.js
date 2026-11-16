@@ -153,3 +153,14 @@ test('source presentation matrix stays source-only and preserves canonical paylo
     assert.equal((await fetch(`${endpoint}/v1/repos/${slug}/walkthrough`, {method: 'POST'})).status, 501);
   }
 });
+
+test('profile ordering inputs are synthetic, paginated and distinct from detail', async () => {
+  const first = await (await fetch(`${base}/profile-policy/v1/feed`)).json();
+  assert.deepEqual(first.items.map(item => item.language), ['Go','Rust','Zig','C#','Objective-C','Svelte']);
+  const next = await (await fetch(`${base}/profile-policy/v1/feed?cursor=${first.next_cursor}`)).json();
+  assert.deepEqual(next.items.map(item => item.github_id), [906]);
+  const detail = await (await fetch(`${base}/profile-policy/v1/repos/profile/project-0/preview`)).json();
+  assert.equal(first.items[0].language, 'Go'); assert.equal(detail.language, 'Rust');
+  assert.equal(detail.github_id, first.items[0].github_id);
+  assert.equal((await fetch(`${base}/profile-policy/v1/repos/profile/project-0/walkthrough`, {method:'POST'})).status, 501);
+});

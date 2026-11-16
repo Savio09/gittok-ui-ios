@@ -156,11 +156,17 @@ struct DetailView: View {
         }.accessibilityIdentifier("detail.content")
     }
     private func interestContext(_ repo: RepoPreview) -> some View {
-        let matches = DiscoveryQuery.matchingInterests(repo, interests: preferences.interests)
+        let matches = ProfileRanking.reasons(for: repo, profile: preferences.profile)
         return VStack(alignment: .leading, spacing: 10) {
-            Label(repo.fit?.summary?.isEmpty == false ? "WHO MIGHT FIND THIS USEFUL" : "A CONNECTION TO YOUR INTERESTS", systemImage: "bolt").font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(Folio.accentText)
-            Text(repo.fit?.summary.flatMap { $0.isEmpty ? nil : $0 } ?? (matches.isEmpty ? "No match is established from the available project information. You can change your interests in You." : "\(matches.joined(separator: ", ")) matches your selected interests in the project’s metadata."))
-                .font(.footnote).fixedSize(horizontal: false, vertical: true)
+            Label("MATCHES IN THIS PREVIEW", systemImage: "bolt").font(.caption2.weight(.semibold)).tracking(0.7).foregroundStyle(Folio.accentText)
+            Text(matches.isEmpty ? "No supported match is established from this preview. Missing information stays unknown." : matches.map(\.explanation).joined(separator: "\n"))
+                .font(.footnote).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detail.profile-matches")
+            Text("Based on this project’s current information.").font(.caption).foregroundStyle(Folio.secondary)
+            if let summary = repo.fit?.summary, !summary.isEmpty {
+                Divider()
+                Text("REPOSITORY SUMMARY").font(.caption2.weight(.semibold)).foregroundStyle(Folio.secondary)
+                Text(summary).font(.footnote).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detail.repository-summary")
+            }
         }.padding(15).frame(maxWidth: .infinity, alignment: .leading).background(Folio.accentLight, in: RoundedRectangle(cornerRadius: 4))
     }
     private func sourceContext(_ repo: RepoPreview) -> some View {

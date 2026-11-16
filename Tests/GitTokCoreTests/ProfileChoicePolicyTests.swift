@@ -39,4 +39,16 @@ final class ProfileChoicePolicyTests: XCTestCase {
         XCTAssertEqual(domains.filter { $0.support == .descriptionPhrase }.map(\.value), ["Developer tools", "Local-first", "Open source"])
         XCTAssertEqual(domains.filter { $0.support == .reportedLanguage }.map(\.value), ["Objective-C", "Objective C"])
     }
+    func testEditorComparisonUsesTheOfferedChoiceIdentity() throws {
+        let phrase = try XCTUnwrap(ProfileChoicePolicy.domainChoices(reportedLanguages: [], selected: []).first { $0.value == "Local-first" })
+        let language = try XCTUnwrap(ProfileChoicePolicy.languageChoices(reportedLanguages: ["Objective-C", "Visual Basic"], selected: []).first { $0.value == "Visual Basic" })
+        XCTAssertTrue(phrase.matches(" LOCAL first "))
+        XCTAssertTrue(language.matches("  visual\t BASIC  "))
+        let objective = try XCTUnwrap(ProfileChoicePolicy.languageChoices(reportedLanguages: ["Objective-C"], selected: []).first { $0.value == "Objective-C" })
+        XCTAssertFalse(objective.matches("Objective C"))
+        let original = DeveloperProfile(knownTechnologies: ["Go", "Visual  Basic"], learningTechnologies: ["Visual Basic"])
+        var edited = original; edited.knownTechnologies.removeAll(where: language.matches)
+        XCTAssertEqual(edited.knownTechnologies, ["Go"])
+        XCTAssertEqual(edited.learningTechnologies, original.learningTechnologies)
+    }
 }

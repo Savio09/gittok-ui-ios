@@ -4,17 +4,17 @@ import GitTokCore
 struct OnboardingFlow: View {
     let preferences: DiscoveryPreferences
     let editing: Bool
+    let reportedLanguages: [String]
     let onFinish: () -> Void
     let onSignIn: () -> Void
     @State private var draft: OnboardingDraft
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(AccountSession.self) private var account
-    init(preferences: DiscoveryPreferences, editing: Bool = false, onFinish: @escaping () -> Void, onSignIn: @escaping () -> Void) {
-        self.preferences = preferences; self.editing = editing; self.onFinish = onFinish; self.onSignIn = onSignIn
+    init(preferences: DiscoveryPreferences, reportedLanguages: [String] = [], editing: Bool = false, onFinish: @escaping () -> Void, onSignIn: @escaping () -> Void) {
+        self.preferences = preferences; self.reportedLanguages = reportedLanguages; self.editing = editing; self.onFinish = onFinish; self.onSignIn = onSignIn
         _draft = State(initialValue: preferences.onboardingDraft ?? OnboardingDraft(profile: preferences.profile))
     }
-    private let technologies = ["Swift", "SwiftUI", "TypeScript", "JavaScript", "Python", "Go", "Rust", "Java", "Kotlin", "C", "C++", "Dart", "React", "Vue", "Node.js", "Django", "FastAPI", "Gin"]
-    private let domains = ["Frontend", "Backend", "Mobile", "Developer tools", "Library", "Command line", "Local-first", "Open source"]
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -28,6 +28,7 @@ struct OnboardingFlow: View {
                         if draft.step == .goals { goals }
                         else { choices }
                     }
+                    if dynamicTypeSize.isAccessibilitySize { editabilityNote }
                 }.padding(.horizontal, 24).padding(.bottom, 28).frame(maxWidth: 600).frame(maxWidth: .infinity)
             }.scrollDismissesKeyboard(.interactively)
                 .background(Folio.paper)
@@ -42,6 +43,8 @@ struct OnboardingFlow: View {
                     }
                 }
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(Folio.paper, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
         }.tint(Folio.accentText)
             .sheet(isPresented: Binding(get: { account.isPresented }, set: { account.isPresented = $0 })) { AccountSheet() }
             .onChange(of: draft) { _, value in preferences.saveOnboardingDraft(value) }
@@ -81,10 +84,10 @@ struct OnboardingFlow: View {
     private var subtitle: String {
         switch draft.step {
         case .welcome: ""
-        case .skills: "Choose the languages and frameworks you already feel comfortable using."
-        case .learning: "Pick technologies you’d like a real project to help you learn."
-        case .domains: "Choose the kinds of software you’d enjoy exploring. You can change these later."
-        case .goals: "There’s no right starting point. Choose what you’d like to do next."
+        case .skills: "Which languages do you use?"
+        case .learning: "Which languages would you like to explore?"
+        case .domains: "Choose project types or phrases you’d like to see in descriptions."
+        case .goals: "Choose whether familiar languages or languages you want to learn come first."
         }
     }
     private var selection: [String] {
@@ -94,22 +97,35 @@ struct OnboardingFlow: View {
         default: draft.profile.domains
         }
     }
+    private var offeredChoices: [ProfileChoicePolicy.Choice] {
+        draft.step == .domains
+            ? ProfileChoicePolicy.domainChoices(reportedLanguages: reportedLanguages, selected: selection)
+            : ProfileChoicePolicy.languageChoices(reportedLanguages: reportedLanguages, selected: selection)
+    }
     private var choices: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10)], spacing: 12) {
-            ForEach(ProfileSelection.options(available: draft.step == .domains ? domains : technologies, selected: selection), id: \.self) { value in
-                let selected = ProfileSelection.contains(value, in: selection)
-                Button { toggle(value) } label: {
-                    HStack { Text(value).multilineTextAlignment(.leading); Spacer(minLength: 4); Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle") }
-                        .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 48).padding(.horizontal, 12).padding(.vertical, 8)
+        LazyVGrid(columns: dynamicTypeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 132), spacing: 10)], spacing: 12) {
+            ForEach(offeredChoices, id: \.value) { choice in
+                let selected = selection.contains(where: choice.matches)
+                Button { toggle(choice) } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack { Text(choice.label).multilineTextAlignment(.leading).layoutPriority(1); Spacer(minLength: 4); Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle").accessibilityHidden(true) }
+                        if !choice.support.isSelectable || choice.support == .noMatchingReportedLanguage {
+                            Text(choice.support.explanation).font(.caption).fontWeight(.regular)
+                            if selected && !choice.support.isSelectable { Text("Remove saved choice").font(.caption.weight(.semibold)) }
+                        }
+                    }.font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 8)
                         .foregroundStyle(selected ? Folio.accentText : Folio.ink)
                         .background(selected ? Folio.accentLight : Folio.surface, in: RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Folio.accent : Folio.rule))
-                }.accessibilityValue(selected ? "Selected" : "Not selected").accessibilityIdentifier("onboarding.choice.\(value)")
+                }.disabled(!selected && !choice.support.isSelectable)
+                    .accessibilityValue(selected ? "Selected" : "Not selected").accessibilityIdentifier("onboarding.choice.\(choice.value)")
             }
         }
     }
-    private func toggle(_ value: String) {
-        let values = ProfileSelection.toggling(value, in: selection)
+    private func toggle(_ choice: ProfileChoicePolicy.Choice) {
+        let selected = selection.contains(where: choice.matches)
+        guard selected || choice.support.isSelectable else { return }
+        let values = selected ? selection.filter { !choice.matches($0) } : selection + [choice.value]
         switch draft.step {
         case .skills: draft.profile.knownTechnologies = values
         case .learning: draft.profile.learningTechnologies = values
@@ -117,15 +133,26 @@ struct OnboardingFlow: View {
         }
     }
     private var goals: some View {
-        VStack(spacing: 12) {
-            ForEach(ContributionGoal.allCases, id: \.self) { value in
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(ProfileChoicePolicy.supportedGoals, id: \.self) { value in
                 Button { draft.profile.goal = value } label: {
-                    HStack(spacing: 12) { Text(value.title).multilineTextAlignment(.leading); Spacer(minLength: 8); Image(systemName: draft.profile.goal == value ? "checkmark.circle.fill" : "circle") }
-                        .font(.body).padding(18).frame(maxWidth: .infinity, minHeight: 64).foregroundStyle(draft.profile.goal == value ? Folio.accentText : Folio.ink)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) { Text(value.title); Text(ProfileChoicePolicy.goalExplanation(value)).font(.footnote) }
+                        Spacer(minLength: 8); Image(systemName: draft.profile.goal == value ? "checkmark.circle.fill" : "circle")
+                    }.multilineTextAlignment(.leading).font(.body).padding(18).frame(maxWidth: .infinity, minHeight: 64).foregroundStyle(draft.profile.goal == value ? Folio.accentText : Folio.ink)
                         .background(draft.profile.goal == value ? Folio.accentLight : Folio.surface, in: RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Folio.rule))
                 }.accessibilityIdentifier("onboarding.goal.\(value.rawValue)").accessibilityValue(draft.profile.goal == value ? "Selected" : "Not selected")
             }
+            if let saved = draft.profile.goal, !ProfileChoicePolicy.supportedGoals.contains(saved) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(saved.title).font(.subheadline)
+                    Text(ProfileChoicePolicy.goalExplanation(saved)).font(.footnote).foregroundStyle(Folio.secondary)
+                    Button("Remove saved goal") { draft.profile.goal = nil }.frame(minHeight: 44).accessibilityIdentifier("onboarding.goal.remove")
+                }.padding(14).background(Folio.surface, in: RoundedRectangle(cornerRadius: 12))
+            }
+            Button("No language priority") { draft.profile.goal = nil }.frame(minHeight: 44)
+                .accessibilityValue(draft.profile.goal == nil ? "Selected" : "Not selected").accessibilityIdentifier("onboarding.goal.none")
         }
     }
     private var actions: some View {
@@ -135,8 +162,9 @@ struct OnboardingFlow: View {
                 else { draft.step = OnboardingStep(rawValue: draft.step.rawValue + 1) ?? .goals }
             } label: { HStack { Text(draft.step == .welcome ? "Make it yours" : draft.step == .goals ? editing ? "Save profile" : "Explore projects" : "Continue"); Spacer(); Image(systemName: "arrow.right") } }
                 .buttonStyle(FolioButtonStyle()).accessibilityIdentifier("onboarding.continue")
-            Text("Your choices stay editable in You.").font(.caption).foregroundStyle(Folio.secondary)
+            if !dynamicTypeSize.isAccessibilitySize { editabilityNote }
         }.padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12).background(Folio.paper)
     }
+    private var editabilityNote: some View { Text("Your choices stay editable in You.").font(.caption).foregroundStyle(Folio.secondary) }
     private func finish(skipped: Bool = false) { preferences.completeOnboarding(draft.profile, skipped: skipped); onFinish() }
 }

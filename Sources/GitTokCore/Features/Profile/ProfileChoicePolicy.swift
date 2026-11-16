@@ -20,6 +20,12 @@ public enum ProfileChoicePolicy {
         public let value: String
         public let label: String
         public let support: Support
+        /// Compare only within the displayed bucket; never rewrite saved tokens.
+        public func matches(_ storedValue: String) -> Bool {
+            support == .descriptionPhrase
+                ? ProfileChoicePolicy.words(value) == ProfileChoicePolicy.words(storedValue)
+                : ProfileChoicePolicy.languageIdentity(value) == ProfileChoicePolicy.languageIdentity(storedValue)
+        }
     }
     public static let supportedGoals: [ContributionGoal] = [.learnCodebase, .developSkills]
     public static func goalExplanation(_ goal: ContributionGoal) -> String {

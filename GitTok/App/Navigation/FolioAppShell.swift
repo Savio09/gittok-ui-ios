@@ -52,7 +52,8 @@ struct FolioAppShell: View {
     @State private var filter = "All"
     @State private var toast: String?
     @State private var showOnboarding: Bool
-    @State private var editingProfile = false
+    @State private var profileEditor: ProfileEditorSession?
+    private var editingProfile: Bool { profileEditor != nil }
     @Environment(AccountSession.self) private var account
 
     init(api: any RepositoryAPI, owner: PreferenceOwner, walkthrough: WalkthroughOwner, navigation: FolioNavigation, sourceEndpoint: URL?, foregroundReturn: UInt64) {
@@ -62,6 +63,9 @@ struct FolioAppShell: View {
         _search = State(initialValue: RepositorySearchStore(api: api))
         let suite = ProcessInfo.processInfo.environment["GITTOK_PREFERENCES_SUITE"]
         let defaults = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        #if DEBUG && targetEnvironment(simulator)
+        ProfileFixtureSeed.installIfRequested(defaults: defaults, owner: owner)
+        #endif
         let profile = DiscoveryPreferences(defaults: defaults, owner: owner)
         _preferences = State(initialValue: profile)
         _observedPreferenceResetID = State(initialValue: profile.resetID)
@@ -72,7 +76,7 @@ struct FolioAppShell: View {
         #endif
         _showOnboarding = State(initialValue: !profile.hasCompletedOnboarding && !skipOnboarding)
     }
-    private var results: [RepoPreview] { DiscoveryQuery.results(feed.items, query: "", filter: filter, interests: preferences.interests, personalized: personalized) }
+    private var results: [ProfileRanking.RankedCandidate] { ProfileRanking.results(feed.items, profile: preferences.profile, personalized: personalized, filter: filter) }
     private var languages: [String] { Array(Set(feed.items.compactMap(\.language).filter { !$0.isEmpty })).sorted() }
 
     var body: some View {
@@ -85,7 +89,7 @@ struct FolioAppShell: View {
                 FolioSavedView(onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onExplore: { select(.discover, reset: true) }, onOpen: { open($0, false) })
             }.tabItem { Label("Saved", systemImage: "bookmark").accessibilityIdentifier("nav.saved") }.tag(AppTab.saved)
             navigationStack(for: .profile) {
-                FolioProfileView(languages: languages, onSearch: { present(.search) }, onForYou: { personalized = true; select(.discover, reset: true) }, onSettings: { present(.settings) }, onLookup: { present(.lookup) }, onEdit: { editingProfile = true })
+                FolioProfileView(languages: languages, onSearch: { present(.search) }, onForYou: { personalized = true; select(.discover, reset: true) }, onSettings: { present(.settings) }, onLookup: { present(.lookup) }, onEdit: { profileEditor = ProfileEditorSession(preferences: preferences) })
             }.tabItem { Label("You", systemImage: "person").accessibilityIdentifier("nav.profile") }.tag(AppTab.profile)
         }
         .toolbarBackground(Folio.paper, for: .tabBar)
@@ -108,10 +112,19 @@ struct FolioAppShell: View {
             }
         }
         .fullScreenCover(isPresented: $showOnboarding) {
-            OnboardingFlow(preferences: preferences, onFinish: { showOnboarding = false; personalized = !preferences.interests.isEmpty }, onSignIn: { account.isPresented = true })
+            let onboardingPreferences = preferences
+            OnboardingFlow(preferences: onboardingPreferences, reportedLanguages: languages, onFinish: {
+                guard preferences === onboardingPreferences else { return }
+                showOnboarding = false; personalized = !onboardingPreferences.interests.isEmpty
+            }, onSignIn: { account.isPresented = true })
         }
-        .sheet(isPresented: $editingProfile, onDismiss: { preferences.discardOnboardingDraft() }) {
-            OnboardingFlow(preferences: preferences, editing: true, onFinish: { editingProfile = false }, onSignIn: { account.isPresented = true })
+        .sheet(item: $profileEditor) { editor in
+            OnboardingFlow(preferences: editor.preferences, reportedLanguages: languages, editing: true,
+                onFinish: {
+                    guard profileEditor?.id == editor.id else { return }
+                    profileEditor = nil
+                }, onSignIn: { account.isPresented = true })
+                .onDisappear { editor.dismiss(currentSessionID: profileEditor?.id) }
         }
         .onChange(of: owner) { _, current in
             let suite = ProcessInfo.processInfo.environment["GITTOK_PREFERENCES_SUITE"]
@@ -120,7 +133,7 @@ struct FolioAppShell: View {
             walkthrough.unregisterPreferences(preferences)
             walkthrough.registerPreferences(replacement, owner: current)
             observedPreferenceResetID = replacement.resetID; preferences = replacement
-            personalized = false; filter = "All"; editingProfile = false
+            personalized = false; filter = "All"; profileEditor = nil
             showOnboarding = false
             if navigation.sheet == .account { navigation.sheet = nil }
         }

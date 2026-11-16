@@ -4,6 +4,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const ownerRuns = new Map();
+const profileRequests = {feeds:0, previews:0, posts:0};
 const fixtures = /* GENERATED_FIXTURES */ {};
 // Hand-authored walkthrough HTTP fixture only; never a runtime capture.
 const walkthroughFixture = {"source":{"id":"example/row-report","owner":"example","name":"row-report","slug":"example/row-report","kind":"library","kind_evidence_status":"inferred","evidence_mode":"not_executed","language":"Go","description":"Scripted client fixture: turn rows into a report.","github_url":"https://github.com/example/row-report","sections":[{"kind":"idea","title":"Repository descriptions","body":"Waiting for the scripted walkthrough response.","evidence_mode":"not_executed"}]},"ready":{"id":"example/row-report","owner":"example","name":"row-report","slug":"example/row-report","kind":"library","kind_evidence_status":"inferred","evidence_mode":"not_executed","language":"Go","description":"Scripted client fixture: turn rows into a report.","github_url":"https://github.com/example/row-report","presentation":"walkthrough","sections":[{"id":"fixture-scene-purpose","kind":"idea","title":"The idea","body":"This test project turns incoming rows into a report.","claims":[{"id":"fixture-statement-purpose","label":"This test project turns incoming rows into a report.","source":{"kind":"file","ref":"report.go","lines":"1-1","url":"https://github.com/example/row-report/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/report.go#L1-L1"},"excerpt":"// Turn incoming rows into a report.","explanation":"Hand-authored contract simulation; no live model or target execution.","supports":"This test project turns incoming rows into a report.","limit":"Scripted fixture for client presentation only.","evidence_status":"inferred","confidence":"uncertain"}],"evidence_mode":"not_executed"},{"id":"fixture-scene-workflow","kind":"how","title":"One workflow","body":"A caller passes rows to Summarize.\n\nSummarize aggregates the rows into totals.\n\nThe totals become the returned report.","claims":[{"id":"fixture-statement-action","label":"A caller passes rows to Summarize.","source":{"kind":"file","ref":"report.go","lines":"2-2","url":"https://github.com/example/row-report/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/report.go#L2-L2"},"excerpt":"func Summarize(rows []Row) Report {","explanation":"Hand-authored contract simulation; no live model or target execution.","supports":"A caller passes rows to Summarize.","limit":"Scripted fixture for client presentation only.","evidence_status":"inferred","confidence":"uncertain"},{"id":"fixture-statement-mechanism","label":"Summarize aggregates the rows into totals.","source":{"kind":"file","ref":"report.go","lines":"3-3","url":"https://github.com/example/row-report/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/report.go#L3-L3"},"excerpt":"totals := aggregate(rows)","explanation":"Hand-authored contract simulation; no live model or target execution.","supports":"Summarize aggregates the rows into totals.","limit":"Scripted fixture for client presentation only.","evidence_status":"inferred","confidence":"uncertain"},{"id":"fixture-statement-result","label":"The totals become the returned report.","source":{"kind":"file","ref":"report.go","lines":"4-4","url":"https://github.com/example/row-report/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/report.go#L4-L4"},"excerpt":"return Report{Totals: totals}","explanation":"Hand-authored contract simulation; no live model or target execution.","supports":"The totals become the returned report.","limit":"Scripted fixture for client presentation only.","evidence_status":"inferred","confidence":"uncertain"}],"evidence_mode":"not_executed"}]}};
@@ -32,7 +33,7 @@ const presentationSources = {
  'p2-frontend': load('context-source-report.json'),
  'p2-partial': load('preview.partial.json')
 };
-const modes = new Set(['empty','unavailable','malformed','slow','paginated','captured','presentation','walkthrough','visual-walkthrough','source-context','walkthrough-failed', ...Object.keys(presentationSources)]);
+const modes = new Set(['profile-policy','empty','unavailable','malformed','slow','paginated','captured','presentation','walkthrough','visual-walkthrough','source-context','walkthrough-failed', ...Object.keys(presentationSources)]);
 http.createServer((req,res) => {
  const u = new URL(req.url, 'http://localhost');
  const parts = u.pathname.split('/').filter(Boolean);
@@ -46,6 +47,19 @@ http.createServer((req,res) => {
  const mode = ownerRun ? (modes.has(ownerMode) ? ownerMode : 'owner-' + ownerMode) : modes.has(parts[0]) ? parts.shift() : 'default';
  const route = '/' + parts.join('/');
  const send = (code,body) => { const bytes=Buffer.from(JSON.stringify(body)); res.writeHead(code, {'Content-Type':'application/json','Cache-Control':'no-store','GitTok-Receipt-SHA256':crypto.createHash('sha256').update(bytes).digest('hex')}); res.end(bytes); console.log(JSON.stringify({method:req.method,path:u.pathname,status:code,mode})); };
+ // Hand-authored profile presentation fixture; no backend capture or provider work.
+ if (mode === 'profile-policy') {
+  if (route === '/fixture/metrics' && req.method === 'GET') return send(200,profileRequests);
+  if (req.method === 'POST') profileRequests.posts++;
+  if (req.method === 'GET' && route === '/v1/feed') profileRequests.feeds++;
+  if (req.method === 'GET' && route.endsWith('/preview')) profileRequests.previews++;
+  const languages = ['Go','Rust','Zig','C#','Objective-C','Svelte','Rust'];
+  const projects = languages.map((language,index) => ({id:'profile/project-'+index,github_id:900+index,owner:'profile',name:'project-'+index,slug:'profile/project-'+index,kind:'backend',kind_evidence_status:'inferred',language,description:'Synthetic profile presentation project.',github_url:'https://github.com/profile/project-'+index}));
+  if (req.method === 'GET' && route === '/v1/feed') return send(200,u.searchParams.get('cursor')==='profile-page-two' ? {items:projects.slice(6)} : {items:projects.slice(0,6),next_cursor:'profile-page-two'});
+  const match = route.match(/^\/v1\/repos\/profile\/project-(\d+)\/preview$/);
+  if (req.method === 'GET' && match && projects[Number(match[1])]) return send(200,{...projects[Number(match[1])],language:'Rust',fit:{summary:'A generic repository summary, not a personal recommendation.'}});
+  return send(501,{error:'Profile fixture route not simulated.'});
+ }
  if (ownerRun && !modes.has(ownerMode)) {
   if (!ownerRuns.has(ownerRun)) ownerRuns.set(ownerRun,{posts:0,gets:0,sources:0,keys:[],receipts:new Map(),withdrawalWaiters:[],holdWithdrawal:false,withdrawn:false});
   const run=ownerRuns.get(ownerRun);

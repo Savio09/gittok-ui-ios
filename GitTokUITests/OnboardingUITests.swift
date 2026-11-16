@@ -17,18 +17,18 @@ import XCTest
         app.buttons["onboarding.continue"].tap()
         app.buttons["onboarding.choice.Go"].tap()
         app.buttons["onboarding.continue"].tap()
-        app.buttons["onboarding.choice.Mobile"].tap()
+        app.buttons["onboarding.choice.Backend"].tap()
         app.buttons["onboarding.continue"].tap()
-        app.buttons["onboarding.goal.firstContribution"].tap()
+        app.buttons["onboarding.goal.learnCodebase"].tap()
         app.buttons["onboarding.continue"].tap()
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 10))
         app.terminate(); app.launch()
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["onboarding.continue"].exists)
         app.tabBars.buttons["You"].tap()
-        for _ in 0..<8 { if app.buttons["interest.Swift"].isHittable { break }; app.swipeUp() }
-        XCTAssertTrue(app.buttons["interest.Swift"].isHittable)
-        XCTAssertEqual(app.buttons["interest.Swift"].value as? String, "Selected")
+        for _ in 0..<8 { if app.staticTexts["Swift"].isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["Swift"].isHittable)
+        XCTAssertTrue(app.staticTexts["Languages I know"].exists)
     }
     func testInterruptedDraftResumesAndBackRetainsChoices() {
         let app = app(); app.launch()

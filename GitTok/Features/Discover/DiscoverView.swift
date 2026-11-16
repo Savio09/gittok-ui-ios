@@ -3,7 +3,7 @@ import GitTokCore
 
 struct FolioDiscoverView: View {
     let store: FeedStore
-    let results: [RepoPreview]
+    let results: [ProfileRanking.RankedCandidate]
     @Binding var personalized: Bool
     @Binding var filter: String
     let languages: [String]
@@ -20,7 +20,12 @@ struct FolioDiscoverView: View {
                 if personalized {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "bolt")
-                        Text("Based on your interests: \(preferences.interests.prefix(3).joined(separator: ", ").isEmpty ? "choose a few in You" : preferences.interests.prefix(3).joined(separator: ", "))")
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Ranks these loaded projects").fontWeight(.semibold)
+                            if let goal = preferences.profile.goal, ProfileChoicePolicy.supportedGoals.contains(goal) { Text(ProfileChoicePolicy.goalExplanation(goal)) }
+                            Text("Uses reported language, reported or inferred type, and selected description phrases. Missing information stays unknown.")
+                            if results.allSatisfy({ $0.reasons.isEmpty }) { Text("No supported match is established in these loaded projects. Provider order is unchanged.") }
+                        }.accessibilityIdentifier("feed.personalization")
                         Spacer(minLength: 0)
                         Button("Edit", action: onProfile).frame(minHeight: 44)
                     }.font(.caption).foregroundStyle(Folio.secondary).padding(.horizontal, 22)
@@ -47,8 +52,15 @@ struct FolioDiscoverView: View {
                         }.padding(.vertical, 30)
                     }
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(results.enumerated()), id: \.element.slug) { index, repo in
-                            FolioStoryCard(repo: repo, number: index + 1, onOpen: { onOpen(repo, false) }, onEvidence: { onOpen(repo, true) })
+                        ForEach(Array(results.enumerated()), id: \.element.repository.savedIdentity) { index, result in
+                            VStack(alignment: .leading, spacing: 0) {
+                                FolioStoryCard(repo: result.repository, number: index + 1, onOpen: { onOpen(result.repository, false) }, onEvidence: { onOpen(result.repository, true) })
+                                if !result.reasons.isEmpty {
+                                    Text(result.reasons.map(\.explanation).joined(separator: "\n"))
+                                        .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 18)
+                                        .accessibilityIdentifier("feed.reasons.\(result.repository.slug)")
+                                }
+                            }
                         }
                     }
                     if store.nextCursor != nil {
@@ -56,7 +68,7 @@ struct FolioDiscoverView: View {
                             HStack { Text("Load more projects"); Spacer(); if store.isLoadingMore { ProgressView() } else { Image(systemName: "arrow.down") } }
                         }.buttonStyle(FolioButtonStyle(secondary: true)).disabled(store.isLoading || store.isLoadingMore).padding(.vertical, 18).accessibilityIdentifier("feed.more")
                     }
-                    Text(personalized ? "Ordered locally using project language, type, and description. Filters cover loaded projects; search queries public GitHub repositories." : "Source previews help you decide what to explore. A source review does not verify that software runs.")
+                    Text(personalized ? "Orders only these loaded projects using supported preferences. Filters cover loaded projects; search queries public GitHub repositories." : "Source previews help you decide what to explore. A source review does not verify that software runs.")
                         .font(.caption2).foregroundStyle(Folio.secondary).padding(.vertical, 24)
                 }.padding(.horizontal, 20)
             }.frame(maxWidth: 600).frame(maxWidth: .infinity)
