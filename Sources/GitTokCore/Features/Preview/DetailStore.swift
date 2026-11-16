@@ -124,7 +124,7 @@ import Observation
         let previous = walkthroughIdentityMismatch
         walkthroughIdentityMismatch = false
         if let selectedIdentity, let sourcePreview, let loadedAddress,
-           let request = try? WalkthroughRequest(loadedAddress), request == selectedIdentity.action.selection.request,
+           let request = try? WalkthroughRequest(loadedAddress), request.sameRoute(as: selectedIdentity.action.request),
            let identity = try? WalkthroughSourceIdentity(sourcePreview, request: request) {
             let acceptedID = acceptedPresentation?.identity.action == selectedIdentity.action ? acceptedPresentation?.identity.githubID : nil
             walkthroughIdentityMismatch = identity.relationship(to: selectedIdentity.githubID ?? acceptedID) == .mismatch

@@ -31,6 +31,7 @@ extension IntentSnapshot {
             $0.current && $0.scope == scope.digest && $0.owner == request.owner && $0.name == request.name && $0.key == key.rawValue
         }) else { throw WalkthroughSubmissionError.invalidBinding }
         let row = records[index]
+        guard try row.storedRequest == request else { throw WalkthroughSubmissionError.invalidBinding }
         guard row.phase == .prepared || row.phase == .possiblySubmitted else { throw WalkthroughSubmissionError.invalidPhase }
         // Exhaustion refuses even no-op submission preparation, while reads remain available.
         let (next, overflow) = sequence.addingReportingOverflow(1)
@@ -46,7 +47,7 @@ extension IntentSnapshot {
         } else {
             phase = .possiblySubmitted
             status = .recorded(try RecordedWalkthroughSubmission(
-                scope: scope, request: WalkthroughRequest(RepoAddress(row.owner + "/" + row.name)),
+                scope: scope, request: row.storedRequest,
                 key: WalkthroughActionKey(row.key), phase: phase, replayUntil: row.replayUntil, wallHighWater: observed))
         }
         guard observed != wallHighWater || phase != row.phase else {

@@ -1,0 +1,73 @@
+{
+  "producer_revision": "fdc61e6992e04ee8bb4e6f8b9e7fc2ba1dae0bb5",
+  "fixtures": {
+    "empty.json": {
+      "sha256": "9db28dd0eca48db8e745a42fa6eb073510fecbb0e9ba930019137ed093c31d7a",
+      "bytes": 186
+    },
+    "possibly-submitted.json": {
+      "sha256": "a6eff14bd4885865e3f91ce8eeb784b30c727a959e7d177b9b208d418feaf581",
+      "bytes": 527
+    },
+    "prepared.json": {
+      "sha256": "6a84a391339eeba3cd27ec7370bc344520dd4630808da553d1b6205761eeb5b5",
+      "bytes": 518
+    },
+    "receipt-cancelled.json": {
+      "sha256": "9501c675a71cf2e089079079db7ff72f4e5f65e24d396e0b78dd636c6d5c57a7",
+      "bytes": 574
+    },
+    "receipt-expired.json": {
+      "sha256": "e552a5662d90be49b4d06d2be2fae5033ef6e493c0b3a336072980aad05aa090",
+      "bytes": 572
+    },
+    "receipt-failed.json": {
+      "sha256": "0358c50fd749aa39c878555b9ebb3cc82c75cbaf35c1f43c31b56083a68fa6c6",
+      "bytes": 571
+    },
+    "receipt-interrupted.json": {
+      "sha256": "630ebf181246c3a987694925b6116d0b8d00646cb973bf9b3f3a499f010432ca",
+      "bytes": 576
+    },
+    "receipt-probe.json": {
+      "sha256": "0b70b7e92b5bfeded0781c9fa7a48cacb46b1a7f4a1834ec321b7b1d4e7b7584",
+      "bytes": 553
+    },
+    "receipt-publishing.json": {
+      "sha256": "6085f8a445438a1537846be42fa29626acd9108c3b302f6a3902fc0ad39bf295",
+      "bytes": 558
+    },
+    "receipt-queued.json": {
+      "sha256": "e4cbc702e389184a120f043beb7d2c48f4ba45c73b7cbbc022324519a8553fb5",
+      "bytes": 554
+    },
+    "receipt-reading.json": {
+      "sha256": "191d92976604a675d903bbc5435d0fe2dee42f6161bef3974480263623553f85",
+      "bytes": 555
+    },
+    "receipt-ready.json": {
+      "sha256": "2cf2b31f4eb79b9d4bbb8e708249c2c352b10e2680492da4a1352c23890fccb5",
+      "bytes": 570
+    },
+    "receipt-reviewing.json": {
+      "sha256": "231e44a8a3112a4128c4791d601256b03725a3183c2e9f9a3eae67f49c8a5753",
+      "bytes": 557
+    },
+    "receipt-unavailable.json": {
+      "sha256": "1f163d91f061e1e13b500b1ad4e1ece52479789a87cdf061823f401e483a3dd9",
+      "bytes": 576
+    },
+    "receipt-unknown.json": {
+      "sha256": "0751c638805def3f43c422754cc4a658f6b91593753db63f0f1d577a2baa6283",
+      "bytes": 572
+    },
+    "receipt-writing.json": {
+      "sha256": "b40ca9588b7e37d8418f2c9fcf13b2cef3355522462c18880e61c1e7fd06ca17",
+      "bytes": 555
+    },
+    "terminal-history-and-current-v1.json": {
+      "sha256": "d00f1835e1236ced9d4228ba1325218b302662c840ff9ded29613fb167b4a216",
+      "bytes": 886
+    }
+  }
+}

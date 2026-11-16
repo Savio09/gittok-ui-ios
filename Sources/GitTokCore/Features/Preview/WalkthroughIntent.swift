@@ -13,14 +13,37 @@ public struct WalkthroughActionKey: Hashable, Sendable {
     }
 }
 
-/// The immutable route for the fixed version-one `{}` request body.
+/// Immutable submission description. Route lookup deliberately uses only owner/name.
+struct WalkthroughSuccessorRequest: Hashable, Sendable {
+    let predecessorReceiptID: WalkthroughReceiptID
+    let expectedGitHubID: UInt64
+    init(predecessorReceiptID: String, expectedGitHubID: UInt64) throws {
+        guard predecessorReceiptID.utf8.count == 32,
+              IntentEncoding.ascii(predecessorReceiptID, alphabet: "0123456789abcdef"),
+              expectedGitHubID > 0, expectedGitHubID <= UInt64(Int64.max) else { throw WalkthroughIntentError.invalidIdentity }
+        self.predecessorReceiptID = try WalkthroughReceiptID(predecessorReceiptID)
+        self.expectedGitHubID = expectedGitHubID
+    }
+}
+
 public struct WalkthroughRequest: Hashable, Sendable {
     public let owner: String
     public let name: String
+    private enum Description: Hashable, Sendable { case v1, successor(WalkthroughSuccessorRequest) }
+    private let description: Description
+    var version: Int { successor == nil ? 1 : 2 }
+    var successor: WalkthroughSuccessorRequest? {
+        if case let .successor(value) = description { return value }; return nil
+    }
+    func sameRoute(as other: Self) -> Bool { owner == other.owner && name == other.name }
+    init(_ address: RepoAddress, successor: WalkthroughSuccessorRequest) throws {
+        let route = try Self(address)
+        owner = route.owner; name = route.name; description = .successor(successor)
+    }
     public init(_ address: RepoAddress) throws {
         // RepoAddress enforces the backend's ASCII grammar and 39/100 limits.
         let validated = try RepoAddress(address.slug)
-        owner = validated.owner.lowercased(); name = validated.name.lowercased()
+        owner = validated.owner.lowercased(); name = validated.name.lowercased(); description = .v1
     }
 }
 

@@ -55,7 +55,7 @@ struct StoredWalkthroughIntent: Sendable {
             throw WalkthroughReceiptError.invalidBinding
         }
         try row.validate(snapshotSequence: row.sequence, wallHighWater: wallHighWater)
-        self.scope = scope; self.request = request
+        self.scope = scope; self.request = try row.storedRequest
         key = try WalkthroughActionKey(row.key); phase = row.phase
         receiptID = try row.receiptID.map(WalkthroughReceiptID.init)
         state = row.state; githubID = row.githubID
@@ -119,6 +119,7 @@ final class IntentFileStore {
         defer { _ = Darwin.close(baseline.snapshotFD) }
         try requireAcknowledged(baseline)
         if let selected = try selection(in: baseline.snapshot, scope: scope, request: request) { return selected }
+        guard request.version == 1 else { throw WalkthroughIntentError.invalidIdentity }
         let candidate = try baseline.snapshot.preparing(scope: scope, request: request, key: makeKey(), now: now)
         let bytes = try IntentSnapshotCodec.encode(candidate)
         let selected = try selection(in: candidate, scope: scope, request: request)!

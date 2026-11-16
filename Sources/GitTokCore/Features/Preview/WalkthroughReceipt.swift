@@ -66,8 +66,12 @@ extension IntentSnapshot {
             $0.scope == scope.digest && $0.owner == request.owner && $0.name == request.name && $0.key == key.rawValue
         }) else { throw WalkthroughReceiptError.invalidBinding }
         let row = records[index]
+        guard try row.storedRequest == request else { throw WalkthroughReceiptError.invalidBinding }
         guard row.receiptID == nil || row.receiptID == observation.receiptID.rawValue else { throw WalkthroughReceiptError.conflictingReceipt }
         if let saved = row.githubID, let incoming = observation.githubID, saved != incoming { throw WalkthroughReceiptError.conflictingGitHubID }
+        if let asserted = request.successor?.expectedGitHubID, let incoming = observation.githubID, asserted != incoming {
+            throw WalkthroughReceiptError.conflictingGitHubID
+        }
         var updated = row
         let incoming = observation.disposition.storedState
         if row.receiptID == nil {

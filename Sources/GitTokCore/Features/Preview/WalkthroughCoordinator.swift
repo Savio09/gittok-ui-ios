@@ -58,7 +58,7 @@ import Foundation
     }
     func matchesRoute(_ id: UUID, address: RepoAddress) -> Bool {
         guard let route = routes[id]?.route, let request = try? WalkthroughRequest(address) else { return false }
-        return route.request == request
+        return route.request.sameRoute(as: request)
     }
     private func canRequest(_ route: WalkthroughRoute) -> Bool {
         !closed && !blocked && !recovering && session?.eligible == true && session?.scope == route.scope && session?.isCurrent() == true
@@ -218,7 +218,7 @@ import Foundation
     }
     private func remember(_ saved: StoredWalkthroughIntent, operation: WalkthroughOperation) throws -> WalkthroughActionMemory {
         observe(saved.wallHighWater)
-        let action = WalkthroughActionIdentity(selection: operation.selection, key: saved.key)
+        let action = WalkthroughActionIdentity(selection: WalkthroughSelection(scope: saved.scope, request: saved.request), key: saved.key)
         let remaining = saved.replayUntil.subtractingReportingOverflow(max(saved.wallHighWater, try environment.wall()))
         // Charge selection/admission wait against the first conservative replay ceiling too.
         let started = operation.deadline - 180_000
@@ -317,17 +317,25 @@ import Foundation
                     saved = try await store.prepare(scope: selection.scope, request: selection.request)
                 }
             } catch { storageFailure(error); throw error }
-            consume(operation) // A completed admission remains acknowledged even after cancellation.
-            selectionAcknowledged?(selection)
+            if saved!.request.version == 1 {
+                consume(operation) // A completed v1 admission remains acknowledged even after cancellation.
+                selectionAcknowledged?(selection)
+            }
             let entry = try remember(saved!, operation: operation)
             try check(operation)
+            // Representation-only increment: no v2 submission or observation until the
+            // exact-action consent and versioned wire consumer are implemented together.
+            guard entry.saved.request.version == 1 else {
+                emit(.paused("This saved action requires a newer walkthrough consumer."), operation: operation); return
+            }
             if entry.receiptID == nil {
                 operation.posting = true
                 let status: WalkthroughSubmissionStatus
-                do { status = try await store.prepareSubmission(scope: selection.scope, request: selection.request, key: entry.saved.key) }
+                do { status = try await store.prepareSubmission(scope: selection.scope, request: entry.saved.request, key: entry.saved.key) }
                 catch { storageFailure(error); throw error }
                 switch status {
                 case .recorded(let record):
+                    guard record.scope == entry.saved.scope, record.request == entry.saved.request, record.key == entry.saved.key else { throw WalkthroughSubmissionError.invalidBinding }
                     observe(record.wallHighWater)
                     armWatchdog(operation, deadline: min(operation.deadline, entry.replayCeiling))
                 case .expired(let watermark), .clockRollback(let watermark):
@@ -354,7 +362,7 @@ import Foundation
             if let expectedReceipt {
                 getAttempts += 1 // Charge before APIClient can acquire a token, including failed attempts.
                 response = try await api.walkthrough(expectedReceipt)
-            } else { response = try await api.startWalkthrough(selection.request, actionKey: entry.saved.key) }
+            } else { response = try await api.startWalkthrough(entry.saved.request, actionKey: entry.saved.key) }
             while true {
                 guard try await capture(response, store: store, operation: operation, entry: entry) else { return }
                 try check(operation)
@@ -406,7 +414,7 @@ import Foundation
         entry.receiptID = fact.receiptID; entry.pending = fact
         if hadReplayWatchdog { armWatchdog(operation, deadline: operation.deadline) }
         let captured: WalkthroughReceiptStatus
-        do { captured = try await store.recordReceipt(scope: operation.selection.scope, request: operation.selection.request, key: entry.saved.key, observation: fact) }
+        do { captured = try await store.recordReceipt(scope: operation.selection.scope, request: entry.saved.request, key: entry.saved.key, observation: fact) }
         catch { captureFailure(error, entry: entry); throw error }
         switch captured {
         case .staleObservation:
@@ -441,7 +449,7 @@ import Foundation
         for (action, entry) in memory {
             guard !entry.quarantined, let fact = entry.pending else { continue }
             let status: WalkthroughReceiptStatus
-            do { status = try await reopened.recordReceipt(scope: action.selection.scope, request: action.selection.request, key: action.key, observation: fact) }
+            do { status = try await reopened.recordReceipt(scope: action.scope, request: action.request, key: action.key, observation: fact) }
             catch {
                 captureFailure(error, entry: entry)
                 if entry.quarantined { continue }

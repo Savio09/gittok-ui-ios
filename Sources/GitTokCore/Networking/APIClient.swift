@@ -83,6 +83,8 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
         try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("preview"))
     }
     func startWalkthrough(_ request: WalkthroughRequest, actionKey: WalkthroughActionKey) async throws -> WalkthroughReceiptResponse {
+        // Fail before authentication; a v2 stored action must never become the legacy `{}` body.
+        guard request.version == 1 else { throw WalkthroughIntentError.invalidIdentity }
         let endpoint = try requireProtectedEndpoint()
         let url = endpoint.baseURL.appendingPathComponent("v1/repos").appendingPathComponent(request.owner).appendingPathComponent(request.name).appendingPathComponent("walkthrough")
         var outgoing = URLRequest(url: url)

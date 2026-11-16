@@ -64,10 +64,17 @@ struct WalkthroughResolverEnvironment: Sendable {
 struct WalkthroughSelection: Hashable, Sendable {
     let scope: WalkthroughScope
     let request: WalkthroughRequest
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.scope == rhs.scope && lhs.request.sameRoute(as: rhs.request) }
+    func hash(into hasher: inout Hasher) { hasher.combine(scope); hasher.combine(request.owner); hasher.combine(request.name) }
 }
 struct WalkthroughActionIdentity: Hashable, Sendable {
-    let selection: WalkthroughSelection
+    let scope: WalkthroughScope
+    let request: WalkthroughRequest
     let key: WalkthroughActionKey
+    var selection: WalkthroughSelection { WalkthroughSelection(scope: scope, request: request) }
+    init(selection: WalkthroughSelection, key: WalkthroughActionKey) {
+        scope = selection.scope; request = selection.request; self.key = key
+    }
 }
 struct WalkthroughSourceIdentity: Equatable, Sendable {
     enum Relationship { case unconfirmed, same, mismatch }

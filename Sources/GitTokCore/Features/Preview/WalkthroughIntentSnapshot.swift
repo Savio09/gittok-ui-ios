@@ -9,10 +9,12 @@ struct IntentRecord: Codable, Sendable {
     var phase = WalkthroughActionPhase.prepared
     var receiptID: String?, state: WalkthroughActionState?, reasonCode: String?, serverRetryUntil: Int64?, githubID: UInt64?
     var current = true
+    var predecessorKey: String?, predecessorReceiptID: String?, expectedGitHubID: UInt64?
 
     enum CodingKeys: String, CodingKey {
         case scope, key, owner, name, requestVersion, sequence, createdAt, replayUntil, phase
         case receiptID, state, reasonCode, serverRetryUntil, githubID, current
+        case predecessorKey, predecessorReceiptID, expectedGitHubID
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -25,15 +27,38 @@ struct IntentRecord: Codable, Sendable {
         try c.encode(receiptID, forKey: .receiptID); try c.encode(state, forKey: .state)
         try c.encode(reasonCode, forKey: .reasonCode); try c.encode(serverRetryUntil, forKey: .serverRetryUntil)
         try c.encode(githubID, forKey: .githubID)
+        if requestVersion == 2 {
+            try c.encode(predecessorKey, forKey: .predecessorKey)
+            try c.encode(predecessorReceiptID, forKey: .predecessorReceiptID)
+            try c.encode(expectedGitHubID, forKey: .expectedGitHubID)
+        }
+    }
+    var storedRequest: WalkthroughRequest {
+        get throws {
+            let address = try RepoAddress(owner + "/" + name)
+            switch requestVersion {
+            case 1:
+                guard predecessorKey == nil, predecessorReceiptID == nil, expectedGitHubID == nil else { throw WalkthroughIntentError.invalidSnapshot }
+                return try WalkthroughRequest(address)
+            case 2:
+                guard let predecessorKey, let predecessorReceiptID, let expectedGitHubID else { throw WalkthroughIntentError.invalidSnapshot }
+                _ = try WalkthroughActionKey(predecessorKey)
+                return try WalkthroughRequest(address, successor: WalkthroughSuccessorRequest(predecessorReceiptID: predecessorReceiptID, expectedGitHubID: expectedGitHubID))
+            default: throw WalkthroughIntentError.invalidSnapshot
+            }
+        }
     }
     func validate(snapshotSequence: UInt64, wallHighWater: Int64) throws {
-        let request = try WalkthroughRequest(RepoAddress(owner + "/" + name))
+        let request = try storedRequest
         _ = try WalkthroughActionKey(key)
         let (ceiling, overflow) = createdAt.addingReportingOverflow(IntentSnapshot.replayWindowMilliseconds)
         guard IntentEncoding.isDigest(scope), request.owner == owner, request.name == name,
-              requestVersion == 1, sequence > 0, sequence <= snapshotSequence,
+              sequence > 0, sequence <= snapshotSequence,
               !overflow, replayUntil <= ceiling, createdAt <= wallHighWater,
               githubID == nil || (githubID! > 0 && githubID! <= UInt64(Int64.max)) else { throw WalkthroughIntentError.invalidSnapshot }
+        if let asserted = request.successor?.expectedGitHubID, let githubID {
+            guard receiptID != nil, githubID == asserted else { throw WalkthroughIntentError.invalidSnapshot }
+        }
         if let receiptID { _ = try WalkthroughReceiptID(receiptID) }
         if let reasonCode { _ = try WalkthroughReason(reasonCode) }
         if let serverRetryUntil, replayUntil > serverRetryUntil { throw WalkthroughIntentError.invalidSnapshot }
@@ -64,6 +89,7 @@ struct IntentSnapshot: Codable, Sendable {
     func preparing(scope: WalkthroughScope, request: WalkthroughRequest, key: WalkthroughActionKey, now: Int64) throws -> Self {
         try validate()
         if records.contains(where: { $0.scope == scope.digest && $0.owner == request.owner && $0.name == request.name && $0.current }) { return self }
+        guard request.version == 1 else { throw WalkthroughIntentError.invalidIdentity }
         guard records.count < IntentSnapshotCodec.maximumRecords else { throw WalkthroughIntentError.capacity }
         guard now >= wallHighWater else { throw WalkthroughIntentError.invalidSnapshot }
         let (next, sequenceOverflow) = sequence.addingReportingOverflow(1)
@@ -88,6 +114,19 @@ struct IntentSnapshot: Codable, Sendable {
             if row.current, !currentSelections.insert(row.selectionID).inserted { throw WalkthroughIntentError.invalidSnapshot }
         }
         guard selections == currentSelections else { throw WalkthroughIntentError.invalidSnapshot }
+        var parents = Set<String>(), predecessorReceipts = Set<String>()
+        for child in records where child.requestVersion == 2 {
+            guard let parent = records.first(where: { $0.key == child.predecessorKey }),
+                  parent.selectionID == child.selectionID, parent.receiptID == child.predecessorReceiptID,
+                  parent.sequence < child.sequence, !parent.current, parent.phase == .terminal, parent.state != .unknown,
+                  parents.insert(parent.key).inserted,
+                  predecessorReceipts.insert(parent.scope + "/" + child.predecessorReceiptID!).inserted else { throw WalkthroughIntentError.invalidSnapshot }
+        }
+        // Edges strictly increase sequence and cannot fork. Requiring every historical
+        // v2 row to have a child therefore makes each introduced chain end at its current tip.
+        guard records.allSatisfy({ $0.requestVersion != 2 || $0.current || parents.contains($0.key) }) else {
+            throw WalkthroughIntentError.invalidSnapshot
+        }
     }
 }
 
@@ -121,7 +160,7 @@ enum IntentSnapshotCodec {
         return try IntentEncoding.encode(body)
     }
 
-    /// Encodes the same 15-member row with conservative independent future maxima.
+    /// Encodes each versioned row with conservative independent future maxima.
     /// The phase/receipt combination is deliberately a size witness, not a valid state.
     static func reservation(for value: IntentSnapshot) throws -> Reservation {
         guard value.records.count <= maximumRecords else { throw WalkthroughIntentError.capacity }
@@ -133,6 +172,11 @@ enum IntentSnapshotCodec {
             result.phase = .possiblySubmitted; result.receiptID = String(repeating: "R", count: 200)
             result.state = WalkthroughActionState.allCases.max { $0.rawValue.utf8.count < $1.rawValue.utf8.count }; result.reasonCode = String(repeating: "\u{0000}", count: 128)
             result.serverRetryUntil = .min; result.githubID = .max; result.current = false
+            if result.requestVersion == 2 {
+                result.predecessorKey = String(repeating: "K", count: 128)
+                result.predecessorReceiptID = String(repeating: "a", count: 32)
+                result.expectedGitHubID = .max
+            }
             return result
         }
         let sizes = try future.records.map { try IntentEncoding.encode($0).count }
