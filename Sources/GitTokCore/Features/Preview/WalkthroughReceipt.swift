@@ -51,12 +51,16 @@ struct WalkthroughReceiptObservation: Sendable {
 }
 /// Storage acknowledgement only. Unknown/transient observations still require withholding presentation.
 enum WalkthroughReceiptStatus: Sendable {
+    case recorded(CapturedWalkthroughReceipt)
+    case staleObservation
+}
+enum IntentReceiptStatus: Sendable {
     case recorded(StoredWalkthroughIntent)
     case staleObservation
 }
 struct IntentReceiptTransition {
     let candidate: IntentSnapshot?
-    let status: WalkthroughReceiptStatus
+    let status: IntentReceiptStatus
 }
 extension IntentSnapshot {
     func recordingReceipt(scope: WalkthroughScope, request: WalkthroughRequest, key: WalkthroughActionKey,
@@ -110,7 +114,7 @@ extension IntentSnapshot {
             }
         }
         let observed = max(wallHighWater, now)
-        let status = WalkthroughReceiptStatus.recorded(try StoredWalkthroughIntent(row: updated, scope: scope, request: request, wallHighWater: observed))
+        let status = IntentReceiptStatus.recorded(try StoredWalkthroughIntent(row: updated, scope: scope, request: request, wallHighWater: observed))
         let rowChanged = try IntentEncoding.encode(row) != IntentEncoding.encode(updated)
         guard rowChanged || observed != wallHighWater else { return IntentReceiptTransition(candidate: nil, status: status) }
         let (next, overflow) = sequence.addingReportingOverflow(1)

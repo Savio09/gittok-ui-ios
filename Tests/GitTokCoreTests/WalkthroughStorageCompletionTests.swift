@@ -110,11 +110,13 @@ import XCTest
         XCTAssertEqual(admitted.replayUntil, 100 + IntentSnapshot.replayWindowMilliseconds); XCTAssertEqual(admitted.wallHighWater, 100)
         let unknown = try await actor.recordReceipt(scope: scope, request: request, key: key,
             observation: WalkthroughReceiptObservation(identityOnly: id, origin: .postResponse))
-        guard case let .recorded(quarantine) = unknown else { return XCTFail("missing acknowledgement") }
+        guard case let .recorded(quarantineAck) = unknown else { return XCTFail("missing acknowledgement") }
+        let quarantine = quarantineAck.captured
         XCTAssertEqual(quarantine.state, .unknown); XCTAssertEqual(quarantine.phase, .terminal)
         let ready = try await actor.recordReceipt(scope: scope, request: request, key: key,
             observation: WalkthroughReceiptObservation(receiptID: id, origin: .receiptGET, disposition: .ready, retryUntil: 150, githubID: 42))
-        guard case let .recorded(saved) = ready else { return XCTFail("missing acknowledgement") }
+        guard case let .recorded(savedAck) = ready else { return XCTFail("missing acknowledgement") }
+        let saved = savedAck.captured
         XCTAssertEqual(saved.state, .ready); XCTAssertEqual(saved.githubID, 42); XCTAssertEqual(saved.replayUntil, 150)
         try await actor.close()
         let reopened = try await WalkthroughActions.openExisting(at: location, clock: { 99 })

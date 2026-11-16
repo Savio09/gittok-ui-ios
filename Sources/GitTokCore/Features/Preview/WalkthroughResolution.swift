@@ -56,6 +56,8 @@ struct WalkthroughResolverEnvironment: Sendable {
     var makeKey: WalkthroughActions.KeyFactory = { try WalkthroughActionKey(UUID().uuidString) }
     var beforeFileOperation: WalkthroughActions.FileOperationHook = { _ in }
     var urlSession: URLSession?
+    var afterSubscriptionSelectionRead: @Sendable () async -> Void = {}
+    var afterSelectionRead: @Sendable (AcknowledgedWalkthroughSelection?) async -> Void = { _ in }
     var beforeReopenStore: @Sendable () async -> Void = {}
     var afterDispatchGate: @Sendable () async throws -> Void = {}
     var afterReceiptEOF: @Sendable () -> Void = {}
@@ -115,6 +117,7 @@ struct WalkthroughSourceIdentity: Equatable, Sendable {
 }
 @MainActor final class WalkthroughActionMemory {
     var saved: StoredWalkthroughIntent
+    var snapshotSequence: UInt64 = 0
     var receiptID: WalkthroughReceiptID?
     var pending: WalkthroughReceiptObservation?
     var quarantined = false

@@ -75,9 +75,18 @@ import Observation
         self.configuration = configuration; environment = .init()
         status = configuration.endpoint == nil ? .disabled : .idle
     }
-    init(configuration: Configuration, location: IntentStoreLocation, environment: WalkthroughResolverEnvironment) {
+    init(configuration: Configuration, location: IntentStoreLocation, environment: WalkthroughResolverEnvironment,
+         coordinator: WalkthroughCoordinator? = nil) {
         self.configuration = configuration; self.location = location; self.environment = environment
         status = configuration.endpoint == nil ? .disabled : .idle
+        if let coordinator, configuration.endpoint != nil {
+            self.coordinator = coordinator; status = .ready; connect(coordinator)
+        }
+    }
+    private func connect(_ coordinator: WalkthroughCoordinator) {
+        coordinator.receiptUnavailable = { [weak self] withdrawal, session in self?.withdraw(withdrawal, observed: session) }
+        coordinator.selectionAcknowledged = { [weak self] selection in self?.selected(selection) }
+        coordinator.selectionObserved = { [weak self] selection, session in self?.observeSelection(selection, observed: session) }
     }
     private var isClosing: Bool { closing != nil || status == .closing }
     private var eligible: Bool { session?.eligible == true && session?.isCurrent() == true && !isClosing }
@@ -134,8 +143,7 @@ import Observation
                 throw Failure.closed
             }
             coordinator = acquired
-            acquired.receiptUnavailable = { [weak self] withdrawal, session in self?.withdraw(withdrawal, observed: session) }
-            acquired.selectionAcknowledged = { [weak self] selection in self?.selected(selection) }
+            connect(acquired)
             acquired.installSession(session)
             for id in routes.keys { handOff(id) }
             underlyingFailure = nil; status = .ready
@@ -326,6 +334,21 @@ import Observation
         guard preferences === value else { return }
         preferences = nil
         suspendConsumers()
+    }
+    private func observeSelection(_ selection: WalkthroughSelectedIdentity, observed: WalkthroughResolverSession) {
+        func current() -> Bool {
+            !isClosing && session?.epoch == observed.epoch && session?.sessionID == observed.sessionID
+                && session?.scope == observed.scope && session?.owner == observed.owner
+                && session?.eligible == true && observed.isCurrent() && !recoveryDisarmed
+        }
+        pruneRegistrations()
+        for (id, registration) in Array(registrations) {
+            guard current() else { return }
+            guard let store = registration.store, let entry = routes[registration.routeID],
+                  entry.captured.selection == selection.action.selection, store.matchesWalkthroughAddress(entry.route.address),
+                  preferences?.owner == observed.owner, registrations[id]?.store === store else { continue }
+            store.observeRetainedSelection(selection)
+        }
     }
     private func withdraw(_ withdrawal: WalkthroughWithdrawal, observed: WalkthroughResolverSession) {
         func current() -> Bool {

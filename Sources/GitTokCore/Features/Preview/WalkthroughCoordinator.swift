@@ -7,11 +7,13 @@ import Foundation
         let routeID: UUID
         var source: WalkthroughSourceIdentity?
         var requested = false
+        var selectionReadPending = false
         var selected: WalkthroughActionIdentity?
         var identityMismatch = false
         let receive: @MainActor (WalkthroughUpdate) -> Void
     }
     var receiptUnavailable: (@MainActor (WalkthroughWithdrawal, WalkthroughResolverSession) -> Void)?
+    var selectionObserved: (@MainActor (WalkthroughSelectedIdentity, WalkthroughResolverSession) -> Void)?
     var selectionAcknowledged: (@MainActor (WalkthroughSelection) -> Void)?
     private let location: IntentStoreLocation
     private let environment: WalkthroughResolverEnvironment
@@ -21,6 +23,10 @@ import Foundation
     private var subscriptions: [UUID: Subscription] = [:]
     private var operations: [WalkthroughSelection: WalkthroughOperation] = [:]
     private var memory: [WalkthroughActionIdentity: WalkthroughActionMemory] = [:]
+    private var currentSelections: [WalkthroughSelection: WalkthroughSelectionStamp] = [:]
+    private var observedStoreID: String?
+    private struct SelectionRead { let id: UUID; let task: Task<Void, Never> }
+    private var selectionReads: [WalkthroughSelection: SelectionRead] = [:]
     private var highWater: Int64 = .min
     private var blocked = false
     private var closed = false
@@ -28,7 +34,7 @@ import Foundation
     private var recoveryTask: Task<Void, Error>?
     private var closingTask: Task<Void, Error>?
 
-    private init(location: IntentStoreLocation, environment: WalkthroughResolverEnvironment, store: WalkthroughActions) {
+    init(location: IntentStoreLocation, environment: WalkthroughResolverEnvironment, store: WalkthroughActions) {
         self.location = location; self.environment = environment; self.store = store
     }
     static func initializeEmpty(at location: IntentStoreLocation, environment: WalkthroughResolverEnvironment = .init()) async throws -> WalkthroughCoordinator {
@@ -44,7 +50,8 @@ import Foundation
         if session?.epoch == newSession?.epoch, session?.eligible == newSession?.eligible,
            session?.scope == newSession?.scope, session?.sessionID == newSession?.sessionID { return }
         for operation in operations.values { retire(operation) }
-        for id in subscriptions.keys { subscriptions[id]?.requested = false }
+        for read in selectionReads.values { read.task.cancel() }
+        for id in subscriptions.keys { subscriptions[id]?.requested = false; subscriptions[id]?.selectionReadPending = false }
         session = newSession
         if let newSession {
             for id in routes.keys where routes[id]?.route.scope != newSession.scope { routes[id]?.command = nil }
@@ -68,16 +75,53 @@ import Foundation
         guard !closed, let route = routes[routeID]?.route else { receive(.sourceOnly); return id }
         let identity = source.flatMap { try? WalkthroughSourceIdentity($0, request: route.request) }
         subscriptions[id] = Subscription(routeID: routeID, source: identity, requested: canRequest(route), receive: receive)
-        // An existing worker may be physically held after acknowledging the
-        // exact current action. A new consumer can use that local fact now.
-        if let operation = operations[route.selection], let action = operation.action,
-           session?.epoch == operation.session.epoch, session?.scope == operation.selection.scope,
-           session?.sessionID == operation.session.sessionID, operation.session.isCurrent(), canRequest(route) {
-            subscriptions[id]?.selected = action
-            projectIdentity(id)
+        if operations[route.selection] != nil {
+            subscriptions[id]?.selectionReadPending = true
+            refreshSelection(route.selection)
+            return id
         }
         kick(route.selection)
         return id
+    }
+    /// A subscription can discover the current row while an older worker still owns its physical slot.
+    private func refreshSelection(_ selection: WalkthroughSelection) {
+        guard selectionReads[selection] == nil, let store, let context = session,
+              context.scope == selection.scope, context.eligible, context.isCurrent(), !closed, !blocked, !recovering else { return }
+        let id = UUID(), started = environment.monotonic()
+        let task = Task {
+            let cohort = self.selectionCohort(selection)
+            defer {
+                if self.selectionReads[selection]?.id == id {
+                    self.selectionReads.removeValue(forKey: selection)
+                    if self.subscriptions.values.contains(where: { $0.selectionReadPending && self.routes[$0.routeID]?.route.selection == selection }) {
+                        self.refreshSelection(selection)
+                    }
+                }
+            }
+            do {
+                let acknowledged = try await store.readSelection(scope: selection.scope, request: selection.request)
+                await self.environment.afterSelectionRead(acknowledged)
+                await self.environment.afterSubscriptionSelectionRead()
+                try Task.checkCancellation()
+                guard self.store === store, !self.closed, !self.blocked, !self.recovering,
+                      self.session?.epoch == context.epoch, self.session?.scope == context.scope,
+                      self.session?.sessionID == context.sessionID, self.session?.eligible == true, context.isCurrent(),
+                      self.subscriptions.values.contains(where: { self.routes[$0.routeID]?.route.selection == selection }) else { return }
+                if let acknowledged { _ = try self.acceptSelection(acknowledged, context: context, started: started, cohort: cohort) }
+                else { for id in cohort { self.subscriptions[id]?.selectionReadPending = false } }
+                self.kick(selection)
+            } catch {
+                if !(error is CancellationError) {
+                    if !Task.isCancelled {
+                        // This cohort's read completed with a refusal. Only a later
+                        // subscriber or explicit new observation may request another.
+                        for id in cohort { self.subscriptions[id]?.selectionReadPending = false }
+                    }
+                    self.storageFailure(error)
+                }
+            }
+        }
+        selectionReads[selection] = SelectionRead(id: id, task: task)
     }
     func updateSource(subscriptionID: UUID, source: RepoPreview) {
         updateSourceLocally(subscriptionID: subscriptionID, source: source)
@@ -107,6 +151,7 @@ import Foundation
         guard let sub = subscriptions[id], let route = routes[sub.routeID]?.route,
               canRequest(route), let observedSession = session, let source = sub.source, let selected = sub.selected,
               selected.selection == route.selection, let entry = memory[selected] else { return false }
+        guard currentSelections[route.selection]?.action == selected else { return false }
         let mismatch = source.relationship(to: entry.saved.githubID) == .mismatch
         let wasMismatch = sub.identityMismatch
         subscriptions[id]?.identityMismatch = mismatch
@@ -128,7 +173,8 @@ import Foundation
     }
     func dismissRoute(_ id: UUID) {
         for token in subscriptions.filter({ $0.value.routeID == id }).keys { unsubscribe(token) }
-        routes.removeValue(forKey: id)
+        let selection = routes.removeValue(forKey: id)?.route.selection
+        if let selection, !routes.values.contains(where: { $0.route.selection == selection }) { selectionReads[selection]?.task.cancel() }
     }
     private func participants(_ operation: WalkthroughOperation) -> [UUID] {
         subscriptions.compactMap { id, sub in
@@ -139,7 +185,7 @@ import Foundation
     }
     private func kick(_ selection: WalkthroughSelection) {
         guard !closed, !blocked, !recovering, let session, session.eligible, session.scope == selection.scope, session.isCurrent() else { return }
-        let eligible = subscriptions.filter { _, sub in routes[sub.routeID]?.route.selection == selection && sub.source != nil && !sub.identityMismatch }
+        let eligible = subscriptions.filter { _, sub in routes[sub.routeID]?.route.selection == selection && sub.source != nil && !sub.identityMismatch && !sub.selectionReadPending }
         guard let first = eligible.first(where: { $0.value.requested }), let source = first.value.source else { return }
         if let operation = operations[selection] {
             if !operation.retiring {
@@ -190,6 +236,7 @@ import Foundation
               session?.eligible == true, !participants(operation).isEmpty,
               environment.monotonic() < operation.deadline else { throw CancellationError() }
         if let action = operation.action, let entry = memory[action] {
+            guard currentSelections[operation.selection]?.action == action else { throw CancellationError() }
             guard !entry.quarantined, entry.pending == nil, operation.source.matches(entry.saved) else { throw WalkthroughReceiptWireFailure.binding }
             if operation.posting {
                 let now = try environment.wall()
@@ -216,12 +263,11 @@ import Foundation
             }
         }
     }
-    private func remember(_ saved: StoredWalkthroughIntent, operation: WalkthroughOperation) throws -> WalkthroughActionMemory {
+    private func rememberFact(_ saved: StoredWalkthroughIntent, sequence: UInt64, started: Int64) throws -> WalkthroughActionMemory {
         observe(saved.wallHighWater)
         let action = WalkthroughActionIdentity(selection: WalkthroughSelection(scope: saved.scope, request: saved.request), key: saved.key)
+        if let entry = memory[action], entry.snapshotSequence > sequence { return entry }
         let remaining = saved.replayUntil.subtractingReportingOverflow(max(saved.wallHighWater, try environment.wall()))
-        // Charge selection/admission wait against the first conservative replay ceiling too.
-        let started = operation.deadline - 180_000
         let ceiling = started.addingReportingOverflow(max(0, remaining.partialValue))
         guard !remaining.overflow, !ceiling.overflow else { throw WalkthroughIntentError.arithmeticOverflow }
         if let entry = memory[action] {
@@ -232,19 +278,51 @@ import Foundation
             guard memory.count < IntentSnapshotCodec.maximumRecords else { throw WalkthroughIntentError.capacity }
             memory[action] = WalkthroughActionMemory(saved: saved, ceiling: ceiling.partialValue)
         }
-        operation.action = action
-        // A late acknowledged selection can explain a changed source locally;
-        // it cannot make a retiring worker publish ready/pending content.
-        for id in Array(subscriptions.keys) {
-            // Any earlier recipient can synchronously replace the session.
-            guard session?.epoch == operation.session.epoch, session?.scope == operation.selection.scope,
-                  session?.sessionID == operation.session.sessionID, operation.session.isCurrent() else { break }
-            guard let sub = subscriptions[id], let route = routes[sub.routeID]?.route,
-                  route.selection == operation.selection, canRequest(route) else { continue }
-            subscriptions[id]?.selected = action
-            projectIdentity(id)
-        }
+        memory[action]!.snapshotSequence = sequence
         return memory[action]!
+    }
+    private func selectionCohort(_ selection: WalkthroughSelection) -> Set<UUID> {
+        Set(subscriptions.keys.filter { routes[subscriptions[$0]!.routeID]?.route.selection == selection })
+    }
+    @discardableResult private func acceptSelection(_ acknowledged: AcknowledgedWalkthroughSelection,
+                                                   context: WalkthroughResolverSession, started: Int64, cohort: Set<UUID>) throws -> Bool {
+        let stamp = acknowledged.selection, selection = stamp.action.selection
+        guard observedStoreID == nil || observedStoreID == stamp.storeID else { throw IntentFileStoreError.inconsistent }
+        if let previous = currentSelections[selection] {
+            guard stamp.creationRevision >= previous.creationRevision else { return false }
+            guard stamp.creationRevision != previous.creationRevision || stamp.action == previous.action else { throw IntentFileStoreError.inconsistent }
+        }
+        let entry = try rememberFact(acknowledged.saved, sequence: acknowledged.snapshotSequence, started: started)
+        let replacing = currentSelections[selection].map { $0.action != stamp.action } ?? false
+        observedStoreID = stamp.storeID; currentSelections[selection] = stamp
+        if replacing {
+            if let operation = operations[selection], operation.action != stamp.action {
+                retire(operation); operation.subscribers.removeAll()
+            }
+            for id in subscriptions.keys where routes[subscriptions[id]!.routeID]?.route.selection == selection { subscriptions[id]?.requested = false }
+        }
+        func live() -> Bool {
+            !closed && !blocked && !recovering && session?.epoch == context.epoch && session?.scope == context.scope
+                && session?.sessionID == context.sessionID && session?.eligible == true && context.isCurrent() && currentSelections[selection] == stamp
+        }
+        guard live() else { return true }
+        // Only recipients covered by this read may share its acknowledgment or worker.
+        for id in cohort {
+            guard let sub = subscriptions[id], let route = routes[sub.routeID]?.route,
+                  route.selection == selection, canRequest(route) else { continue }
+            subscriptions[id]?.selected = stamp.action; subscriptions[id]?.selectionReadPending = false
+            if sub.requested, let operation = operations[selection], operation.action == stamp.action,
+               !operation.retiring, operation.source == sub.source, operation.session.epoch == context.epoch {
+                operation.subscribers.insert(id); subscriptions[id]?.requested = false
+            }
+        }
+        let identity = WalkthroughSelectedIdentity(action: stamp.action, githubID: entry.saved.githubID)
+        selectionObserved?(identity, context)
+        for id in cohort {
+            guard live() else { break }
+            if subscriptions[id]?.selected == stamp.action { projectIdentity(id) }
+        }
+        return true
     }
     private func consume(_ operation: WalkthroughOperation) {
         for command in operation.commands {
@@ -264,6 +342,9 @@ import Foundation
             guard let sub = subscriptions[id], sub.source == operation.source,
                   routes[sub.routeID]?.route.selection == operation.selection else { continue }
             if sub.identityMismatch { continue }
+            if let action = operation.action {
+                guard currentSelections[operation.selection]?.action == action, sub.selected == action else { continue }
+            } else if sub.selected != nil { continue }
             switch update {
             case .ready, .pending, .unavailable:
                 guard operation.session.isCurrent() else { retire(operation); return }
@@ -284,6 +365,7 @@ import Foundation
     private func blockStorage() {
         blocked = true
         for operation in operations.values { retire(operation) }
+        for read in selectionReads.values { read.task.cancel() }
     }
     private func storageFailure(_ error: Error) {
         if error is CancellationError || error is WalkthroughSubmissionError || error is WalkthroughReceiptError || isIntentRefusal(error) { return }
@@ -305,23 +387,29 @@ import Foundation
             try check(operation)
             guard let store else { throw IntentFileStoreError.closed }
             let selection = operation.selection
-            var saved: StoredWalkthroughIntent?
+            var acknowledged: AcknowledgedWalkthroughSelection?
+            var cohort = selectionCohort(selection) // Capture before the actual actor read starts.
             do {
-                saved = try await store.readCurrent(scope: selection.scope, request: selection.request)
-                if saved == nil {
+                acknowledged = try await store.readSelection(scope: selection.scope, request: selection.request)
+                await environment.afterSelectionRead(acknowledged)
+                if acknowledged == nil {
                     try check(operation)
                     guard operation.commands.contains(where: { routes[$0.route.id]?.command?.id == $0.id }) else {
                         emit(.sourceOnly, operation: operation); return
                     }
                     guard memory.count < IntentSnapshotCodec.maximumRecords else { throw WalkthroughIntentError.capacity }
-                    saved = try await store.prepare(scope: selection.scope, request: selection.request)
+                    cohort = selectionCohort(selection)
+                    acknowledged = try await store.prepareSelection(scope: selection.scope, request: selection.request)
                 }
             } catch { storageFailure(error); throw error }
-            if saved!.request.version == 1 {
+            let saved = acknowledged!.saved
+            operation.action = acknowledged!.selection.action
+            guard try acceptSelection(acknowledged!, context: operation.session, started: operation.deadline - 180_000, cohort: cohort) else { throw CancellationError() }
+            if saved.request.version == 1 {
                 consume(operation) // A completed v1 admission remains acknowledged even after cancellation.
                 selectionAcknowledged?(selection)
             }
-            let entry = try remember(saved!, operation: operation)
+            let entry = memory[acknowledged!.selection.action]!
             try check(operation)
             // Representation-only increment: no v2 submission or observation until the
             // exact-action consent and versioned wire consumer are implemented together.
@@ -379,7 +467,6 @@ import Foundation
                    let action = operation.action, observation.receiptID == entry.receiptID {
                     let withdrawal = WalkthroughWithdrawal(action: action, receiptID: observation.receiptID,
                         githubID: entry.saved.githubID ?? observation.githubID, owner: operation.session.owner)
-                    receiptUnavailable?(withdrawal, operation.session)
                     emit(.unavailable(withdrawal), operation: operation)
                     return
                 }
@@ -422,7 +509,16 @@ import Foundation
             emit(.paused("The saved receipt needs a fresh observation."), operation: operation); return false
         case .recorded(let acknowledged):
             entry.pending = nil
-            _ = try remember(acknowledged, operation: operation)
+            _ = try rememberFact(acknowledged.captured, sequence: acknowledged.snapshotSequence, started: operation.deadline - 180_000)
+            if fact.disposition == .concreteUnavailable, fact.receiptID == entry.receiptID, let action = operation.action {
+                receiptUnavailable?(WalkthroughWithdrawal(action: action, receiptID: fact.receiptID,
+                    githubID: entry.saved.githubID ?? fact.githubID, owner: operation.session.owner), operation.session)
+            }
+            guard acknowledged.currentTip.action == operation.action,
+                  currentSelections[operation.selection] == acknowledged.currentTip else {
+                retire(operation); operation.subscribers.removeAll(); return false
+            }
+            for id in Array(subscriptions.keys) where subscriptions[id]?.selected == operation.action { projectIdentity(id) }
             return true
         }
     }
@@ -437,7 +533,8 @@ import Foundation
     }
     private func performReopen() async throws {
         for operation in operations.values { retire(operation) }
-        let tasks = operations.values.compactMap(\.task)
+        for read in selectionReads.values { read.task.cancel() }
+        let tasks = operations.values.compactMap(\.task) + selectionReads.values.map(\.task)
         for task in tasks { await task.value }
         let previous = store; store = nil
         try await previous?.close()
@@ -446,6 +543,16 @@ import Foundation
         let reopened = try await WalkthroughActions.openExisting(at: location, clock: environment.wall, makeKey: environment.makeKey, beforeFileOperation: environment.beforeFileOperation)
         if closed { try await reopened.close(); throw IntentFileStoreError.closed }
         store = reopened
+        // Confirm continuity before replaying any retained historical fact into the reopened store.
+        for (selection, held) in currentSelections {
+            guard let current = try await reopened.readSelection(scope: selection.scope, request: selection.request),
+                  current.selection.storeID == held.storeID,
+                  current.selection.creationRevision >= held.creationRevision,
+                  current.selection.creationRevision != held.creationRevision || current.selection.action == held.action else {
+                throw IntentFileStoreError.inconsistent
+            }
+            guard !closed else { throw IntentFileStoreError.closed }
+        }
         for (action, entry) in memory {
             guard !entry.quarantined, let fact = entry.pending else { continue }
             let status: WalkthroughReceiptStatus
@@ -456,23 +563,26 @@ import Foundation
                 throw error
             }
             switch status {
-            case .recorded(let saved): entry.saved = saved; observe(saved.wallHighWater)
+            case .recorded(let acknowledgment):
+                entry.saved = acknowledgment.captured; entry.snapshotSequence = acknowledgment.snapshotSequence
+                observe(acknowledgment.captured.wallHighWater)
             case .staleObservation: break
             }
             entry.pending = nil
         }
         guard !closed else { throw IntentFileStoreError.closed }
-        for id in subscriptions.keys { subscriptions[id]?.requested = false }
+        for id in subscriptions.keys { subscriptions[id]?.requested = false; subscriptions[id]?.selectionReadPending = false }
         blocked = false // Explicit resume is still required; reopening never dispatches.
     }
     func close() async throws {
         if let closingTask { return try await closingTask.value }
         closed = true; blocked = true
         for operation in operations.values { retire(operation) }
+        for read in selectionReads.values { read.task.cancel() }
         let pendingRecovery = recoveryTask
         let task = Task {
             let recoveryResult = await pendingRecovery?.result
-            let tasks = self.operations.values.compactMap(\.task)
+            let tasks = self.operations.values.compactMap(\.task) + self.selectionReads.values.map(\.task)
             for task in tasks { await task.value }
             let previous = self.store; self.store = nil
             try await previous?.close()

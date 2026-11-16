@@ -42,15 +42,20 @@ actor WalkthroughActions {
                                : IntentFileStore.openExisting(at: location, hooks: hooks)
     }
     func readCurrent(scope: WalkthroughScope, request: WalkthroughRequest) throws -> StoredWalkthroughIntent? {
+        try readSelection(scope: scope, request: request)?.saved
+    }
+    func readSelection(scope: WalkthroughScope, request: WalkthroughRequest) throws -> AcknowledgedWalkthroughSelection? {
         try Task.checkCancellation()
-        return try requireStore().readCurrent(scope: scope, request: request)
+        return try requireStore().readSelection(scope: scope, request: request)
     }
     func prepare(scope: WalkthroughScope, request: WalkthroughRequest) throws -> StoredWalkthroughIntent {
+        try prepareSelection(scope: scope, request: request).saved
+    }
+    func prepareSelection(scope: WalkthroughScope, request: WalkthroughRequest) throws -> AcknowledgedWalkthroughSelection {
         try Task.checkCancellation()
         let store = try requireStore()
-        if let selected = try store.readCurrent(scope: scope, request: request) { return selected }
-        // No suspension between selection and commit; the next caller sees this outcome.
-        return try store.prepare(scope: scope, request: request, now: clock(), makeKey: makeKey)
+        if let selected = try store.readSelection(scope: scope, request: request) { return selected }
+        return try store.prepareSelection(scope: scope, request: request, now: clock(), makeKey: makeKey)
     }
     func prepareSubmission(scope: WalkthroughScope, request: WalkthroughRequest,
                            key: WalkthroughActionKey) throws -> WalkthroughSubmissionStatus {

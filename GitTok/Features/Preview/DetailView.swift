@@ -116,6 +116,9 @@ struct DetailView: View {
             .onChange(of: store.withdrawnWalkthroughPresentationToken, initial: true) { _, token in
                 if let token, evidence?.paidPresentationToken == token { evidence = nil }
             }
+            .onChange(of: store.replacedWalkthroughPresentationToken, initial: true) { _, token in
+                if let token, evidence?.paidPresentationToken == token { evidence = nil }
+            }
             .onChange(of: store.evidenceGeneration, initial: true) { _, _ in
                 // Inspect the current copy: a delayed denial notification cannot dismiss recovered evidence.
                 if let admission = evidence?.sourceAdmission, !store.isEvidenceCurrent(admission) { evidence = nil }

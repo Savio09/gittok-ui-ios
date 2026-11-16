@@ -73,6 +73,28 @@ struct WalkthroughSelectionStamp: Equatable, Sendable {
         action = try WalkthroughActionIdentity(selection: WalkthroughSelection(scope: scope, request: row.storedRequest), key: WalkthroughActionKey(row.key))
     }
 }
+struct AcknowledgedWalkthroughSelection: Sendable {
+    let saved: StoredWalkthroughIntent
+    let selection: WalkthroughSelectionStamp
+    let snapshotSequence: UInt64
+    fileprivate init(snapshot: IntentSnapshot, row: IntentRecord, scope: WalkthroughScope) throws {
+        snapshotSequence = snapshot.sequence
+        saved = try StoredWalkthroughIntent(row: row, scope: scope, request: row.storedRequest, wallHighWater: snapshot.wallHighWater)
+        selection = try WalkthroughSelectionStamp(snapshot: snapshot, row: row, scope: scope)
+    }
+}
+struct CapturedWalkthroughReceipt: Sendable {
+    let snapshotSequence: UInt64
+    let captured: StoredWalkthroughIntent
+    let currentTip: WalkthroughSelectionStamp
+    fileprivate init(snapshot: IntentSnapshot, captured: StoredWalkthroughIntent) throws {
+        self.captured = captured; snapshotSequence = snapshot.sequence
+        guard let tip = snapshot.records.first(where: { $0.current && $0.scope == captured.scope.digest && $0.owner == captured.request.owner && $0.name == captured.request.name }) else {
+            throw WalkthroughReceiptError.invalidBinding
+        }
+        currentTip = try WalkthroughSelectionStamp(snapshot: snapshot, row: tip, scope: captured.scope)
+    }
+}
 struct AcknowledgedWalkthroughAdvice: Sendable {
     let advice: VerifiedWalkthroughAdvice
     let captured: StoredWalkthroughIntent
@@ -153,17 +175,20 @@ final class IntentFileStore {
     }
     func prepare(scope: WalkthroughScope, request: WalkthroughRequest, now: Int64,
                  makeKey: () throws -> WalkthroughActionKey) throws -> StoredWalkthroughIntent {
+        try prepareSelection(scope: scope, request: request, now: now, makeKey: makeKey).saved
+    }
+    func prepareSelection(scope: WalkthroughScope, request: WalkthroughRequest, now: Int64,
+                          makeKey: () throws -> WalkthroughActionKey) throws -> AcknowledgedWalkthroughSelection {
         try requireUsable()
         let baseline = try readBaseline()
         defer { _ = Darwin.close(baseline.snapshotFD) }
         try requireAcknowledged(baseline)
-        if let selected = try selection(in: baseline.snapshot, scope: scope, request: request) { return selected }
+        if let selected = try acknowledgedSelection(in: baseline.snapshot, scope: scope, request: request) { return selected }
         guard request.version == 1 else { throw WalkthroughIntentError.invalidIdentity }
         let candidate = try baseline.snapshot.preparing(scope: scope, request: request, key: makeKey(), now: now)
         let bytes = try IntentSnapshotCodec.encode(candidate)
-        let selected = try selection(in: candidate, scope: scope, request: request)!
         try commit(bytes, replacing: baseline)
-        return selected
+        return try acknowledgedSelection(in: candidate, scope: scope, request: request)!
     }
     func prepareSubmission(scope: WalkthroughScope, request: WalkthroughRequest, key: WalkthroughActionKey,
                            now: Int64) throws -> WalkthroughSubmissionStatus {
@@ -183,8 +208,12 @@ final class IntentFileStore {
         defer { _ = Darwin.close(baseline.snapshotFD) }
         try requireAcknowledged(baseline)
         let transition = try baseline.snapshot.recordingReceipt(scope: scope, request: request, key: key, observation: observation, now: now)
+        let snapshot = transition.candidate ?? baseline.snapshot
         if let candidate = transition.candidate { try commitReceipt(IntentSnapshotCodec.encode(candidate), replacing: baseline) }
-        return transition.status
+        switch transition.status {
+        case .staleObservation: return .staleObservation
+        case .recorded(let captured): return .recorded(try CapturedWalkthroughReceipt(snapshot: snapshot, captured: captured))
+        }
     }
     func recordAdvice(_ advice: VerifiedWalkthroughAdvice, now: Int64) throws -> AcknowledgedWalkthroughAdvice {
         try requireUsable()
@@ -259,11 +288,14 @@ final class IntentFileStore {
         guard markerClosed else { throw IntentFileStoreError.unavailable }
     }
     func readCurrent(scope: WalkthroughScope, request: WalkthroughRequest) throws -> StoredWalkthroughIntent? {
+        try readSelection(scope: scope, request: request)?.saved
+    }
+    func readSelection(scope: WalkthroughScope, request: WalkthroughRequest) throws -> AcknowledgedWalkthroughSelection? {
         try requireUsable()
         let baseline = try readBaseline()
         defer { _ = Darwin.close(baseline.snapshotFD) }
         try requireAcknowledged(baseline)
-        return try selection(in: baseline.snapshot, scope: scope, request: request)
+        return try acknowledgedSelection(in: baseline.snapshot, scope: scope, request: request)
     }
     private func requireUsable() throws {
         guard markerFD >= 0 else { throw IntentFileStoreError.closed }
@@ -272,9 +304,9 @@ final class IntentFileStore {
     private func requireAcknowledged(_ baseline: Baseline) throws {
         guard baseline.identity == acknowledged else { throw IntentFileStoreError.inconsistent }
     }
-    private func selection(in snapshot: IntentSnapshot, scope: WalkthroughScope, request: WalkthroughRequest) throws -> StoredWalkthroughIntent? {
+    private func acknowledgedSelection(in snapshot: IntentSnapshot, scope: WalkthroughScope, request: WalkthroughRequest) throws -> AcknowledgedWalkthroughSelection? {
         guard let row = snapshot.records.first(where: { $0.current && $0.scope == scope.digest && $0.owner == request.owner && $0.name == request.name }) else { return nil }
-        return try StoredWalkthroughIntent(row: row, scope: scope, request: request, wallHighWater: snapshot.wallHighWater)
+        return try AcknowledgedWalkthroughSelection(snapshot: snapshot, row: row, scope: scope)
     }
     private func confirmOpen() throws {
         let baseline = try readBaseline()

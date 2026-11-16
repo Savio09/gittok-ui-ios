@@ -63,9 +63,13 @@ final class WalkthroughReceiptTests: XCTestCase {
                                                     file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertThrowsError(try action(), file: file, line: line) { XCTAssertEqual($0 as? E, expected, file: file, line: line) }
     }
-    private func recorded(_ status: WalkthroughReceiptStatus, file: StaticString = #filePath, line: UInt = #line) throws -> StoredWalkthroughIntent {
+    private func recorded(_ status: IntentReceiptStatus, file: StaticString = #filePath, line: UInt = #line) throws -> StoredWalkthroughIntent {
         guard case let .recorded(value) = status else { XCTFail("expected recording", file: file, line: line); throw WalkthroughReceiptError.invalidBinding }
         return value
+    }
+    private func recorded(_ status: WalkthroughReceiptStatus, file: StaticString = #filePath, line: UInt = #line) throws -> StoredWalkthroughIntent {
+        guard case let .recorded(value) = status else { XCTFail("expected recording", file: file, line: line); throw WalkthroughReceiptError.invalidBinding }
+        return value.captured
     }
     func testFirstReceiptPreservesAdmissionIdentityAndOnlyShortensDeadline() throws {
         let original = try fixture(), deadline = original.records[0].replayUntil

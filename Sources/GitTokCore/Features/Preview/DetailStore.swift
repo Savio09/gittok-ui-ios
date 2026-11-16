@@ -18,8 +18,10 @@ import Observation
     private var selectedIdentity: WalkthroughSelectedIdentity?
     private var acceptedPresentation: PaidWalkthroughPresentation?
     public private(set) var withdrawnWalkthroughPresentationToken: UUID?
+    public private(set) var replacedWalkthroughPresentationToken: UUID?
     public var walkthroughPresentationToken: UUID? {
         guard preview?.isWalkthrough == true, let acceptedPresentation,
+              selectedIdentity?.action == acceptedPresentation.identity.action,
               previewIdentity == acceptedPresentation.fingerprint else { return nil }
         return acceptedPresentation.token
     }
@@ -149,7 +151,7 @@ import Observation
             guard let self, !self.sourceDenied, !self.sourceRecoveryRequiresResume, self.resolverGeneration == token, self.loadedAddress == address else { return }
             switch update {
             case .selected(let selected):
-                self.selectedIdentity = selected; self.projectIdentity()
+                self.observeSelection(selected)
             case .identityMismatch:
                 self.projectIdentity()
             case .sourceOnly:
@@ -162,6 +164,7 @@ import Observation
             case .paused(let message):
                 self.walkthroughProgress = nil; self.walkthroughMessage = message; self.preparationPaused = true
             case .ready(let preview, let identity):
+                guard self.selectedIdentity?.action == identity.action else { return }
                 guard let fingerprint = PreviewEvidenceIdentity.digest(preview) else { return }
                 let old = self.acceptedPresentation
                 let token = old?.identity == identity && old?.fingerprint == fingerprint ? old!.token : UUID()
@@ -173,6 +176,25 @@ import Observation
                 self.withdraw(withdrawal)
             }
         }
+    }
+    /// Active subscriptions receive only their own read cohort's acknowledgment.
+    func observeRetainedSelection(_ selected: WalkthroughSelectedIdentity) {
+        guard subscriptionID == nil, selectedIdentity != nil else { return }
+        observeSelection(selected)
+    }
+    /// Local selection projection only; it cannot clear recovery or grant observation demand.
+    func observeSelection(_ selected: WalkthroughSelectedIdentity) {
+        let changed = selectedIdentity?.action != selected.action
+        selectedIdentity = selected
+        if changed {
+            walkthroughProgress = nil; walkthroughMessage = nil; preparationPaused = false
+            if let accepted = acceptedPresentation, accepted.identity.action != selected.action {
+                // Keep passive receipt identity for a later genuine historical Saved withdrawal.
+                replacedWalkthroughPresentationToken = accepted.token
+                if !sourceDenied { publish(sourcePreview, identity: sourcePreviewIdentity, cause: .identityProjection) }
+            }
+        }
+        projectIdentity()
     }
     public func resumeWalkthrough() {
         guard !sourceDenied, !walkthroughIdentityMismatch else { return }
@@ -338,12 +360,13 @@ import Observation
             preferences.withdrawPaidSnapshot(accepted, source: sourcePreview)
         }
         guard mayApply() else { return }
+        withdrawnWalkthroughPresentationToken = accepted.token
+        guard selectedIdentity?.action == withdrawal.action else { return }
         if preview?.isWalkthrough == true, previewIdentity == accepted.fingerprint {
             publish(sourcePreview, identity: sourcePreviewIdentity, cause: .withdrawal)
         } else { publication = PreviewPublication(.withdrawal) }
         walkthroughProgress = nil; preparationPaused = true
         walkthroughMessage = "This saved walkthrough is unavailable. You can keep reading sources."
-        withdrawnWalkthroughPresentationToken = accepted.token
     }
 
 }
