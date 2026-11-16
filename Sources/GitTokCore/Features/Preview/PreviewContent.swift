@@ -40,6 +40,20 @@ public struct EvidenceEntry: Identifiable, Sendable {
     public let evidenceMode: String?
 }
 
+/// Presentation attribution is separate from whether an application was executed.
+public enum PreviewPageProvenance: Equatable, Sendable {
+    case repositoryDescription, repositoryMetadata, sourceSection
+
+    public var isMetadata: Bool { self != .sourceSection }
+    public var title: String {
+        switch self {
+        case .repositoryDescription: "Repository description"
+        case .repositoryMetadata: "Repository metadata"
+        case .sourceSection: "Source story"
+        }
+    }
+}
+
 /// One available content item, not a fixed position in a three-slide template.
 public struct PreviewPage: Identifiable, Sendable {
     public let id: String
@@ -51,6 +65,7 @@ public struct PreviewPage: Identifiable, Sendable {
     public let media: PreviewMedia?
     public let evidenceMode: String?
     public let storyboard: Storyboard?
+    public let provenance: PreviewPageProvenance
 }
 
 extension RepoPreview {
@@ -72,7 +87,7 @@ extension RepoPreview {
         var pages: [PreviewPage] = []
         let entries = Dictionary(grouping: evidenceEntries, by: \.sectionID)
         if let media {
-            pages.append(PreviewPage(id: contentID([slug.lowercased(), "media"] + mediaKey(media)), title: media.caption?.isEmpty == false ? media.caption! : "Project preview", body: "", kind: "media", claims: [], evidenceIDs: [], media: media, evidenceMode: nil, storyboard: nil))
+            pages.append(PreviewPage(id: contentID([slug.lowercased(), "media"] + mediaKey(media)), title: media.caption?.isEmpty == false ? media.caption! : "Project preview", body: "", kind: "media", claims: [], evidenceIDs: [], media: media, evidenceMode: nil, storyboard: nil, provenance: .sourceSection))
         }
         let contentSections = identifiedSections.filter { identified in
             let section = identified.section
@@ -80,11 +95,20 @@ extension RepoPreview {
         }
         let descriptionIsPresent = contentSections.contains { $0.section.kind == "idea" && $0.section.body?.trimmingCharacters(in: .whitespacesAndNewlines) == description.trimmingCharacters(in: .whitespacesAndNewlines) }
         if !isWalkthrough && !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !descriptionIsPresent {
-            pages.append(PreviewPage(id: contentID([slug.lowercased(), "description", description]), title: headline?.isEmpty == false ? headline! : name, body: description, kind: "idea", claims: [], evidenceIDs: [], media: nil, evidenceMode: "not_executed", storyboard: nil))
+            pages.append(PreviewPage(id: contentID([slug.lowercased(), "description", description]), title: headline?.isEmpty == false ? headline! : name, body: description, kind: "idea", claims: [], evidenceIDs: [], media: nil, evidenceMode: "not_executed", storyboard: nil, provenance: .repositoryDescription))
         }
         for identified in contentSections {
             let section = identified.section
-            pages.append(PreviewPage(id: identified.id, title: section.title, body: section.body ?? "", kind: section.kind, claims: section.claims ?? [], evidenceIDs: (entries[identified.id] ?? []).map(\.id), media: section.media, evidenceMode: section.evidenceMode, storyboard: section.storyboard))
+            let claims = section.claims ?? []
+            let provenance: PreviewPageProvenance
+            if !isWalkthrough && claims.isEmpty && section.kind == "idea" && !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && section.body?.trimmingCharacters(in: .whitespacesAndNewlines) == description.trimmingCharacters(in: .whitespacesAndNewlines) {
+                provenance = .repositoryDescription
+            } else if !claims.isEmpty && claims.allSatisfy({ $0.allSources.allSatisfy { $0.kind == "metadata" } }) {
+                provenance = .repositoryMetadata
+            } else {
+                provenance = .sourceSection
+            }
+            pages.append(PreviewPage(id: identified.id, title: section.title, body: section.body ?? "", kind: section.kind, claims: section.claims ?? [], evidenceIDs: (entries[identified.id] ?? []).map(\.id), media: section.media, evidenceMode: section.evidenceMode, storyboard: section.storyboard, provenance: provenance))
         }
         return pages
     }

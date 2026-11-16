@@ -26,6 +26,22 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Project preview"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Outside the feed"].waitForExistence(timeout: 10))
     }
+    func testMetadataDescriptionIsNotPresentedAsSourceVerifiedBehavior() {
+        let app = openSearch()
+        search("unlisted", in: app)
+        let result = app.buttons["search.example/unlisted-project"]
+        XCTAssertTrue(result.waitForExistence(timeout: 15)); result.tap()
+        XCTAssertTrue(app.staticTexts["Outside the feed"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["preview.attribution"].label, "01 / REPOSITORY DESCRIPTION")
+        let qualification = app.staticTexts["preview.source-mode"]
+        for _ in 0..<5 { if qualification.isHittable { break }; app.swipeUp() }
+        XCTAssertEqual(qualification.label, "Repository metadata does not verify implementation or runtime behavior.")
+        XCTAssertTrue(qualification.isHittable)
+        XCTAssertFalse(app.staticTexts["SOURCE OVERVIEW"].exists)
+        XCTAssertEqual(app.staticTexts["preview.position"].label, "1 / 1")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "metadata-description-attribution"; attachment.lifetime = .keepAlways; add(attachment)
+    }
     func testSearchFailureIsDistinctFromEmptyAndCanBeCleared() {
         let app = openSearch()
         search("offline", in: app)

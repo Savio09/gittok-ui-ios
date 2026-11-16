@@ -63,7 +63,7 @@ struct PreviewPlayer: View {
                     WalkthroughScene(page: page)
                 } else { SourceOverview(repo: repo, page: page) }
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(String(format: "%02d / %@", index + 1, page.media == nil ? "SOURCE STORY" : "PREVIEW")).font(.system(size: 9, weight: .medium)).tracking(1.2).foregroundStyle(Folio.paper.opacity(0.8))
+                    Text(String(format: "%02d / %@", index + 1, page.media == nil ? page.provenance.title.uppercased() : "PREVIEW")).font(.system(size: 9, weight: .medium)).tracking(1.2).foregroundStyle(Folio.paper.opacity(0.8)).accessibilityIdentifier("preview.attribution")
                     Text(page.title).font(Folio.serif(28)).foregroundStyle(Folio.paper).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("preview.title")
                     if !page.body.isEmpty && (!repo.isWalkthrough || page.media != nil) { Text(page.body).font(.footnote).foregroundStyle(Folio.paper.opacity(0.85)).fixedSize(horizontal: false, vertical: true) }
                     if !page.claims.isEmpty {
@@ -76,7 +76,7 @@ struct PreviewPlayer: View {
                         }
                     }
                     if page.media == nil || !page.body.isEmpty || !page.claims.isEmpty {
-                        Text("Source context · \(ExecutionEvidence.label(for: page.evidenceMode))").font(.caption2).foregroundStyle(Folio.paper.opacity(0.75)).accessibilityIdentifier("preview.source-mode")
+                        Text(page.provenance.isMetadata ? "Repository metadata does not verify implementation or runtime behavior." : "Source context · \(ExecutionEvidence.label(for: page.evidenceMode))").font(.caption2).foregroundStyle(Folio.paper.opacity(0.75)).accessibilityIdentifier("preview.source-mode")
                     }
                 }.padding(.horizontal, 3).padding(.vertical, 4)
                 HStack {

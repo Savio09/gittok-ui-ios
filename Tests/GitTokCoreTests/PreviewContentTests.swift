@@ -6,6 +6,44 @@ final class PreviewContentTests: XCTestCase {
         let base: [String: Any] = ["id":"o/r", "owner":"o", "name":"r", "slug":"o/r", "kind":"other", "description":"", "github_url":"https://github.com/o/r"]
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: base.merging(fields) { _, new in new }))
     }
+    func testDescriptionPagesAreAttributedToRepositoryMetadata() throws {
+        let description = "A repository owner's description."
+        let synthetic = try preview(["description": description])
+        XCTAssertEqual(synthetic.previewPages.first?.provenance, .repositoryDescription)
+        let duplicate = try preview(["description": description, "sections": [["kind": "idea", "title": "Purpose", "body": description]]])
+        XCTAssertEqual(duplicate.previewPages.count, 1)
+        XCTAssertEqual(duplicate.previewPages.first?.provenance, .repositoryDescription)
+        let fileClaim: [String: Any] = ["label": "Purpose", "source": ["kind": "file", "ref": "README.md"], "explanation": description]
+        let sourced = try preview(["description": description, "sections": [["kind": "idea", "title": "Purpose", "body": description, "claims": [fileClaim]]]])
+        XCTAssertEqual(sourced.previewPages.count, 1)
+        XCTAssertEqual(sourced.previewPages.first?.provenance, .sourceSection)
+    }
+    func testWalkthroughAndMediaDoNotInheritDescriptionHeuristic() throws {
+        let body = "Accepted source narrative."
+        let section: [String: Any] = ["kind": "idea", "title": "Purpose", "body": body]
+        let story = try preview(["presentation": "walkthrough", "description": body, "sections": [section]])
+        XCTAssertEqual(story.previewPages.first?.provenance, .sourceSection)
+        let metadata: [String: Any] = ["label": "Description", "source": ["kind": "metadata", "ref": "description"], "explanation": body]
+        let capture = try preview(["sections": [["kind": "idea", "title": "Description", "body": body, "claims": [metadata], "evidence_mode": "not_executed", "media": ["kind": "video", "url": "https://example.com/demo.mp4", "evidence_mode": "observed_running"]]]])
+        XCTAssertEqual(capture.previewPages.first?.provenance, .repositoryMetadata)
+        XCTAssertEqual(capture.previewPages.first?.media?.evidenceMode, "observed_running")
+        XCTAssertEqual(capture.previewPages.first?.evidenceMode, "not_executed")
+    }
+    func testMetadataAttributionRequiresEveryClaimSourceToBeExplicitMetadata() throws {
+        let metadata: [String: Any] = ["label": "Language", "source": ["kind": "metadata", "ref": "language"], "explanation": "GitHub reports Swift."]
+        func page(_ claims: [[String: Any]]) throws -> PreviewPage {
+            try XCTUnwrap(preview(["sections": [["kind": "stack", "title": "Stack", "body": "Context", "claims": claims]]]).previewPages.first)
+        }
+        XCTAssertEqual(try page([metadata]).provenance, .repositoryMetadata)
+        for kind in ["file", "future", ""] {
+            var mixed = metadata
+            mixed["additional_sources"] = [["kind": kind, "ref": "README.md"]]
+            XCTAssertEqual(try page([mixed]).provenance, .sourceSection)
+        }
+        var absent = metadata; absent["source"] = ["ref": "language"]
+        XCTAssertEqual(try page([absent]).provenance, .sourceSection)
+        XCTAssertEqual(try page([]).provenance, .sourceSection)
+    }
     func testSetupSummarySourceAndEvidenceStayOnTheSameClaim() throws {
         let narrative: [String: Any] = ["label":"Handoff", "source":["kind":"file", "ref":"CONTRIBUTING.md"], "explanation":"Read the contribution guide."]
         let commands: [[String: Any]] = ["web/package.json", "tools/package.json"].map { path in

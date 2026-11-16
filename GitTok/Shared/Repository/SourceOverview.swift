@@ -11,7 +11,7 @@ struct SourceOverview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("SOURCE OVERVIEW").tracking(1.5)
+                Text(page?.provenance.isMetadata == true ? "REPOSITORY METADATA" : "SOURCE OVERVIEW").tracking(1.5)
                 Spacer()
                 Text(repo.language ?? repo.kindTitle)
             }.font(.system(size: 9, weight: .medium)).foregroundStyle(Folio.secondary)
@@ -36,7 +36,7 @@ struct SourceOverview: View {
                 }
             }
             Spacer(minLength: 0)
-            HStack { Text(sources.isEmpty ? "Explore the repository" : "Follow the source"); Spacer(); Image(systemName: "arrow.up.right") }
+            HStack { Text(page?.provenance.isMetadata == true ? "Reported by the repository" : (sources.isEmpty ? "Explore the repository" : "Follow the source")); Spacer(); Image(systemName: "arrow.up.right") }
                 .font(.caption2).foregroundStyle(Folio.secondary)
         }.padding(14).frame(maxWidth: .infinity).frame(height: 205).background(Folio.tint(for: repo.kind), in: RoundedRectangle(cornerRadius: 4))
     }
