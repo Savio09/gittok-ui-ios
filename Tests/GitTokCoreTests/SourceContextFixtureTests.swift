@@ -49,6 +49,41 @@ final class SourceContextFixtureTests: XCTestCase {
         XCTAssertEqual(selected.metrics?.map(\.value), source.metrics?.map(\.value))
         XCTAssertEqual(selected.setupSection?.claims?.map(\.excerpt), source.setupSection?.claims?.map(\.excerpt))
     }
+    func testContributionDocumentsRemainQualifiedPinnedEvidenceOutsideSetupAndScenes() throws {
+        let linked = "The linked documents are source evidence. Their guidance and applicability have not been verified."
+        for name in ["source-report", "walkthrough-selected", "walkthrough-limited", "walkthrough-mismatched"] {
+            let repo = try fixture(name)
+            let documents = repo.evidenceEntries.filter { $0.sectionTitle == "Contribution documents" }
+            XCTAssertEqual(documents.count, 1, name)
+            let entry = try XCTUnwrap(documents.first, name)
+            XCTAssertEqual(entry.sectionKind, "decision")
+            XCTAssertEqual(entry.evidenceMode, "not_executed")
+            XCTAssertEqual(entry.claim.label, "Contribution document")
+            XCTAssertEqual(entry.claim.status, .supported)
+            XCTAssertEqual(entry.claim.source.kind, "file")
+            XCTAssertEqual(entry.claim.source.ref, "CONTRIBUTING.md")
+            XCTAssertEqual(entry.claim.source.lines, "3-3")
+            XCTAssertEqual(entry.claim.source.url, "https://github.com/owner/project/blob/" + String(repeating: "a", count: 40) + "/CONTRIBUTING.md#L3-L3")
+            XCTAssertEqual(entry.claim.excerpt, "Read the tests.")
+            XCTAssertEqual(entry.claim.readableSourceSummary, "The inspected document \"CONTRIBUTING.md\" states: \"Read the tests.\".")
+            XCTAssertEqual(entry.claim.limit, "Its instructions were not executed or verified; this document's path does not establish repository-wide applicability.")
+            XCTAssertTrue(repo.coverageNotes.contains(linked), name)
+            XCTAssertEqual(repo.setupEvidenceEntry?.sectionKind, "setup")
+            XCTAssertEqual(repo.setupSource?.ref, "package.json")
+            XCTAssertTrue(repo.setupSummary?.contains("scripts → dev") == true)
+            XCTAssertFalse(repo.previewPages.flatMap(\.evidenceIDs).contains(entry.id))
+            XCTAssertFalse(repo.storyboardBeats?.contains(where: { $0.evidenceID == entry.id }) == true)
+        }
+    }
+    func testContributionUnavailableMetadataKeepsExistingScenesAndCoverage() throws {
+        let repo = try fixture("walkthrough-metadata")
+        XCTAssertTrue(repo.coverageNotes.contains(where: { $0.contains("Contribution guidance is unavailable in the inspected sources.") }))
+        XCTAssertTrue(repo.coverageNotes.contains(where: { $0.contains("Source analysis is unavailable for this walkthrough.") }))
+        XCTAssertFalse(repo.evidenceEntries.contains(where: { $0.sectionTitle == "Contribution documents" }))
+        XCTAssertNil(repo.setupEvidenceEntry)
+        XCTAssertEqual(repo.previewPages.count, 3)
+        XCTAssertEqual(repo.storyboardBeats?.count, 5)
+    }
     func testMismatchedSnapshotAddsNoFieldsToLimitedContext() throws {
         let limited = try fixture("walkthrough-limited")
         let mismatched = try fixture("walkthrough-mismatched")
