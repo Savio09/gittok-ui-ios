@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import GitTokCore
 
-private final class AdviceRequestHTTP: URLProtocol, @unchecked Sendable {
+final class AdviceRequestHTTP: URLProtocol, @unchecked Sendable {
     static let body = CoordinatorBox(Data())
     static let captured = CoordinatorBox<(URLRequest, Data)?>(nil)
     override class func canInit(with request: URLRequest) -> Bool { true }

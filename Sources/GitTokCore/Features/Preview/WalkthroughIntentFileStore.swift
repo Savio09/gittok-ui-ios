@@ -63,8 +63,47 @@ struct StoredWalkthroughIntent: Sendable {
     }
 }
 
+/// Acknowledged selection facts; never user consent or dispatch authority.
+struct WalkthroughSelectionStamp: Equatable, Sendable {
+    let storeID: String
+    let action: WalkthroughActionIdentity
+    let creationRevision: UInt64
+    fileprivate init(snapshot: IntentSnapshot, row: IntentRecord, scope: WalkthroughScope) throws {
+        storeID = snapshot.storeID; creationRevision = row.sequence
+        action = try WalkthroughActionIdentity(selection: WalkthroughSelection(scope: scope, request: row.storedRequest), key: WalkthroughActionKey(row.key))
+    }
+}
+struct AcknowledgedWalkthroughAdvice: Sendable {
+    let advice: VerifiedWalkthroughAdvice
+    let captured: StoredWalkthroughIntent
+    let currentTip: WalkthroughSelectionStamp
+    fileprivate let lifetime: UUID
+    fileprivate let sequence: UInt64
+    fileprivate let checksum: String
+    fileprivate let wallHighWater: Int64
+    fileprivate init(advice: VerifiedWalkthroughAdvice, snapshot: IntentSnapshot, captured: IntentRecord, tip: IntentRecord, lifetime: UUID) throws {
+        self.advice = advice; self.lifetime = lifetime
+        sequence = snapshot.sequence; checksum = snapshot.checksum!; wallHighWater = snapshot.wallHighWater
+        self.captured = try StoredWalkthroughIntent(row: captured, scope: advice.request.action.scope, request: advice.request.action.request, wallHighWater: snapshot.wallHighWater)
+        currentTip = try WalkthroughSelectionStamp(snapshot: snapshot, row: tip, scope: advice.request.action.scope)
+    }
+}
+struct StoredSuccessorSelection: Sendable {
+    enum Kind: Sendable { case newlyPrepared, alreadyCurrent }
+    let kind: Kind
+    let saved: StoredWalkthroughIntent
+    let selection: WalkthroughSelectionStamp
+    fileprivate init(kind: Kind, snapshot: IntentSnapshot, row: IntentRecord, scope: WalkthroughScope) throws {
+        self.kind = kind
+        saved = try StoredWalkthroughIntent(row: row, scope: scope, request: row.storedRequest, wallHighWater: snapshot.wallHighWater)
+        selection = try WalkthroughSelectionStamp(snapshot: snapshot, row: row, scope: scope)
+    }
+}
+enum WalkthroughSuccessorError: Error, Equatable { case staleAdvice, staleAcknowledgment, ineligible, changedSelection }
+
 /// Synchronous, non-Sendable resource. A future actor will be its sole owner.
 final class IntentFileStore {
+    private let lifetime = UUID()
     private let directories: IntentStoreDirectories
     private let hooks: IntentFileHooks
     private var markerFD: Int32
@@ -146,6 +185,71 @@ final class IntentFileStore {
         let transition = try baseline.snapshot.recordingReceipt(scope: scope, request: request, key: key, observation: observation, now: now)
         if let candidate = transition.candidate { try commitReceipt(IntentSnapshotCodec.encode(candidate), replacing: baseline) }
         return transition.status
+    }
+    func recordAdvice(_ advice: VerifiedWalkthroughAdvice, now: Int64) throws -> AcknowledgedWalkthroughAdvice {
+        try requireUsable()
+        let baseline = try readBaseline()
+        defer { _ = Darwin.close(baseline.snapshotFD) }
+        try requireAcknowledged(baseline)
+        var acknowledgedSnapshot = baseline.snapshot
+        if let candidate = try baseline.snapshot.recordingAdvice(advice, now: now) {
+            let bytes = try IntentSnapshotCodec.encode(candidate)
+            acknowledgedSnapshot = try IntentSnapshotCodec.decode(bytes)
+            try commitReceipt(bytes, replacing: baseline)
+        }
+        let index = try acknowledgedSnapshot.adviceRow(advice), row = acknowledgedSnapshot.records[index]
+        let tip = acknowledgedSnapshot.records.first { $0.selectionID == row.selectionID && $0.current }!
+        return try AcknowledgedWalkthroughAdvice(advice: advice, snapshot: acknowledgedSnapshot, captured: row, tip: tip, lifetime: lifetime)
+    }
+    func prepareSuccessor(_ acknowledgedAdvice: AcknowledgedWalkthroughAdvice, now: Int64, monotonic: Int64,
+                          makeKey: () throws -> WalkthroughActionKey) throws -> StoredSuccessorSelection {
+        try requireUsable()
+        try Task.checkCancellation()
+        let baseline = try readBaseline()
+        defer { _ = Darwin.close(baseline.snapshotFD) }
+        try requireAcknowledged(baseline)
+        let snapshot = baseline.snapshot, advice = acknowledgedAdvice.advice, action = advice.request.action
+        guard acknowledgedAdvice.lifetime == lifetime, acknowledgedAdvice.currentTip.storeID == snapshot.storeID else {
+            throw WalkthroughSuccessorError.staleAcknowledgment
+        }
+        let (age, overflow) = monotonic.subtractingReportingOverflow(advice.dispatchedAt)
+        guard !overflow, age >= 0, age < 30_000 else { throw WalkthroughSuccessorError.staleAdvice }
+        guard advice.decision == .eligible, !advice.predecessor.durableState.pending else { throw WalkthroughSuccessorError.ineligible }
+        let parentIndex = try snapshot.adviceRow(advice), parent = snapshot.records[parentIndex]
+        guard parent.phase == .terminal, parent.state != .unknown else { throw WalkthroughSuccessorError.ineligible }
+        // Recheck terminal compatibility without publishing or changing the original advice time.
+        _ = try snapshot.recordingAdvice(advice, now: snapshot.wallHighWater)
+        guard now >= snapshot.wallHighWater else { throw WalkthroughIntentError.invalidSnapshot }
+        let tip = snapshot.records.first { $0.selectionID == parent.selectionID && $0.current }!
+        let target = advice.request.target
+        if tip.requestVersion == 2, tip.predecessorKey == parent.key,
+           tip.predecessorReceiptID == target.predecessorReceiptID.rawValue, tip.expectedGitHubID == target.expectedGitHubID {
+            return try StoredSuccessorSelection(kind: .alreadyCurrent, snapshot: snapshot, row: tip, scope: action.scope)
+        }
+        guard parent.current else { throw WalkthroughSuccessorError.changedSelection }
+        guard snapshot.sequence == acknowledgedAdvice.sequence, snapshot.checksum == acknowledgedAdvice.checksum,
+              snapshot.wallHighWater == acknowledgedAdvice.wallHighWater else { throw WalkthroughSuccessorError.staleAcknowledgment }
+        guard snapshot.records.count < IntentSnapshotCodec.maximumRecords else { throw WalkthroughIntentError.capacity }
+        let reservation = try IntentSnapshotCodec.reservation(for: snapshot)
+        guard reservation.reservedTotal + IntentSnapshotCodec.reservedRowBytes + 1 <= IntentSnapshotCodec.maximumBytes else {
+            throw WalkthroughIntentError.capacity
+        }
+        let (next, sequenceOverflow) = snapshot.sequence.addingReportingOverflow(1)
+        let (deadline, timeOverflow) = now.addingReportingOverflow(IntentSnapshot.replayWindowMilliseconds)
+        guard !sequenceOverflow, !timeOverflow else { throw WalkthroughIntentError.arithmeticOverflow }
+        try Task.checkCancellation()
+        let key = try makeKey()
+        guard !snapshot.records.contains(where: { $0.key == key.rawValue }) else { throw WalkthroughIntentError.invalidIdentity }
+        let child = IntentRecord(scope: action.scope.digest, key: key.rawValue, owner: action.request.owner, name: action.request.name,
+            requestVersion: 2, sequence: next, createdAt: now, replayUntil: deadline,
+            predecessorKey: parent.key, predecessorReceiptID: target.predecessorReceiptID.rawValue, expectedGitHubID: target.expectedGitHubID)
+        var candidate = snapshot
+        candidate.records[parentIndex].current = false; candidate.records.append(child)
+        candidate.sequence = next; candidate.wallHighWater = now; candidate.checksum = nil
+        let bytes = try IntentSnapshotCodec.encode(candidate)
+        let confirmed = try IntentSnapshotCodec.decode(bytes)
+        try commit(bytes, replacing: baseline)
+        return try StoredSuccessorSelection(kind: .newlyPrepared, snapshot: confirmed, row: child, scope: action.scope)
     }
     func close() throws {
         guard markerFD >= 0 else { return }

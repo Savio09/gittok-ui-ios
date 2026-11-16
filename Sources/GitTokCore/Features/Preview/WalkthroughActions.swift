@@ -7,25 +7,28 @@ actor WalkthroughActions {
     typealias FileOperationHook = @Sendable (IntentFileOperation) throws -> Void
 
     private let clock: Clock
+    private let monotonic: @Sendable () -> Int64
     private let makeKey: KeyFactory
     private let beforeFileOperation: FileOperationHook
     private var started = false
     private var store: IntentFileStore?
 
-    private init(clock: @escaping Clock, makeKey: @escaping KeyFactory, beforeFileOperation: @escaping FileOperationHook) {
-        self.clock = clock; self.makeKey = makeKey; self.beforeFileOperation = beforeFileOperation
+    private init(clock: @escaping Clock, monotonic: @escaping @Sendable () -> Int64, makeKey: @escaping KeyFactory, beforeFileOperation: @escaping FileOperationHook) {
+        self.clock = clock; self.monotonic = monotonic; self.makeKey = makeKey; self.beforeFileOperation = beforeFileOperation
     }
     static func initializeEmpty(at location: IntentStoreLocation, clock: @escaping Clock = wallTimeMilliseconds,
+                                monotonic: @escaping @Sendable () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) },
                                 makeKey: @escaping KeyFactory = { try WalkthroughActionKey(UUID().uuidString) },
                                 beforeFileOperation: @escaping FileOperationHook = { _ in }) async throws -> WalkthroughActions {
-        let owner = WalkthroughActions(clock: clock, makeKey: makeKey, beforeFileOperation: beforeFileOperation)
+        let owner = WalkthroughActions(clock: clock, monotonic: monotonic, makeKey: makeKey, beforeFileOperation: beforeFileOperation)
         try await owner.start(at: location, initialize: true)
         return owner
     }
     static func openExisting(at location: IntentStoreLocation, clock: @escaping Clock = wallTimeMilliseconds,
+                                monotonic: @escaping @Sendable () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) },
                              makeKey: @escaping KeyFactory = { try WalkthroughActionKey(UUID().uuidString) },
                              beforeFileOperation: @escaping FileOperationHook = { _ in }) async throws -> WalkthroughActions {
-        let owner = WalkthroughActions(clock: clock, makeKey: makeKey, beforeFileOperation: beforeFileOperation)
+        let owner = WalkthroughActions(clock: clock, monotonic: monotonic, makeKey: makeKey, beforeFileOperation: beforeFileOperation)
         try await owner.start(at: location, initialize: false)
         return owner
     }
@@ -60,6 +63,15 @@ actor WalkthroughActions {
                        observation: WalkthroughReceiptObservation) throws -> WalkthroughReceiptStatus {
         let store = try requireStore()
         return try store.recordReceipt(scope: scope, request: request, key: key, observation: observation, now: clock())
+    }
+    /// Capture complete historical advice even after cancellation; never publish a selection.
+    func recordAdvice(_ advice: VerifiedWalkthroughAdvice) throws -> AcknowledgedWalkthroughAdvice {
+        try requireStore().recordAdvice(advice, now: clock())
+    }
+    /// Storage only. The owner must separately establish live explicit consent before integration.
+    func prepareSuccessor(_ advice: AcknowledgedWalkthroughAdvice) throws -> StoredSuccessorSelection {
+        try Task.checkCancellation()
+        return try requireStore().prepareSuccessor(advice, now: clock(), monotonic: monotonic(), makeKey: makeKey)
     }
     func close() throws {
         guard let store else { return }
