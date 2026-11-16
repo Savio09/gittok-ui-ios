@@ -11,14 +11,31 @@ import XCTest
         return app
     }
     func testDiscoverHeaderAndFiltersRemainAvailableWhileScrolling() {
-        let app = launch()
-        let search = app.buttons["search.open"]
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
-        let originalY = search.frame.minY
-        app.swipeUp(); app.swipeUp()
-        XCTAssertTrue(search.isHittable)
-        XCTAssertEqual(search.frame.minY, originalY, accuracy: 2)
-        XCTAssertTrue(app.buttons["filter.open"].isHittable)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for identifier in ["search.open", "filter.open"] {
+            let app = launch()
+            let control = app.buttons[identifier]
+            XCTAssertTrue(control.waitForExistence(timeout: 10))
+            let firstCard = app.buttons["repo.cli/cli"]
+            XCTAssertTrue(firstCard.waitForExistence(timeout: 10))
+            let cardY = firstCard.frame.minY
+            let originalFrame = control.frame
+            app.swipeUp(); app.swipeUp()
+            XCTAssertTrue(!firstCard.exists || firstCard.frame.minY < cardY - 100,
+                          "The feed must actually scroll before checking fixed controls")
+            XCTAssertEqual(control.frame.minY, originalFrame.minY, accuracy: 2)
+            XCTAssertTrue(app.frame.contains(control.frame))
+            // Verify the visible control's actual response; scroll-inset elements
+            // can report an unavailable accessibility hit point after scrolling.
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if identifier == "search.open" {
+                XCTAssertTrue(app.textFields["feed.search"].waitForExistence(timeout: 5))
+            } else {
+                XCTAssertTrue(app.buttons["sheet-filter.All"].waitForExistence(timeout: 5))
+            }
+            app.terminate()
+        }
     }
     func testNativeTabsPreserveRepositoryNavigation() {
         let app = launch()

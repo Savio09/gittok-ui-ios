@@ -2,6 +2,7 @@ import SwiftUI
 import GitTokCore
 
 struct FolioDiscoverView: View {
+    @ScaledMetric(relativeTo: .caption2) private var mastheadFontSize: CGFloat = 9
     let store: FeedStore
     let results: [ProfileRanking.RankedCandidate]
     @Binding var personalized: Bool
@@ -105,7 +106,7 @@ struct FolioDiscoverView: View {
     }
     private var masthead: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack { Text("THE OPEN SOURCE EDIT"); Spacer(); Text("VOL. 001") }.font(.system(size: 9, weight: .medium)).tracking(1).padding(.top, 10)
+            HStack { Text("THE OPEN SOURCE EDIT"); Spacer(); Text("VOL. 001").accessibilityIdentifier("feed.volume") }.font(.system(size: mastheadFontSize, weight: .medium)).tracking(1).padding(.top, 10)
             HStack(alignment: .bottom) {
                 Text("Software\nwith a story").font(Folio.serif(40, relativeTo: .largeTitle)).tracking(-1.5).lineSpacing(-2).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
