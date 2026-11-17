@@ -4,8 +4,121 @@ import Observation
 /// Device-local preferences; server-backed identity and sync are separate concerns.
 /// https://developer.apple.com/documentation/swiftui/managing-model-data-in-your-app
 @MainActor @Observable public final class DiscoveryPreferences {
+    @ObservationIgnored var snapshotEncoder = JSONEncoder()
+    private let sourceBinding = UUID()
+    private var sourceCopyOwner: UUID?
+    func claimSourceCopies(_ id: UUID) { sourceCopyOwner = id }
+    func ownsSourceCopies(_ id: UUID) -> Bool { sourceCopyOwner == id }
+    @ObservationIgnored private var sourceRecords: [String: SavedSourceRecord] = [:]
+    public private(set) var savedPersistenceFailed = false
+    public func sourceOrigin(for repo: RepoPreview) -> SavedSourceOrigin? {
+        guard let index = savedIndex(for: repo) else { return nil }
+        let row = saved[index]
+        guard let record = sourceRecords[row.savedIdentity], let address = try? RepoAddress(row.slug) else { return nil }
+        return SavedSourceOrigin(preferences: sourceBinding, savedIdentity: row.savedIdentity,
+                                 incarnation: record.incarnation, address: address, githubID: row.savedGitHubID,
+                                 fingerprint: record.fingerprint, importedHold: record.hold)
+    }
+    func matchesSourceOrigin(_ origin: SavedSourceOrigin) -> Bool {
+        origin.preferences == sourceBinding && sourceRecords[origin.savedIdentity]?.incarnation == origin.incarnation
+            && sourceRecords[origin.savedIdentity]?.address == origin.address.slug.lowercased()
+            && saved.contains { $0.savedIdentity == origin.savedIdentity }
+    }
+    var savedSourceOrigins: [SavedSourceOrigin] { saved.compactMap { sourceOrigin(for: $0) } }
+    public func sourceIsHeld(_ repo: RepoPreview) -> Bool {
+        guard let index = savedIndex(for: repo) else { return repo.presentation == SourceCopyPresentation.held }
+        return saved[index].presentation == SourceCopyPresentation.held || sourceRecords[saved[index].savedIdentity]?.hold != nil
+    }
+    @discardableResult func holdSource(_ origin: SavedSourceOrigin, mayApply: () -> Bool = { true }) -> Bool {
+        var committed = false
+        withMutation(keyPath: \.saved) {
+            // Observation callbacks run before this body. Recheck the exact row here.
+            guard mayApply(), matchesSourceOrigin(origin),
+                  let index = savedRows.firstIndex(where: { $0.savedIdentity == origin.savedIdentity }),
+                  var record = sourceRecords[origin.savedIdentity] else { return }
+            if record.hold == nil { record.hold = UUID() }
+            if savedRows[index].isWalkthrough { record.paidFingerprint = PreviewEvidenceIdentity.digest(savedRows[index]) }
+            sourceRecords[origin.savedIdentity] = record
+            savedRows[index] = SourceCopyPresentation.bookmark(savedRows[index])
+            committed = true
+        }
+        if committed { persist() }
+        return committed
+    }
+    @discardableResult func recoverSource(_ origin: SavedSourceOrigin, preview: RepoPreview,
+                                          preservePaid: Bool = true, mayApply: () -> Bool = { true },
+                                          didCommit: (SavedSourceOrigin) -> Void = { _ in }) -> Bool {
+        guard matchesSourceOrigin(origin), preview.presentation != SourceCopyPresentation.held,
+              !preview.isWalkthrough,
+              origin.githubID.map({ preview.savedGitHubID == $0 }) ?? (preview.slug.lowercased() == origin.address.slug.lowercased()),
+              let index = saved.firstIndex(where: { $0.savedIdentity == origin.savedIdentity }) else { return false }
+        if preservePaid && saved[index].isWalkthrough && !sourceIsHeld(saved[index]) {
+            guard mayApply() else { return false }
+            didCommit(origin); return true
+        }
+        let hold = sourceRecords[origin.savedIdentity]?.hold
+        var committed = false
+        withMutation(keyPath: \.saved) {
+            guard mayApply(), matchesSourceOrigin(origin), sourceRecords[origin.savedIdentity]?.hold == hold,
+                  let currentIndex = savedRows.firstIndex(where: { $0.savedIdentity == origin.savedIdentity }) else { return }
+            replaceSavedContents(at: currentIndex, with: preview)
+            if let updated = sourceOrigin(for: preview) { didCommit(updated) }
+            committed = true
+        }
+        if committed { persist() }
+        return committed
+    }
+    func retainsPaidSnapshot(_ accepted: PaidWalkthroughPresentation) -> Bool {
+        guard owner == accepted.identity.owner else { return false }
+        return saved.contains { row in
+            let fingerprint = sourceIsHeld(row) ? sourceRecords[row.savedIdentity]?.paidFingerprint : (row.isWalkthrough ? PreviewEvidenceIdentity.digest(row) : nil)
+            return fingerprint == accepted.fingerprint
+                && (accepted.identity.githubID == nil || row.githubId == nil || row.githubId.flatMap(UInt64.init(exactly:)) == accepted.identity.githubID)
+        }
+    }
+    private func replaceSaved(at index: Int, with repo: RepoPreview) {
+        guard let origin = sourceOrigin(for: saved[index]) else { return }
+        withMutation(keyPath: \.saved) {
+            guard matchesSourceOrigin(origin), let currentIndex = savedRows.firstIndex(where: { $0.savedIdentity == origin.savedIdentity }),
+                  !sourceIsHeld(savedRows[currentIndex]) else { return }
+            replaceSavedContents(at: currentIndex, with: repo)
+        }
+    }
+    private func replaceSavedContents(at index: Int, with repo: RepoPreview) {
+        let old = savedRows[index], previous = sourceRecords[old.savedIdentity]
+        sourceRecords.removeValue(forKey: old.savedIdentity)
+        var record = SavedSourceRecord(address: repo.slug.lowercased(), fingerprint: PreviewEvidenceIdentity.digest(repo))
+        if old.savedIdentity == repo.savedIdentity && old.slug.lowercased() == repo.slug.lowercased(), let previous {
+            record.incarnation = previous.incarnation
+        }
+        sourceRecords[repo.savedIdentity] = record
+        savedRows[index] = repo
+        savedRows = Self.uniqueSaved(savedRows)
+        let retained = Set(savedRows.map(\.savedIdentity))
+        sourceRecords = sourceRecords.filter { retained.contains($0.key) }
+    }
+    private func restoreSourceRows(_ records: [String: SavedSourceRecord]?, malformed: Bool) {
+        for index in saved.indices {
+            let row = saved[index]
+            let previous = records?[row.savedIdentity]
+            let invalid = malformed || (records != nil && previous == nil) || (previous != nil && (previous?.address != row.slug.lowercased()
+                || (previous?.hold == nil && previous?.fingerprint != PreviewEvidenceIdentity.digest(row))))
+            var record = invalid ? nil : previous
+            if record == nil { record = SavedSourceRecord(address: row.slug.lowercased(), fingerprint: PreviewEvidenceIdentity.digest(row)) }
+            if invalid || row.presentation == SourceCopyPresentation.held || record?.hold != nil {
+                record!.hold = record!.hold ?? UUID()
+                saved[index] = SourceCopyPresentation.bookmark(row)
+            }
+            sourceRecords[row.savedIdentity] = record
+        }
+    }
+
     public static let defaultInterests: [String] = []
-    public private(set) var saved: [RepoPreview] = []
+    @ObservationIgnored private var savedRows: [RepoPreview] = []
+    public private(set) var saved: [RepoPreview] {
+        get { access(keyPath: \.saved); return savedRows }
+        set { withMutation(keyPath: \.saved) { savedRows = newValue } }
+    }
     public var interests: [String] { profile.interests }
     public private(set) var profile = DeveloperProfile()
     public private(set) var hasCompletedOnboarding = false
@@ -22,6 +135,24 @@ import Observation
         let onboardingVersion: Int
         let disposition: OnboardingDisposition?
         let draft: OnboardingDraft?
+        let sourceRows: [String: SavedSourceRecord]?
+        var malformedSourceRows = false
+        enum CodingKeys: String, CodingKey { case saved, profile, onboardingVersion, disposition, draft, sourceRows }
+        init(saved: [RepoPreview], profile: DeveloperProfile, onboardingVersion: Int,
+             disposition: OnboardingDisposition?, draft: OnboardingDraft?, sourceRows: [String: SavedSourceRecord]) {
+            self.saved = saved; self.profile = profile; self.onboardingVersion = onboardingVersion
+            self.disposition = disposition; self.draft = draft; self.sourceRows = sourceRows
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            saved = try c.decode([RepoPreview].self, forKey: .saved)
+            profile = try c.decode(DeveloperProfile.self, forKey: .profile)
+            onboardingVersion = try c.decode(Int.self, forKey: .onboardingVersion)
+            disposition = try c.decodeIfPresent(OnboardingDisposition.self, forKey: .disposition)
+            draft = try c.decodeIfPresent(OnboardingDraft.self, forKey: .draft)
+            do { sourceRows = c.contains(.sourceRows) ? try c.decode([String: SavedSourceRecord].self, forKey: .sourceRows) : nil }
+            catch { sourceRows = nil; malformedSourceRows = true }
+        }
     }
     public init(defaults: UserDefaults = .standard, owner: PreferenceOwner = .guest) {
         self.defaults = defaults; self.owner = owner
@@ -32,6 +163,7 @@ import Observation
             hasCompletedOnboarding = snapshot.onboardingVersion >= 1
             onboardingDisposition = snapshot.disposition ?? (hasCompletedOnboarding ? .completed : .notStarted)
             onboardingDraft = snapshot.draft
+            restoreSourceRows(snapshot.sourceRows, malformed: snapshot.malformedSourceRows)
             if saved.count != snapshot.saved.count { persist() }
         } else if owner == .guest, defaults.data(forKey: key) == nil,
                   let old = defaults.data(forKey: "gittok.folio.preferences.v1"),
@@ -39,6 +171,7 @@ import Observation
             saved = Self.uniqueSaved(legacy.saved)
             // Preserve ambiguous old defaults for review without claiming user intent.
             profile = DeveloperProfile(domains: legacy.interests)
+            restoreSourceRows(nil, malformed: false)
             persist()
         }
     }
@@ -74,22 +207,33 @@ import Observation
     }
     public func isSaved(_ repo: RepoPreview) -> Bool { savedIndex(for: repo) != nil }
     public func toggleSaved(_ repo: RepoPreview) {
-        if let index = savedIndex(for: repo) { saved.remove(at: index) }
-        else { saved.append(repo) }
+        if let index = savedIndex(for: repo) {
+            sourceRecords.removeValue(forKey: saved[index].savedIdentity); saved.remove(at: index)
+        } else {
+            guard repo.presentation != SourceCopyPresentation.held else { return }
+            saved.append(repo)
+            sourceRecords[repo.savedIdentity] = SavedSourceRecord(address: repo.slug.lowercased(), fingerprint: PreviewEvidenceIdentity.digest(repo))
+        }
         persist()
     }
     /// Cards may use a saved snapshot; a freshly fetched detail replaces that snapshot.
     public func updateSaved(_ repo: RepoPreview) {
-        guard let index = savedIndex(for: repo) else { return }
+        guard repo.presentation != SourceCopyPresentation.held, let index = savedIndex(for: repo), !sourceIsHeld(saved[index]) else { return }
         // Do not let a legacy response erase the identity learned from GitHub.
         guard saved[index].savedGitHubID == nil || repo.savedGitHubID != nil else { return }
-        saved[index] = repo
-        saved = Self.uniqueSaved(saved)
+        replaceSaved(at: index, with: repo)
         persist()
     }
     /// Compare exact paid bytes, never an informational receipt reason or a reused slug alone.
     func withdrawPaidSnapshot(_ accepted: PaidWalkthroughPresentation, source: RepoPreview?) {
         guard owner == accepted.identity.owner else { return }
+        if let held = saved.first(where: { row in
+            sourceIsHeld(row) && sourceRecords[row.savedIdentity]?.paidFingerprint == accepted.fingerprint
+                && (accepted.identity.githubID == nil || row.githubId == nil || row.githubId.flatMap(UInt64.init(exactly:)) == accepted.identity.githubID)
+        }) {
+            sourceRecords[held.savedIdentity]?.paidFingerprint = nil
+            persist(); return
+        }
         guard let index = saved.firstIndex(where: { candidate in
             candidate.isWalkthrough && PreviewEvidenceIdentity.digest(candidate) == accepted.fingerprint
                 && (accepted.identity.githubID == nil || candidate.githubId == nil || candidate.githubId.flatMap(UInt64.init(exactly:)) == accepted.identity.githubID)
@@ -99,8 +243,8 @@ import Observation
            source.slug.caseInsensitiveCompare(old.slug) == .orderedSame,
            (old.savedGitHubID == nil || source.savedGitHubID == old.savedGitHubID),
            (accepted.identity.githubID == nil || source.githubId.flatMap(UInt64.init(exactly:)) == accepted.identity.githubID) {
-            saved[index] = source
-        } else { saved.remove(at: index) }
+            replaceSaved(at: index, with: source)
+        } else { sourceRecords.removeValue(forKey: old.savedIdentity); saved.remove(at: index) }
         persist()
     }
     public func toggleInterest(_ raw: String) {
@@ -116,11 +260,11 @@ import Observation
         persist()
     }
     public func reset() {
-        saved = []; profile = DeveloperProfile(); onboardingDraft = nil; hasCompletedOnboarding = false; onboardingDisposition = .notStarted; resetID = UUID()
+        saved = []; sourceRecords = [:]; profile = DeveloperProfile(); onboardingDraft = nil; hasCompletedOnboarding = false; onboardingDisposition = .notStarted; resetID = UUID()
         persist()
     }
     private func persist() {
-        if let data = try? JSONEncoder().encode(Snapshot(saved: saved, profile: profile, onboardingVersion: hasCompletedOnboarding ? 1 : 0, disposition: onboardingDisposition, draft: onboardingDraft)) { defaults.set(data, forKey: key) }
+        if let data = try? snapshotEncoder.encode(Snapshot(saved: saved, profile: profile, onboardingVersion: hasCompletedOnboarding ? 1 : 0, disposition: onboardingDisposition, draft: onboardingDraft, sourceRows: sourceRecords)) { defaults.set(data, forKey: key); savedPersistenceFailed = false } else { savedPersistenceFailed = true }
     }
 }
 

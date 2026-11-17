@@ -568,11 +568,7 @@ import Observation
         guard !isClosing, let registered = registrations[ObjectIdentifier(store)], registered.store === store,
               routes[registered.routeID] != nil, let preferences, preferences.owner == accepted.identity.owner,
               preferences.owner == boundOwner else { return false }
-        return preferences.saved.contains {
-            $0.isWalkthrough && PreviewEvidenceIdentity.digest($0) == accepted.fingerprint
-                && (accepted.identity.githubID == nil || $0.githubId == nil
-                    || $0.githubId.flatMap(UInt64.init(exactly:)) == accepted.identity.githubID)
-        }
+        return preferences.retainsPaidSnapshot(accepted)
     }
     /// The shell owns this concrete instance; never reconstruct preferences during a receipt callback.
     public func registerPreferences(_ value: DiscoveryPreferences, owner: PreferenceOwner) {

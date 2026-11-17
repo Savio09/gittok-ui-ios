@@ -88,6 +88,14 @@ import Observation
     private var routeID: UUID?
     private var subscriptionID: UUID?
     private var resolverGeneration = UUID()
+    private var sourceCopyOwner: SourceCopyOwner?
+    private var savedSourceOrigin: SavedSourceOrigin?
+    public func bindSourceCopies(_ owner: SourceCopyOwner, origin: SavedSourceOrigin? = nil) {
+        guard sourceCopyOwner !== owner || savedSourceOrigin != origin else { return }
+        cancelSource(); sourceCopyOwner?.unregister(self)
+        sourceCopyOwner = owner; savedSourceOrigin = origin
+        if !owner.register(self, origin: origin) { holdSourceCopy() }
+    }
     private var sourcePreview: RepoPreview?
     private var sourcePreviewIdentity: String?
     private let api: any RepositoryAPI
@@ -343,6 +351,12 @@ import Observation
     private func startSource(_ request: SourceRequest) {
         guard !request.cancellation.isCancelled, request.isCurrent(), request.context == sourceDemand.context, loadedAddress == request.address else { return }
         sourceRequest = request; generation = request.id
+        let copyTicket = sourceCopyOwner?.begin(self, address: request.address, retained: sourcePreview ?? preview,
+                                               isCurrent: { [weak self] in self?.currentSource(request) == true })
+        if sourceCopyOwner != nil && copyTicket == nil {
+            holdSourceCopy(); sourceRequest = nil; isLoading = false; isRefreshing = false
+            return
+        }
         error = nil; refreshError = nil; sourceCheck = .checking
         isLoading = preview == nil; isRefreshing = preview != nil
         if !request.automatic { subscribe(request.address) }
@@ -361,6 +375,9 @@ import Observation
                 guard currentSource(request) else { return }
                 let repo = try await api.preview(request.address)
                 try Task.checkCancellation()
+                guard currentSource(request) else { return }
+                guard repo.presentation != SourceCopyPresentation.held else { throw APIError.decoding }
+                if let sourceCopyOwner, let copyTicket, !sourceCopyOwner.succeeded(copyTicket, preview: repo) { throw CancellationError() }
                 guard currentSource(request) else { return }
                 let identity = PreviewEvidenceIdentity.digest(repo)
                 sourceDenied = false
@@ -394,7 +411,12 @@ import Observation
                     if preview == nil { self.error = sourceDenied ? unavailableMessage : "Preview loading paused. Please try again." }
                     return
                 }
-                if case APIError.http(404, _) = error { denySource(); return }
+                if case APIError.http(404, _) = error {
+                    if let sourceCopyOwner, let copyTicket {
+                        guard sourceCopyOwner.denied(copyTicket) else { return }
+                    }
+                    denySource(); return
+                }
                 else { sourceCheck = .unverified }
                 if preview == nil { self.error = sourceDenied ? unavailableMessage : RepositoryFailureMessage.message(for: error) }
                 else if !request.automatic { refreshError = sourceCheckMessage }
@@ -402,6 +424,7 @@ import Observation
         }
         if let sourceTask { request.cancellation.install(sourceTask) }
     }
+    func holdSourceCopy() { denySource() }
     private func denySource() {
         // Gate callbacks before subscription retirement; the receipt remains historical authority only.
         sourceDenied = true; sourceRecoveryRequiresResume = true; evidenceGeneration = UUID()
@@ -423,7 +446,9 @@ import Observation
         case .initial, .identityProjection, .withdrawal, .sourceDenial: return
         }
         if let owner = acceptedPresentation?.identity.owner, preferences.owner != owner { return }
-        preferences.updateSaved(preview)
+        if publication.cause == .source, let sourceCopyOwner {
+            sourceCopyOwner.updateSavedSource(self, preview: preview, preferences: preferences)
+        } else { preferences.updateSaved(preview) }
         _ = retainSavedPresentation()
     }
     private func publish(_ preview: RepoPreview?, identity: String?, cause: PreviewPublication.Cause) {

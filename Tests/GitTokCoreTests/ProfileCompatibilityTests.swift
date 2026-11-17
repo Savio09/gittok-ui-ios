@@ -50,8 +50,26 @@ import XCTest
             let persisted = try XCTUnwrap(defaults.data(forKey: "gittok.folio.preferences.v2.guest"))
             let object = try XCTUnwrap(JSONSerialization.jsonObject(with: persisted) as? NSDictionary)
             XCTAssertEqual(object["saved"] as? NSArray, original["saved"] as? NSArray)
-            if !legacy { XCTAssertEqual(object, original) }
+            let rows = try XCTUnwrap(object["sourceRows"] as? [String: [String: Any]])
+            XCTAssertEqual(Set(rows.keys), Set(preferences.saved.map(\.savedIdentity)))
+            for repo in preferences.saved {
+                let row = try XCTUnwrap(rows[repo.savedIdentity])
+                XCTAssertEqual(Set(row.keys), ["incarnation", "address", "fingerprint"])
+                XCTAssertEqual(row["address"] as? String, repo.slug.lowercased())
+                XCTAssertEqual(row["fingerprint"] as? String, PreviewEvidenceIdentity.digest(repo))
+                XCTAssertNotNil(UUID(uuidString: try XCTUnwrap(row["incarnation"] as? String)))
+                XCTAssertEqual(row["incarnation"] as? String, preferences.sourceOrigin(for: repo)?.incarnation.uuidString)
+            }
+            if !legacy {
+                let priorFields = object.mutableCopy() as! NSMutableDictionary
+                priorFields.removeObject(forKey: "sourceRows")
+                XCTAssertEqual(priorFields, original, "Only additive source-copy metadata may differ")
+            }
             let reopened = DiscoveryPreferences(defaults: defaults)
+            for repo in reopened.saved {
+                XCTAssertEqual(reopened.sourceOrigin(for: repo)?.incarnation, preferences.sourceOrigin(for: repo)?.incarnation)
+                XCTAssertFalse(reopened.sourceIsHeld(repo))
+            }
             XCTAssertEqual(reopened.profile, profile)
             XCTAssertEqual(reopened.onboardingDraft, draft)
             XCTAssertEqual(reopened.onboardingDisposition, disposition)
