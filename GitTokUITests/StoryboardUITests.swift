@@ -2,6 +2,173 @@ import XCTest
 
 /// Explicit HTTP fixture and manual narration events test the UI contract, not audible speech.
 @MainActor final class StoryboardUITests: XCTestCase {
+    private let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+
+    private func restoreReduceMotion(_ original: String) throws {
+        XCUIApplication().terminate()
+        var restorationError: Error?
+        do {
+            settings.activate()
+            let toggle = try reduceMotionSwitch()
+            try setReduceMotion(toggle, value: original)
+            motionCapture("reduce-motion-restored-\(original)", app: settings, elements: [toggle])
+        } catch {
+            motionCapture("reduce-motion-restore-failed", app: settings, elements: [])
+            restorationError = error
+        }
+        settings.terminate()
+        XCUIDevice.shared.orientation = .portrait
+        if let restorationError { throw restorationError }
+    }
+
+    // These two cases exercise the actual system setting, not an injected SwiftUI environment.
+    func testSystemReduceMotionOffKeepsCueDrivenTerminal() throws {
+        try systemReduceMotionTerminal(enabled: false)
+    }
+    func testSystemReduceMotionOnKeepsTerminalReadable() throws {
+        try systemReduceMotionTerminal(enabled: true)
+    }
+
+    private func reduceMotionSwitch() throws -> XCUIElement {
+        let toggle = settings.switches["Reduce Motion"]
+        if toggle.exists { return toggle }
+        for name in ["Accessibility", "Motion"] {
+            let row = settings.staticTexts.matching(NSPredicate(format: "label == %@", name)).firstMatch
+            try motionReach(row, in: settings, systemSettings: true)
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        guard toggle.waitForExistence(timeout: 3) else {
+            motionCapture("reduce-motion-switch-missing", app: settings, elements: [])
+            throw NSError(domain: "ReduceMotionSettingsSetup", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Settings Accessibility → Motion did not expose Reduce Motion"])
+        }
+        return toggle
+    }
+    private func setReduceMotion(_ toggle: XCUIElement, value: String) throws {
+        try motionReach(toggle, in: settings, systemSettings: true)
+        if toggle.value as? String != value {
+            // Settings exposes a row-sized named switch containing the actual thumb control.
+            let control = toggle.switches.firstMatch
+            guard control.exists else {
+                motionCapture("reduce-motion-control-missing", app: settings, elements: [toggle])
+                throw NSError(domain: "ReduceMotionSettingsSetup", code: 3,
+                              userInfo: [NSLocalizedDescriptionKey: "Named Reduce Motion row has no nested switch"])
+            }
+            try motionReach(control, in: settings, systemSettings: true)
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: toggle)
+        guard XCTWaiter.wait(for: [changed], timeout: 3) == .completed else {
+            motionCapture("reduce-motion-value-change-failed", app: settings, elements: [toggle])
+            throw NSError(domain: "ReduceMotionSettingsSetup", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "Actual Reduce Motion switch did not reach \(value)"])
+        }
+    }
+    private func motionReach(_ element: XCUIElement, in app: XCUIApplication, systemSettings: Bool = false) throws {
+        for _ in 0..<(systemSettings ? 8 : 16) {
+            let top = app.navigationBars.firstMatch.frame.maxY + 8
+            let bottom = systemSettings ? app.frame.maxY - 40 : app.tabBars.firstMatch.frame.minY - 8
+            if element.exists && element.frame.minY >= top && element.frame.maxY <= bottom && element.isHittable { return }
+            let step = min(140, (bottom - top) / 2 - 8)
+            guard step > 0 else { break }
+            let delta = element.exists ? max(-step, min(step, (top + bottom) / 2 - element.frame.midY)) : -step
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: (top + bottom) / 2))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: delta)),
+                        withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        motionCapture("reduce-motion-unreachable", app: app, elements: [])
+        throw NSError(domain: "ReduceMotionReach", code: 1,
+                      userInfo: [NSLocalizedDescriptionKey: "Element not wholly reachable: \(element.debugDescription)"])
+    }
+    private func motionCapture(_ name: String, app: XCUIApplication, elements: [XCUIElement]) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name; picture.lifetime = .keepAlways; add(picture)
+        let values = elements.map { "\($0.identifier): \($0.label); value=\(String(describing: $0.value)); frame=\($0.frame)" }.joined(separator: "\n")
+        let hierarchy = XCTAttachment(string: values + "\n" + app.debugDescription)
+        hierarchy.name = name + "-values-hierarchy"; hierarchy.lifetime = .keepAlways; add(hierarchy)
+    }
+
+    private func systemReduceMotionTerminal(enabled: Bool) throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        settings.launch()
+        let toggle = try reduceMotionSwitch()
+        let original = try XCTUnwrap(toggle.value as? String)
+        XCTAssertTrue(["0", "1"].contains(original), "Require a verified actual switch value")
+        // XCTest's MainActor teardown block runs even after an app assertion aborts.
+        addTeardownBlock { @MainActor [self] in try restoreReduceMotion(original) }
+        motionCapture("reduce-motion-original-\(enabled)", app: settings, elements: [toggle])
+        try setReduceMotion(toggle, value: enabled ? "1" : "0")
+        motionCapture("reduce-motion-requested-\(enabled)", app: settings, elements: [toggle])
+
+        let app = XCUIApplication()
+        app.configureWalkthroughFixture("visual-walkthrough")
+        app.launchEnvironment["GITTOK_NARRATION_DRIVER"] = "manual"
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        app.launchForReturningUser(); open(app)
+        let next = app.buttons["preview.next"], previous = app.buttons["preview.previous"]
+        let play = app.buttons["preview.play"], position = app.staticTexts["preview.position"]
+        try motionReach(next, in: app); next.tap()
+        XCTAssertEqual(position.label, "2 / 6")
+        XCTAssertEqual(app.staticTexts["preview.title"].label, "One useful path")
+        // Existing runtime captures show the inherited kind identifier on terminal text descendants.
+        let terminal = app.staticTexts.matching(identifier: "storyboard.visual.terminal")
+        let title = terminal.matching(NSPredicate(format: "label == %@", "Provide rows")).firstMatch
+        let kind = terminal.matching(NSPredicate(format: "label == %@", "COMMAND / RESULT")).firstMatch
+        let fullLine = "rows := []Row{{Value: 2}, {Value: 3}}"
+        let full = terminal.matching(NSPredicate(format: "label == %@", fullLine)).firstMatch
+        let second = terminal.matching(NSPredicate(format: "label == %@", "Summarize(rows)")).firstMatch
+        XCTAssertTrue(title.exists); XCTAssertTrue(full.exists); XCTAssertTrue(second.exists)
+        XCTAssertEqual(play.label, "Play narration")
+        try motionReach(play, in: app); play.tap()
+        XCTAssertEqual(play.label, "Pause narration")
+        XCTAssertEqual(position.label, "2 / 6")
+        let cursor = terminal.matching(NSPredicate(format: "label == %@", "▍")).firstMatch
+        let beforeCue = enabled ? full : cursor
+        XCTAssertTrue(beforeCue.waitForExistence(timeout: 3))
+        if enabled { XCTAssertFalse(cursor.exists) }
+        else { XCTAssertFalse(full.exists) }
+        XCTAssertTrue(second.exists)
+        XCTAssertEqual(kind.value as? String, "Waiting for narration cue")
+        try motionReach(beforeCue, in: app)
+        motionCapture("reduce-motion-before-cue-\(enabled)", app: app, elements: [beforeCue, second, kind, play, position])
+        XCTAssertEqual(play.label, "Pause narration", "Capture must remain actively playing")
+
+        let caption = app.staticTexts["storyboard.caption"], word = app.buttons["storyboard.test.word"]
+        let narration = "Pass input rows to the summarizer when you need totals for a report."
+        XCTAssertEqual(caption.label, narration)
+        try motionReach(word, in: app)
+        for expected in ["Pass", "input", "rows"] {
+            word.tap()
+            let spoken = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: caption)
+            XCTAssertEqual(XCTWaiter.wait(for: [spoken], timeout: 3), .completed)
+        }
+        XCTAssertEqual(caption.label, narration)
+        XCTAssertEqual(kind.value as? String, "Cue reached")
+        let partial = terminal.matching(NSPredicate(format: "label ENDSWITH %@", "▍")).firstMatch
+        let afterCue = enabled ? full : partial
+        XCTAssertTrue(afterCue.exists)
+        if enabled {
+            XCTAssertEqual(afterCue.label, fullLine); XCTAssertFalse(partial.exists)
+        } else {
+            let prefix = String(afterCue.label.dropLast())
+            XCTAssertFalse(prefix.isEmpty); XCTAssertTrue(fullLine.hasPrefix(prefix))
+            XCTAssertLessThan(prefix.count, fullLine.count); XCTAssertFalse(full.exists)
+        }
+        XCTAssertTrue(second.exists)
+        try motionReach(afterCue, in: app)
+        motionCapture("reduce-motion-after-cue-\(enabled)", app: app, elements: [afterCue, second, kind, caption, play, position])
+        XCTAssertEqual(play.label, "Pause narration")
+        XCTAssertEqual(position.label, "2 / 6")
+        try motionReach(next, in: app); next.tap()
+        XCTAssertEqual(position.label, "3 / 6")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@", "storyboard.visual.flow", "Follow the rows")).firstMatch.exists)
+        try motionReach(previous, in: app); previous.tap()
+        XCTAssertEqual(position.label, "2 / 6")
+        XCTAssertEqual(play.label, "Play narration")
+        XCTAssertTrue(full.exists); XCTAssertTrue(second.exists)
+    }
+
     private func launch(manual: Bool = true, unavailable: Bool = false, suite: String = UUID().uuidString) -> XCUIApplication {
         let app = XCUIApplication()
         app.configureWalkthroughFixture("visual-walkthrough", id: suite)
