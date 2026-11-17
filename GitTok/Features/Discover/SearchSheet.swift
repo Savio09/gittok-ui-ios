@@ -6,6 +6,8 @@ struct FolioSearchSheet: View {
     let onOpen: (RepoPreview) -> Void
     let onLookup: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @FocusState private var searching: Bool
 
     var body: some View {
@@ -53,7 +55,7 @@ struct FolioSearchSheet: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
-                FolioSheetHeading(eyebrow: "FOLLOW YOUR CURIOSITY", title: "Search projects.")
+                heading
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Folio.secondary)
                     TextField("Name, topic, or owner/repository", text: $store.query)
@@ -72,5 +74,24 @@ struct FolioSearchSheet: View {
         .task { searching = true }
         .task(id: store.requestID) { await store.performRequest() }
         .onDisappear { store.cancel() }
+    }
+
+    @ViewBuilder private var heading: some View {
+        if dynamicTypeSize.isAccessibilitySize && verticalSizeClass == .compact {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("FOLLOW YOUR CURIOSITY")
+                        .font(.system(size: 9, weight: .semibold)).tracking(1.2).foregroundStyle(Folio.accentText)
+                    Text("Search projects.").font(Folio.serif(28)).tracking(-0.7).accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 0)
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.caption).frame(width: 32, height: 32)
+                        .background(Folio.paper, in: Circle()).frame(width: 44, height: 44)
+                }.accessibilityLabel("Close dialog")
+            }
+        } else {
+            FolioSheetHeading(eyebrow: "FOLLOW YOUR CURIOSITY", title: "Search projects.")
+        }
     }
 }

@@ -14,6 +14,9 @@ const walkthroughPolls = new Map();
 const searchAttempts = new Map();
 // Synthetic metadata fixture for finding a project absent from Discover; never a runtime or analysis claim.
 const searchProject = {id:'example/unlisted-project',owner:'example',name:'unlisted-project',slug:'example/unlisted-project',kind:'other',language:'Swift',description:'Repository search transport fixture outside the Discover feed.',github_url:'https://github.com/example/unlisted-project'};
+// Synthetic presentation data only; never included in Discover or ordinary queries.
+const longSearchSlug = 'accessibility-fixture/long-repository-name-for-keyboard-and-large-text-navigation';
+const longSearchProject = {id:longSearchSlug,owner:'accessibility-fixture',name:'long-repository-name-for-keyboard-and-large-text-navigation',slug:longSearchSlug,kind:'other',language:'TypeScript',description:'Synthetic search presentation data for long repository names. This deliberately extended description checks readable wrapping and the existing two-line summary while opening the matching metadata preview.',github_url:'https://github.com/'+longSearchSlug};
 const load = name => fixtures[name];
 const names = ['preview.inferred.json', 'pocketbase__pocketbase.preview.json', 'charmbracelet__glow.preview.json', 'rack__rack.preview.json'];
 const previews = new Map(names.map(name => { const p = load(name); return [p.id, p]; }));
@@ -174,11 +177,13 @@ http.createServer((req,res) => {
   if(!query) return send(400,{error:'Enter a search.'});
   if(query==='offline') return send(503,{error:'Repository search is temporarily unavailable. Try again shortly.'});
   if(query==='nothing') return send(200,{items:[]});
+  if(query==='accessibility-long-result') return send(200,{items:[longSearchProject]});
   if(query.startsWith('retry-')) { const count=searchAttempts.get(query)||0;searchAttempts.set(query,count+1);if(count===0)return send(503,{error:'Temporary search fixture failure.'}); }
   const second={...searchProject,id:'example/another-project',name:'another-project',slug:'example/another-project',github_url:'https://github.com/example/another-project'};
   return u.searchParams.get('cursor')==='search-page-two' ? send(200,{items:[searchProject,second]}) : send(200,{items:[searchProject],next_cursor:'search-page-two'});
  }
  if(route === '/v1/repos/example/unlisted-project/preview') return send(200,{...searchProject,sections:[{kind:'idea',title:'Outside the feed',body:searchProject.description,claims:[]}]});
+ if(route === '/v1/repos/'+longSearchSlug+'/preview') return send(200,{...longSearchProject,sections:[{kind:'idea',title:'Long search result opened',body:longSearchProject.description,claims:[]}]});
  if(route === '/v1/feed') {
   const respond = () => {
    if(mode === 'empty') return send(200,{items:[]});

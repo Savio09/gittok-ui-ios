@@ -55,6 +55,29 @@ test('search retry and cursor state stays separate from discovery', async () => 
   const feed = await (await fetch(`${base}/v1/feed`)).json();
   assert.equal(feed.items.some(item => item.slug === 'example/unlisted-project'), false);
 });
+test('long search presentation fixture stays isolated and opens matching metadata', async () => {
+  const slug = 'accessibility-fixture/long-repository-name-for-keyboard-and-large-text-navigation';
+  const response = await fetch(`${base}/v1/repos/search?q=accessibility-long-result`);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].slug, slug);
+  assert.equal(result.items[0].language, 'TypeScript');
+  assert.equal(result.next_cursor, undefined);
+  const previewResponse = await fetch(`${base}/v1/repos/${slug}/preview`);
+  assert.equal(previewResponse.status, 200);
+  const preview = await previewResponse.json();
+  assert.equal(preview.slug, slug);
+  assert.equal(preview.description, result.items[0].description);
+  assert.equal(preview.sections[0].title, 'Long search result opened');
+  assert.deepEqual(preview.sections[0].claims, []);
+  assert.equal(preview.sections[0].media, undefined);
+  const ordinary = await (await fetch(`${base}/v1/repos/search?q=unlisted`)).json();
+  assert.equal(ordinary.items[0].slug, 'example/unlisted-project');
+  assert.equal(ordinary.items.some(item => item.slug === slug), false);
+  const feed = await (await fetch(`${base}/v1/feed`)).json();
+  assert.equal(feed.items.some(item => item.slug === slug), false);
+});
 test('walkthrough jobs progress through the scripted protocol only', async () => {
   const start = await fetch(`${base}/visual-walkthrough/v1/repos/example/row-report/walkthrough`, { method: 'POST' });
   assert.equal(start.status, 202);
