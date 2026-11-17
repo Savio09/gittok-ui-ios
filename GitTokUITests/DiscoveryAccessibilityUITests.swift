@@ -4,6 +4,12 @@ import XCTest
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
+    override func tearDownWithError() throws {
+        // XCTest assertion aborts need not unwind Swift defer blocks.
+        XCUIApplication().terminate()
+        XCUIDevice.shared.orientation = .portrait
+        try super.tearDownWithError()
+    }
     private func application(mode: String = "", large: Bool) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["GITTOK_BASE_URL"] = "http://127.0.0.1:18580/gittok" + mode
@@ -17,7 +23,7 @@ import XCTest
         for _ in 0..<24 {
             let top = (discover ? app.buttons["filter.All"].frame.maxY : app.buttons["search.open"].frame.maxY) + 8
             let bottom = app.tabBars.firstMatch.frame.minY - 8
-            if element.exists && element.isHittable && element.frame.minY >= top && element.frame.maxY <= bottom { return }
+            if element.exists && element.frame.minY >= top && element.frame.maxY <= bottom && element.isHittable { return }
             // Center the element with a bounded displacement; a fixed step can
             // oscillate across a short landscape viewport or move a clipped edge away.
             let step = min(140, (bottom - top) / 2 - 8)
