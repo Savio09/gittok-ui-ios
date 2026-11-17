@@ -85,6 +85,82 @@ import XCTest
         }
     }
 
+    func testStoryboardControlsAdaptAndNarrationTitlesRemainReadable() {
+        for large in [false, true] {
+            let app = open(mode: "visual-walkthrough", slug: "example/row-report", large: large, walkthrough: true)
+            defer { app.terminate() }
+            let size = large ? "AX5" : "normal"
+            let previous = app.buttons["preview.previous"], play = app.buttons["preview.play"], next = app.buttons["preview.next"]
+            let position = app.staticTexts["preview.position"]
+            XCTAssertEqual(position.label, "1 / 6")
+            XCTAssertFalse(previous.isEnabled)
+            XCTAssertTrue(next.isEnabled)
+            XCTAssertEqual(play.label, "Play narration")
+            reach(play, in: app, discover: false, preview: true)
+            capture("storyboard-controls-play-\(size)", app: app, elements: [previous, play, next, position])
+            XCTAssertGreaterThanOrEqual(play.frame.minX, app.frame.minX)
+            XCTAssertLessThanOrEqual(play.frame.maxX, app.frame.maxX)
+            if large {
+                XCTAssertGreaterThanOrEqual(play.frame.minY, previous.frame.maxY - 1,
+                                           "AX narration must receive a separate row after Previous")
+                XCTAssertGreaterThanOrEqual(next.frame.minY, play.frame.maxY - 1,
+                                           "AX Next must follow the narration row")
+                tap(play)
+                let playing = expectation(for: NSPredicate(format: "label == %@", "Pause narration"), evaluatedWith: play)
+                wait(for: [playing], timeout: 3)
+                reach(play, in: app, discover: false, preview: true)
+                capture("storyboard-controls-pause-AX5", app: app, elements: [previous, play, next, position])
+                tap(play)
+                let paused = expectation(for: NSPredicate(format: "label == %@", "Resume narration"), evaluatedWith: play)
+                wait(for: [paused], timeout: 3)
+                reach(play, in: app, discover: false, preview: true)
+                capture("storyboard-controls-resume-AX5", app: app, elements: [previous, play, next, position])
+                XCTAssertEqual(position.label, "1 / 6")
+            } else {
+                XCTAssertLessThanOrEqual(previous.frame.maxX, play.frame.minX + 1)
+                XCTAssertLessThanOrEqual(play.frame.maxX, next.frame.minX + 1)
+                XCTAssertLessThan(max(previous.frame.minY, max(play.frame.minY, next.frame.minY)),
+                                  min(previous.frame.maxY, min(play.frame.maxY, next.frame.maxY)))
+            }
+        }
+    }
+
+    func testAX5StoryboardNavigationReplayAndEvidencePreserveState() {
+        let app = open(mode: "visual-walkthrough", slug: "example/row-report", large: true, walkthrough: true)
+        defer { app.terminate() }
+        let previous = app.buttons["preview.previous"], play = app.buttons["preview.play"], next = app.buttons["preview.next"]
+        let position = app.staticTexts["preview.position"], title = app.staticTexts["preview.title"]
+        XCTAssertEqual(position.label, "1 / 6")
+        XCTAssertFalse(previous.isEnabled)
+        reach(next, in: app, discover: false, preview: true)
+        tap(next)
+        XCTAssertEqual(position.label, "2 / 6")
+        XCTAssertEqual(title.label, "One useful path")
+        XCTAssertEqual(play.label, "Play narration")
+        reach(previous, in: app, discover: false, towardStart: true, preview: true)
+        tap(previous)
+        XCTAssertEqual(position.label, "1 / 6")
+        XCTAssertEqual(title.label, "The idea")
+        XCTAssertFalse(previous.isEnabled)
+        let replay = app.buttons["preview.replay"]
+        reach(replay, in: app, discover: false, preview: true)
+        capture("storyboard-controls-replay-AX5", app: app, elements: [replay, position, play, next])
+        tap(replay)
+        let playing = expectation(for: NSPredicate(format: "label == %@", "Pause narration"), evaluatedWith: play)
+        wait(for: [playing], timeout: 3)
+        XCTAssertEqual(position.label, "1 / 6")
+        let source = app.buttons["preview.sources"]
+        reach(source, in: app, discover: false, towardStart: true, preview: true)
+        tap(source)
+        let evidence = app.staticTexts["Evidence, not guesswork."]
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Not executed"].exists)
+        capture("storyboard-controls-evidence-AX5", app: app, elements: [evidence, app.buttons["Close dialog"]])
+        tap(app.buttons["Close dialog"])
+        XCTAssertEqual(position.label, "1 / 6")
+        XCTAssertEqual(play.label, "Resume narration")
+    }
+
     func testSourceAttributionScalesBeforeItsTitle() {
         attribution(mode: "p2-library", slug: "example/library", text: "01 / SOURCE STORY", position: "1 / 2", metadata: false)
     }

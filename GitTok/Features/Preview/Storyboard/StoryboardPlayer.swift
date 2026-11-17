@@ -113,18 +113,20 @@ private struct StoryboardContent: View {
     }
     private var controls: some View {
         VStack(spacing: 4) {
-            HStack(spacing: 6) {
-                Button { playback.previous() } label: { Image(systemName: "backward.end.fill").frame(width: 44, height: 44) }
-                    .disabled(playback.index == 0).accessibilityLabel("Previous walkthrough beat").accessibilityIdentifier("preview.previous")
-                Spacer(minLength: 0)
-                Button { playback.toggle() } label: {
-                    Label(playback.buttonTitle, systemImage: playback.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.caption.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 44)
-                        .overlay(Capsule().stroke(Folio.paper.opacity(0.3)))
-                }.disabled(!active || playback.state == .unavailable).accessibilityIdentifier("preview.play")
-                Spacer(minLength: 0)
-                Button { playback.next() } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44) }
-                    .disabled(playback.index == playback.beats.count - 1).accessibilityLabel("Next walkthrough beat").accessibilityIdentifier("preview.next")
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 6) {
+                    previousButton
+                    narrationButton
+                    nextButton
+                }
+            } else {
+                HStack(spacing: 6) {
+                    previousButton
+                    Spacer(minLength: 0)
+                    narrationButton
+                    Spacer(minLength: 0)
+                    nextButton
+                }
             }
             HStack {
                 Button { playback.replay() } label: { Label("Replay beat", systemImage: "arrow.counterclockwise").font(.caption2).frame(minHeight: 44) }
@@ -133,6 +135,22 @@ private struct StoryboardContent: View {
                 Text("\(playback.index + 1) / \(playback.beats.count)").font(.caption2.monospacedDigit()).accessibilityIdentifier("preview.position")
             }
         }.foregroundStyle(Folio.paper)
+    }
+    private var previousButton: some View {
+        Button { playback.previous() } label: { Image(systemName: "backward.end.fill").frame(width: 44, height: 44) }
+            .disabled(playback.index == 0).accessibilityLabel("Previous walkthrough beat").accessibilityIdentifier("preview.previous")
+    }
+    private var narrationButton: some View {
+        Button { playback.toggle() } label: {
+            Label(playback.buttonTitle, systemImage: playback.isPlaying ? "pause.fill" : "play.fill")
+                .font(.caption.weight(.semibold)).padding(.horizontal, 12)
+                .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
+                .overlay(Capsule().stroke(Folio.paper.opacity(0.3)))
+        }.disabled(!active || playback.state == .unavailable).accessibilityIdentifier("preview.play")
+    }
+    private var nextButton: some View {
+        Button { playback.next() } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44) }
+            .disabled(playback.index == playback.beats.count - 1).accessibilityLabel("Next walkthrough beat").accessibilityIdentifier("preview.next")
     }
     #if DEBUG
     private var testControls: some View {
