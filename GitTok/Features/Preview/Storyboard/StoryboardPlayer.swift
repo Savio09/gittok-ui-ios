@@ -36,6 +36,9 @@ struct StoryboardPlayer: View {
 }
 
 private struct StoryboardContent: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var headerFontSize: CGFloat = 8
+    @ScaledMetric(relativeTo: .caption2) private var provenanceFontSize: CGFloat = 9
     let playback: StoryboardPlayback
     var active: Bool
     let onEvidence: (String?) -> Void
@@ -44,10 +47,19 @@ private struct StoryboardContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             sceneNavigation
-            HStack(alignment: .firstTextBaseline) {
-                Text(playback.beat.sceneTitle).font(.caption.weight(.semibold)).accessibilityIdentifier("preview.title")
-                Spacer(minLength: 4)
-                Text("SOURCE WALKTHROUGH").font(.system(size: 8, weight: .medium)).tracking(1)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(playback.beat.sceneTitle).font(.caption.weight(.semibold)).accessibilityIdentifier("preview.title")
+                        Text("SOURCE WALKTHROUGH").font(.system(size: headerFontSize, weight: .medium)).tracking(1)
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(playback.beat.sceneTitle).font(.caption.weight(.semibold)).accessibilityIdentifier("preview.title")
+                        Spacer(minLength: 4)
+                        Text("SOURCE WALKTHROUGH").font(.system(size: headerFontSize, weight: .medium)).tracking(1)
+                    }
+                }
             }.foregroundStyle(Folio.paper.opacity(0.9))
             StoryboardVisual(visual: playback.beat.visual, revealed: playback.revealed, progress: playback.visualProgress, playing: playback.isPlaying)
             StoryboardCaption(narration: playback.beat.narration, wordRange: playback.wordRange)
@@ -55,12 +67,23 @@ private struct StoryboardContent: View {
                 Label("No native voice is available. Read the captions and use the arrows.", systemImage: "speaker.slash")
                     .font(.caption2).foregroundStyle(Folio.paper).accessibilityIdentifier("storyboard.unavailable")
             }
-            HStack {
-                Button { playback.pause(); onEvidence(playback.beat.evidenceID) } label: {
-                    Label("Read supporting source", systemImage: "text.magnifyingglass").font(.caption.weight(.semibold)).frame(minHeight: 44)
-                }.accessibilityIdentifier("preview.sources")
-                Spacer(minLength: 4)
-                Text("Source only · Not executed").font(.system(size: 9)).accessibilityIdentifier("preview.source-mode")
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button { playback.pause(); onEvidence(playback.beat.evidenceID) } label: {
+                            Label("Read supporting source", systemImage: "text.magnifyingglass").font(.caption.weight(.semibold)).frame(minHeight: 44)
+                        }.accessibilityIdentifier("preview.sources")
+                        Text("Source only · Not executed").font(.system(size: provenanceFontSize)).accessibilityIdentifier("preview.source-mode")
+                    }
+                } else {
+                    HStack {
+                        Button { playback.pause(); onEvidence(playback.beat.evidenceID) } label: {
+                            Label("Read supporting source", systemImage: "text.magnifyingglass").font(.caption.weight(.semibold)).frame(minHeight: 44)
+                        }.accessibilityIdentifier("preview.sources")
+                        Spacer(minLength: 4)
+                        Text("Source only · Not executed").font(.system(size: provenanceFontSize)).accessibilityIdentifier("preview.source-mode")
+                    }
+                }
             }.foregroundStyle(Folio.paper.opacity(0.9))
             controls
             #if DEBUG

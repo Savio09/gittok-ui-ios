@@ -4,6 +4,7 @@ import Combine
 import GitTokCore
 
 struct PreviewPlayer: View {
+    @ScaledMetric(relativeTo: .caption2) private var attributionFontSize: CGFloat = 9
     let repo: RepoPreview
     let onEvidence: (String?) -> Void
     var active = true
@@ -63,7 +64,7 @@ struct PreviewPlayer: View {
                     WalkthroughScene(page: page)
                 } else { SourceOverview(repo: repo, page: page) }
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(String(format: "%02d / %@", index + 1, page.media == nil ? page.provenance.title.uppercased() : "PREVIEW")).font(.system(size: 9, weight: .medium)).tracking(1.2).foregroundStyle(Folio.paper.opacity(0.8)).accessibilityIdentifier("preview.attribution")
+                    Text(String(format: "%02d / %@", index + 1, page.media == nil ? page.provenance.title.uppercased() : "PREVIEW")).font(.system(size: attributionFontSize, weight: .medium)).tracking(1.2).foregroundStyle(Folio.paper.opacity(0.8)).accessibilityIdentifier("preview.attribution")
                     Text(page.title).font(Folio.serif(28)).foregroundStyle(Folio.paper).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("preview.title")
                     if !page.body.isEmpty && (!repo.isWalkthrough || page.media != nil) { Text(page.body).font(.footnote).foregroundStyle(Folio.paper.opacity(0.85)).fixedSize(horizontal: false, vertical: true) }
                     if !page.claims.isEmpty {
@@ -105,10 +106,11 @@ struct PreviewPlayer: View {
 /// Scene prose and statement order come directly from the accepted source story.
 /// Numbered markers show reading order, without asserting causal relationships.
 private struct WalkthroughScene: View {
+    @ScaledMetric(relativeTo: .caption2) private var headerFontSize: CGFloat = 9
     let page: PreviewPage
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("SOURCE WALKTHROUGH").font(.system(size: 9, weight: .medium)).tracking(1.5).foregroundStyle(Folio.secondary)
+            Text("SOURCE WALKTHROUGH").font(.system(size: headerFontSize, weight: .medium)).tracking(1.5).foregroundStyle(Folio.secondary)
             if page.claims.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
