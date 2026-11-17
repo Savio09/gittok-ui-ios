@@ -19,6 +19,8 @@ import Observation
                                  incarnation: record.incarnation, address: address, githubID: row.savedGitHubID,
                                  fingerprint: record.fingerprint, importedHold: record.hold)
     }
+    /// A retained route must return to Saved instead of upgrading a stale bookmark origin.
+    public func isCurrentSourceOrigin(_ origin: SavedSourceOrigin) -> Bool { matchesSourceOrigin(origin) }
     func matchesSourceOrigin(_ origin: SavedSourceOrigin) -> Bool {
         origin.preferences == sourceBinding && sourceRecords[origin.savedIdentity]?.incarnation == origin.incarnation
             && sourceRecords[origin.savedIdentity]?.address == origin.address.slug.lowercased()
@@ -125,7 +127,7 @@ import Observation
     public private(set) var onboardingDisposition = OnboardingDisposition.notStarted
     public private(set) var onboardingDraft: OnboardingDraft?
     public private(set) var resetID = UUID()
-    let owner: PreferenceOwner
+    public let owner: PreferenceOwner
     private let defaults: UserDefaults
     private let key: String
     private struct LegacySnapshot: Codable { let saved: [RepoPreview]; let interests: [String] }

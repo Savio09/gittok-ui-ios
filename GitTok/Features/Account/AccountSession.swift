@@ -23,6 +23,27 @@ import GitTokCore
         sourceGeneration == generation && self.owner == owner && sessionID == session
             && browsingURL == endpoint && foreground
     }
+    @ObservationIgnored private var sourceCopies: SourceCopyOwner?
+    @ObservationIgnored private var sourceCopyPreferences: DiscoveryPreferences?
+    @ObservationIgnored private var sourceCopyReadingIdentity: UUID?
+    @ObservationIgnored private var sourceCopyPreferenceOwner: PreferenceOwner?
+    @ObservationIgnored private var sourceCopySession: String?
+    @ObservationIgnored private var sourceCopyEndpoint: URL?
+    /// One passive binding. Foreground/selection still belong to individual source requests.
+    func sourceCopyOwner(for preferences: DiscoveryPreferences, endpoint: URL?) -> SourceCopyOwner? {
+        guard preferences.owner == owner, browsingURL == endpoint else { return nil }
+        if let sourceCopies, sourceCopyPreferences === preferences, sourceCopyReadingIdentity == sourceReadingIdentity,
+           sourceCopyPreferenceOwner == owner, sourceCopySession == sessionID, sourceCopyEndpoint == endpoint { return sourceCopies }
+        let reading = sourceReadingIdentity, expectedOwner = owner, session = sessionID
+        let replacement = SourceCopyOwner(preferences: preferences, isCurrent: { [weak self] in
+            guard let self else { return false }
+            return self.sourceCopyPreferences === preferences && self.sourceReadingIdentity == reading
+                && self.owner == expectedOwner && self.sessionID == session && self.browsingURL == endpoint
+        })
+        sourceCopyPreferences = preferences; sourceCopyReadingIdentity = reading; sourceCopyPreferenceOwner = expectedOwner
+        sourceCopySession = session; sourceCopyEndpoint = endpoint; sourceCopies = replacement
+        return replacement
+    }
     private var retainedOwner: PreferenceOwner?
     private var retainedSession: String?
     private var eventTask: Task<Void, Never>?

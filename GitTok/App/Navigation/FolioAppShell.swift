@@ -5,6 +5,7 @@ import GitTokCore
 struct RepositoryRoute: Hashable {
     let intent: WalkthroughOwner.Route
     var evidence = false
+    var sourceOrigin: SavedSourceOrigin?
     var address: RepoAddress { intent.address }
 }
 enum AppTab: String, CaseIterable { case discover, saved, profile }
@@ -86,7 +87,7 @@ struct FolioAppShell: View {
                     onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onFilters: { present(.filters) }, onSettings: { present(.settings) }, onOpen: open)
             }.tabItem { Label("Discover", systemImage: "safari").accessibilityIdentifier("nav.discover") }.tag(AppTab.discover)
             navigationStack(for: .saved) {
-                FolioSavedView(onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onExplore: { select(.discover, reset: true) }, onOpen: { open($0, false) })
+                FolioSavedView(onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onExplore: { select(.discover, reset: true) }, onOpen: openSaved)
             }.tabItem { Label("Saved", systemImage: "bookmark").accessibilityIdentifier("nav.saved") }.tag(AppTab.saved)
             navigationStack(for: .profile) {
                 FolioProfileView(languages: languages, onSearch: { present(.search) }, onForYou: { personalized = true; select(.discover, reset: true) }, onSettings: { present(.settings) }, onLookup: { present(.lookup) }, onEdit: { profileEditor = ProfileEditorSession(preferences: preferences) })
@@ -98,7 +99,9 @@ struct FolioAppShell: View {
         .task { await feed.refresh() }
         .onChange(of: ObjectIdentifier(preferences), initial: true) { _, _ in
             walkthrough.registerPreferences(preferences, owner: owner)
+            retireInvalidSavedRoutes()
         }
+        .onChange(of: preferences.saved.compactMap { preferences.sourceOrigin(for: $0) }) { _, _ in retireInvalidSavedRoutes() }
         .sheet(item: $navigation.sheet, onDismiss: finishSheet) { item in
             switch item {
             case .search:
@@ -133,6 +136,7 @@ struct FolioAppShell: View {
             walkthrough.unregisterPreferences(preferences)
             walkthrough.registerPreferences(replacement, owner: current)
             observedPreferenceResetID = replacement.resetID; preferences = replacement
+            retireInvalidSavedRoutes()
             personalized = false; filter = "All"; profileEditor = nil
             showOnboarding = false
             if navigation.sheet == .account { navigation.sheet = nil }
@@ -159,17 +163,37 @@ struct FolioAppShell: View {
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: RepositoryRoute.self) { route in
                     let generation = account.sourceGeneration, sourceOwner = account.owner, session = account.sessionID
-                    DetailView(route: route.intent, api: api, walkthrough: walkthrough, openEvidenceOnLoad: route.evidence,
+                    let sourceCopies = account.sourceCopyOwner(for: preferences, endpoint: sourceEndpoint)
+                    let validOrigin = route.sourceOrigin.map(preferences.isCurrentSourceOrigin) ?? true
+                    DetailView(route: route.intent, api: api, walkthrough: walkthrough, sourceCopies: sourceCopies,
+                        savedSourceOrigin: route.sourceOrigin, validSourceOrigin: validOrigin, openEvidenceOnLoad: route.evidence,
                         sourceContext: SourceReadingContext(generation: generation, foregroundReturn: foregroundReturn,
                             selected: navigation.tab == value && navigation.paths[value]?.last == route, foreground: account.foreground, readingIdentity: account.sourceReadingIdentity),
                         sourceIsCurrent: {
                             navigation.tab == value && navigation.paths[value]?.last == route
+                                && preferences.owner == account.owner && (route.sourceOrigin.map(preferences.isCurrentSourceOrigin) ?? true)
                                 && account.sourceContextIsCurrent(generation, owner: sourceOwner, session: session, endpoint: sourceEndpoint)
                         },
                         isActive: navigation.tab == value && navigation.paths[value]?.last == route && navigation.sheet == nil && !showOnboarding && !editingProfile && account.foreground,
                         onSkip: { select(.discover, reset: true) })
                 }
         }
+    }
+    private func retireInvalidSavedRoutes() {
+        guard preferences.owner == account.owner else { return }
+        for tab in AppTab.allCases {
+            let old = navigation.paths[tab, default: []]
+            let valid = old.filter { $0.sourceOrigin.map(preferences.isCurrentSourceOrigin) ?? true }
+            if old != valid { navigation.replacePath(valid, for: tab, owner: walkthrough) }
+        }
+        if let pending = navigation.pendingRoute, let origin = pending.sourceOrigin, !preferences.isCurrentSourceOrigin(origin) {
+            navigation.stage(nil, owner: walkthrough)
+        }
+    }
+    private func openSaved(_ origin: SavedSourceOrigin) {
+        guard preferences.isCurrentSourceOrigin(origin) else { return }
+        let route = RepositoryRoute(intent: walkthrough.openProject(origin.address), sourceOrigin: origin)
+        navigation.paths[navigation.tab, default: []].append(route)
     }
     private func present(_ value: AppSheet) { navigation.sheetOrigin = navigation.tab; navigation.sheet = value }
     private func select(_ value: AppTab, reset: Bool = false) {

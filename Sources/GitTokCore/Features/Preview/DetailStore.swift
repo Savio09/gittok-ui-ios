@@ -92,9 +92,10 @@ import Observation
     private var savedSourceOrigin: SavedSourceOrigin?
     public func bindSourceCopies(_ owner: SourceCopyOwner, origin: SavedSourceOrigin? = nil) {
         guard sourceCopyOwner !== owner || savedSourceOrigin != origin else { return }
+        let retainedIdentity = sourceCopyOwner?.retainedIdentity(for: self)
         cancelSource(); sourceCopyOwner?.unregister(self)
         sourceCopyOwner = owner; savedSourceOrigin = origin
-        if !owner.register(self, origin: origin) { holdSourceCopy() }
+        if !owner.register(self, origin: origin, retainedSource: sourcePreview, previousIdentity: retainedIdentity) { holdSourceCopy() }
     }
     private var sourcePreview: RepoPreview?
     private var sourcePreviewIdentity: String?

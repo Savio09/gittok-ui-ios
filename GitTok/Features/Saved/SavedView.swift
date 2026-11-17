@@ -5,7 +5,7 @@ struct FolioSavedView: View {
     let onSearch: () -> Void
     let onProfile: () -> Void
     let onExplore: () -> Void
-    let onOpen: (RepoPreview) -> Void
+    let onOpen: (SavedSourceOrigin) -> Void
     @Environment(DiscoveryPreferences.self) private var preferences
     var body: some View {
         ScrollView {
@@ -21,14 +21,20 @@ struct FolioSavedView: View {
                         }.padding(.vertical, 36)
                     }
                     ForEach(preferences.saved, id: \.savedIdentity) { repo in
+                        let origin = preferences.sourceOrigin(for: repo)
                         HStack(spacing: 4) {
-                            Button { onOpen(repo) } label: {
+                            Button {
+                                guard let origin, preferences.isCurrentSourceOrigin(origin),
+                                      let current = preferences.sourceOrigin(for: repo) else { return }
+                                onOpen(current)
+                            } label: {
                                 HStack(alignment: .top, spacing: 10) {
                                     RepositoryMark(repo: repo)
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(repo.name).font(.subheadline.weight(.semibold)).foregroundStyle(Folio.ink)
                                         Text(repo.description).font(.caption).foregroundStyle(Folio.secondary).lineLimit(2).multilineTextAlignment(.leading)
-                                        Text([repo.language, repo.kindTitle].compactMap { $0 }.joined(separator: " · ")).font(.caption2).foregroundStyle(Folio.accentText)
+                                        Text(preferences.sourceIsHeld(repo) ? "Source check required" : [repo.language, repo.kindTitle].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.caption2).foregroundStyle(Folio.accentText)
                                     }
                                     Spacer(minLength: 0)
                                     Image(systemName: "arrow.right").font(.caption).padding(.top, 4)

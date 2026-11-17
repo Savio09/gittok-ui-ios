@@ -219,3 +219,36 @@ test('existing-child fixture requires the exact successor body and retains the o
   assert.equal(metrics.posts,2);assert.equal(metrics.childPosts,1);assert.equal(metrics.gets,1);
   assert.deepEqual(metrics.keys,[parentKey,childKey]);assert.deepEqual(metrics.childBody,body);
 });
+
+test('held source GET releases as503 after paid-ready without changing receipt or other runs', async t => {
+  const crypto = require('node:crypto');
+  const endpoint = `${base}/owner/${crypto.randomUUID()}/paid-withdrawal`;
+  const key = crypto.randomUUID(), headers = { Authorization: 'Bearer offline-session-fixture', 'Idempotency-Key': key };
+  const created = await fetch(`${endpoint}/v1/repos/cli/cli/walkthrough`, { method: 'POST', headers, body: '{}' });
+  assert.equal(created.status, 200);
+  const receipt = await created.json(); assert.equal(receipt.state, 'ready');
+  assert.equal((await fetch(`${endpoint}/fixture/hold-source`, { method: 'POST' })).status, 200);
+  const cancellation = new AbortController(); t.after(() => cancellation.abort());
+  let completed = false;
+  const pending = fetch(`${endpoint}/v1/repos/cli/cli/preview`, { signal: cancellation.signal }).then(response => { completed = true; return response; });
+  pending.catch(() => {});
+  const deadline = Date.now() + 3000;
+  let count;
+  do {
+    count = await (await fetch(`${endpoint}/fixture/metrics`)).json();
+    if (count.sources === 1) break;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  } while (Date.now() < deadline);
+  assert.equal(count.sources, 1); assert.equal(completed, false);
+  const ready = await fetch(`${endpoint}/v1/walkthroughs/${receipt.id}`, { headers });
+  assert.equal(ready.status, 200); assert.equal((await ready.json()).state, 'ready');
+  assert.equal(completed, false);
+  const release = await fetch(`${endpoint}/fixture/release-source-transient`, { method: 'POST' });
+  assert.equal(release.status, 200); assert.deepEqual(await release.json(), { released: 1 });
+  const failed = await pending; assert.equal(failed.status, 503);
+  assert.deepEqual(await failed.json(), { error: 'Explicit source return status fixture.' });
+  const final = await (await fetch(`${endpoint}/fixture/metrics`)).json();
+  assert.equal(final.sources, 1); assert.equal(final.posts, 1); assert.equal(final.gets, 1); assert.deepEqual(final.keys, [key]);
+  const other = `${base}/owner/${crypto.randomUUID()}/paid-withdrawal`;
+  assert.equal((await fetch(`${other}/v1/repos/cli/cli/preview`)).status, 200);
+});

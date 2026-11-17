@@ -37,7 +37,7 @@ struct SavedSourceRecord: Codable {
     private let preferences: DiscoveryPreferences
     private let isCurrent: @MainActor () -> Bool
     private var ordinal: UInt64 = 0
-    fileprivate struct Identity {
+    struct Identity {
         let githubID: Int64?
         let address: String
         let fingerprint: String?
@@ -70,13 +70,15 @@ struct SavedSourceRecord: Codable {
         self.preferences = preferences; self.isCurrent = isCurrent
         preferences.claimSourceCopies(id)
     }
-    @discardableResult func register(_ store: DetailStore, origin: SavedSourceOrigin? = nil) -> Bool {
+    func retainedIdentity(for store: DetailStore) -> Identity? { consumers[ObjectIdentifier(store)]?.identity }
+    @discardableResult func register(_ store: DetailStore, origin: SavedSourceOrigin? = nil,
+                                    retainedSource: RepoPreview? = nil, previousIdentity: Identity? = nil) -> Bool {
         prune()
         guard current, origin.map(preferences.matchesSourceOrigin) ?? true else { return false }
         if let old = consumers[ObjectIdentifier(store)], old.origin == origin { return true }
         guard consumers.count < 256 else { return false }
         let consumer = Consumer(store, origin: origin)
-        if let origin { consumer.identity = identity(origin) }
+        consumer.identity = retainedSource.map(identity) ?? previousIdentity ?? origin.map(identity)
         consumers[ObjectIdentifier(store)] = consumer
         if let origin, origin.importedHold != nil { store.holdSourceCopy() }
         return true

@@ -643,6 +643,30 @@ private final class RefusingPreferencesEncoder: JSONEncoder, @unchecked Sendable
         owner.denied(denial)
         XCTAssertTrue(preferences.sourceIsHeld(repo)); XCTAssertTrue(b.sourceDenied)
     }
+    func testSourceCopyRebindingPreservesReadingAndSeedsOnlyPassiveIdentity() async throws {
+        let suite = "source-copy-rebind-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = DiscoveryPreferences(defaults: defaults), repo = try copyPreview()
+        let original = SourceCopyOwner(preferences: preferences)
+        let aAPI = DeferredCopyAPI(), bAPI = DeferredCopyAPI()
+        let a = DetailStore(api: aAPI), b = DetailStore(api: bAPI), address = try RepoAddress("o/r")
+        a.bindSourceCopies(original); b.bindSourceCopies(original)
+        var request = Task { await a.load(address) }; try await aAPI.finish(.success(repo)); await request.value
+        request = Task { await b.load(address) }; try await bAPI.finish(.success(repo)); await request.value
+        let publication = b.publication, identity = b.previewIdentity
+        let replacement = SourceCopyOwner(preferences: preferences)
+        a.bindSourceCopies(replacement); b.bindSourceCopies(replacement)
+        XCTAssertEqual(b.preview?.description, repo.description); XCTAssertEqual(b.previewIdentity, identity)
+        XCTAssertEqual(b.publication, publication); XCTAssertFalse(b.isLoading)
+        request = Task { await a.load(address) }; try await aAPI.finish(.failure(APIError.http(404, "missing"))); await request.value
+        XCTAssertTrue(a.sourceDenied); XCTAssertTrue(b.sourceDenied)
+        XCTAssertNil(b.preview, "A retained identity must participate in the new binding's passive hold without needing a new GET")
+        let third = SourceCopyOwner(preferences: preferences)
+        b.bindSourceCopies(third)
+        XCTAssertTrue(b.sourceDenied); XCTAssertTrue(b.sourceRecoveryRequiresResume); XCTAssertNil(b.preview)
+        request = Task { await b.load(address) }; try await bAPI.finish(.success(repo)); await request.value
+        XCTAssertEqual(b.preview?.description, repo.description); XCTAssertTrue(b.sourceRecoveryRequiresResume)
+    }
     func testReservedLocalMarkerCannotBecomeSourceSuccess() async throws {
         let store = DetailStore(api: CopyAPI(try copyPreview(presentation: "source-check-required")))
         await store.load(try RepoAddress("o/r"))

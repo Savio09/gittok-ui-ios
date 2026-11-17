@@ -8,19 +8,26 @@ struct DetailView: View {
     let isActive: Bool
     let sourceContext: SourceReadingContext
     let sourceIsCurrent: @MainActor () -> Bool
+    let sourceCopies: SourceCopyOwner?
+    let savedSourceOrigin: SavedSourceOrigin?
+    let validSourceOrigin: Bool
     @State private var store: DetailStore
     @State private var evidence: EvidencePresentation?
     @State private var openedInitialEvidence = false
     @State private var showingCreateConfirmation = false
-    private var walkthroughActive: Bool { isActive && evidence == nil }
+    private var walkthroughActive: Bool { isActive && evidence == nil && sourceCopies != nil && validSourceOrigin }
     @Environment(AccountSession.self) private var account
     @Environment(DiscoveryPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
 
-    init(route: WalkthroughOwner.Route, api: any RepositoryAPI, walkthrough: WalkthroughOwner, openEvidenceOnLoad: Bool = false, sourceContext: SourceReadingContext, sourceIsCurrent: @escaping @MainActor () -> Bool, isActive: Bool = true, onSkip: (() -> Void)? = nil) {
+    init(route: WalkthroughOwner.Route, api: any RepositoryAPI, walkthrough: WalkthroughOwner,
+         sourceCopies: SourceCopyOwner?, savedSourceOrigin: SavedSourceOrigin?, validSourceOrigin: Bool, openEvidenceOnLoad: Bool = false, sourceContext: SourceReadingContext, sourceIsCurrent: @escaping @MainActor () -> Bool, isActive: Bool = true, onSkip: (() -> Void)? = nil) {
         self.sourceContext = sourceContext; self.sourceIsCurrent = sourceIsCurrent
+        self.sourceCopies = sourceCopies; self.savedSourceOrigin = savedSourceOrigin; self.validSourceOrigin = validSourceOrigin
         self.address = route.address; self.openEvidenceOnLoad = openEvidenceOnLoad; self.isActive = isActive; self.onSkip = onSkip
-        _store = State(initialValue: walkthrough.makeDetailStore(api: api, route: route))
+        let detail = walkthrough.makeDetailStore(api: api, route: route)
+        if let sourceCopies, validSourceOrigin { detail.bindSourceCopies(sourceCopies, origin: savedSourceOrigin) }
+        _store = State(initialValue: detail)
     }
     var body: some View {
         let admission = store.evidenceAdmission
@@ -137,9 +144,9 @@ struct DetailView: View {
             .toolbar(.visible, for: .navigationBar)
             .toolbarBackground(Folio.paper, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { if let repo = store.preview { BookmarkButton(repo: repo) } } }
-            .onChange(of: sourceContext, initial: true) { _, context in
-                store.updateSourceContext(address, context: context, isCurrent: sourceIsCurrent)
-            }
+            .onChange(of: sourceContext, initial: true) { _, _ in updateSourceBinding() }
+            .onChange(of: sourceCopies.map(ObjectIdentifier.init), initial: true) { _, _ in updateSourceBinding() }
+            .onChange(of: validSourceOrigin) { _, _ in updateSourceBinding() }
             .onChange(of: walkthroughActive, initial: true) { _, active in store.setWalkthroughActive(active) }
             .onDisappear { store.setWalkthroughActive(false); store.cancelSourceIfInactive() }
             // Publication revisions distinguish genuine refreshes from withdrawal fallbacks, including identical pages.
@@ -172,6 +179,12 @@ struct DetailView: View {
                 }
             }
             .sheet(item: $evidence) { EvidenceSheet(presentation: $0, sourceCheckMessage: store.sourceCheck.message(showingWalkthrough: $0.repo.isWalkthrough)) }
+    }
+    private func updateSourceBinding() {
+        // A preferences/account transition must not bind the retained store to an invalid pair.
+        guard let sourceCopies, validSourceOrigin else { store.cancelSourceIfInactive(); return }
+        store.bindSourceCopies(sourceCopies, origin: savedSourceOrigin)
+        store.updateSourceContext(address, context: sourceContext, isCurrent: sourceIsCurrent)
     }
     private func presentEvidence(repo: RepoPreview, admission: SourceEvidenceAdmission?, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0) {
         guard store.mayPresentEvidence(repo, admission: admission) else { return }

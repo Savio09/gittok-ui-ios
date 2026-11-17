@@ -68,7 +68,7 @@ http.createServer((req,res) => {
   const run=ownerRuns.get(ownerRun);
   if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,advice:run.advice,keys:run.keys,...(ownerMode==='existing-child'?{childPosts:run.childPosts||0,childBody:run.childBody}: {})});
   if (route === '/fixture/hold-source' && req.method === 'POST') { run.holdSource=true;run.sourceWaiters=[];return send(200,{held:true}); }
-  if (route === '/fixture/release-source-denied' && req.method === 'POST') { run.sourceStatus=404;run.holdSource=false;const waiting=run.sourceWaiters.splice(0);for(const release of waiting)release();return send(200,{released:waiting.length}); }
+  if (['/fixture/release-source-denied','/fixture/release-source-transient'].includes(route) && req.method === 'POST') { run.sourceStatus=route.endsWith('transient')?503:404;run.holdSource=false;const waiting=run.sourceWaiters.splice(0);for(const release of waiting)release();return send(200,{released:waiting.length}); }
   if (route === '/fixture/recover-source' && req.method === 'POST') { run.sourceStatus=0;return send(200,{recovered:true}); }
   if (['/fixture/source-unavailable','/fixture/source-transient'].includes(route) && req.method === 'POST') { run.sourceStatus=route.endsWith('unavailable')?404:503;return send(200,{status:run.sourceStatus}); }
   if (ownerMode === 'paid-withdrawal' && route === '/fixture/arm-withdrawal' && req.method === 'POST') { run.holdWithdrawal=true; return send(200,{armed:true}); }

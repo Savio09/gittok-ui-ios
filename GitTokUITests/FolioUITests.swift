@@ -499,9 +499,9 @@ import XCTest
         app.tabBars.buttons["Discover"].tap()
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["preview.position"].label, position)
-        let result = try await metrics(endpoint)
+        // Returning to Discover rechecks sources without creating another paid action.
+        let result = try await waitForSourceCount(3, at: endpoint)
         XCTAssertEqual(result["posts"] as? Int, 1); XCTAssertEqual((result["keys"] as? [String])?.count, 1)
-        XCTAssertEqual(result["sources"] as? Int, 2)
     }
 
     private func waitForSourceCount(_ count: Int, at endpoint: URL) async throws -> [String: Any] {
@@ -531,6 +531,259 @@ import XCTest
         XCTAssertEqual(returned["keys"] as? [String], [])
         XCTAssertEqual(app.staticTexts["preview.position"].label, position); XCTAssertEqual(app.staticTexts["preview.title"].label, title)
     }
+    private let sourceCopyRecheckMessage = "Check sources to view this saved project."
+    private let sourceCopyFreshDescription = "New independent source survives historical withdrawal"
+    private func captureSourceCopy(_ name: String, _ app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
+    }
+    private func tapSourceCopyControl(_ element: XCUIElement, in app: XCUIApplication) throws {
+        guard element.waitForExistence(timeout: 5) else {
+            XCTFail("Missing source-copy control: \(element)"); throw NSError(domain: "SourceCopyUITest", code: 1)
+        }
+        for _ in 0..<8 {
+            let frame = element.frame, bounds = app.frame
+            let top = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY + 4 : bounds.minY + 4
+            let bottom = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY - 4 : bounds.maxY - 4
+            if frame.width > 0 && frame.height > 0 && frame.minY >= top && frame.maxY <= bottom
+                && frame.minX >= bounds.minX && frame.maxX <= bounds.maxX {
+                element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); return
+            }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: frame.midY < top ? 250 : -250)))
+        }
+        XCTFail("Control never entered the visible viewport: \(element.frame)")
+        throw NSError(domain: "SourceCopyUITest", code: 2)
+    }
+    private func heldSourceCopyRow(_ app: XCUIApplication, screenshot: String) -> Bool {
+        let row = app.buttons["saved.cli/cli"]
+        guard row.waitForExistence(timeout: 5) else { XCTFail("The bookmark must remain saved"); return false }
+        let held = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", sourceCopyRecheckMessage), object: row)], timeout: 5) == .completed
+        captureSourceCopy(screenshot, app)
+        XCTAssertTrue(held, "Saved must expose only the bookmark and recheck message: \(row.label)")
+        XCTAssertFalse(row.label.contains("Withdrawal fixture accepted paid description"))
+        XCTAssertEqual(app.buttons["save.cli/cli"].value as? String, "Saved")
+        return held
+    }
+    private func assertSourceCopyPaidTraffic(_ actual: [String: Any], equals expected: [String: Any]) {
+        XCTAssertEqual(actual["posts"] as? Int, expected["posts"] as? Int)
+        XCTAssertEqual(actual["gets"] as? Int, expected["gets"] as? Int)
+        XCTAssertEqual(actual["keys"] as? [String], expected["keys"] as? [String])
+    }
+    func testSourceCopyDenialWithdrawsPaidEvidenceAndRetainedPeer() async throws {
+        let (app, endpoint) = try application("paid-withdrawal"); defer { app.terminate() }
+        app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
+        app.buttons["save.cli/cli"].tap()
+        app.tabBars.buttons["Saved"].tap()
+        try tapSourceCopyControl(app.buttons["saved.cli/cli"], in: app)
+        XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
+        let twoRoutes = try await waitForSourceCount(2, at: endpoint)
+        XCTAssertEqual(twoRoutes["posts"] as? Int, 1)
+        _ = try await withdrawalControl(endpoint, "hold-source")
+        app.tabBars.buttons["Discover"].tap()
+        _ = try await waitForSourceCount(3, at: endpoint)
+        try tapSourceCopyControl(app.buttons["preview.sources"], in: app)
+        let sheet = app.otherElements["evidence.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        captureSourceCopy("source-copy-paid-evidence-before-denial", app)
+        let before = try await metrics(endpoint)
+        let released = try await withdrawalControl(endpoint, "release-source-denied")
+        XCTAssertEqual(released["released"] as? Int, 1)
+        await fulfillment(of: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)], timeout: 5)
+        XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["preview.story"].exists); XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        captureSourceCopy("source-copy-current-paid-route-denied", app)
+        // The peer's next request stays pending: its own response cannot explain hidden content.
+        _ = try await withdrawalControl(endpoint, "hold-source")
+        app.tabBars.buttons["Saved"].tap()
+        _ = try await waitForSourceCount(4, at: endpoint)
+        let peerHidden = app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5)
+        captureSourceCopy("source-copy-peer-hidden-before-own-check-completes", app)
+        XCTAssertTrue(peerHidden, "A retained matching peer must not keep its old paid presentation")
+        XCTAssertFalse(app.staticTexts["preview.story"].exists); XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        let pending = try await metrics(endpoint); assertSourceCopyPaidTraffic(pending, equals: before)
+        _ = try await withdrawalControl(endpoint, "release-source-denied")
+        guard peerHidden else { return }
+        app.navigationBars.buttons.firstMatch.tap()
+        _ = heldSourceCopyRow(app, screenshot: "source-copy-paid-bookmark-retained")
+    }
+    func testSourceCopyGuestHoldSurvivesRelaunchAnd503ThenFreshRetry() async throws {
+        let (app, endpoint) = try application("paid-withdrawal"); defer { app.terminate() }
+        app.launchEnvironment["GITTOK_PAID_FIXTURE"] = "0"
+        app.launchForReturningUser(); action("nil", app); waitState("nil/", app); openProject(app)
+        app.buttons["save.cli/cli"].tap()
+        _ = try await withdrawalControl(endpoint, "source-unavailable")
+        XCUIDevice.shared.press(.home); app.activate()
+        _ = try await waitForSourceCount(2, at: endpoint)
+        XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Saved"].tap()
+        guard heldSourceCopyRow(app, screenshot: "source-copy-guest-held-before-relaunch") else { return }
+        _ = try await withdrawalControl(endpoint, "source-transient")
+        app.terminate(); app.launchForReturningUser(); action("nil", app); waitState("nil/", app)
+        app.tabBars.buttons["Saved"].tap()
+        guard heldSourceCopyRow(app, screenshot: "source-copy-guest-held-after-relaunch") else { return }
+        try tapSourceCopyControl(app.buttons["saved.cli/cli"], in: app)
+        _ = try await waitForSourceCount(3, at: endpoint)
+        let retry = app.buttons["detail.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        await fulfillment(of: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: retry)], timeout: 5)
+        XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].exists)
+        XCTAssertFalse(app.staticTexts["preview.title"].exists); XCTAssertFalse(app.staticTexts["preview.story"].exists)
+        captureSourceCopy("source-copy-guest-503-retains-hold", app)
+        _ = try await withdrawalControl(endpoint, "newer-source")
+        _ = try await withdrawalControl(endpoint, "recover-source")
+        try tapSourceCopyControl(retry, in: app)
+        _ = try await waitForSourceCount(4, at: endpoint)
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5)); XCTAssertFalse(app.staticTexts["preview.story"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        let row = app.buttons["saved.cli/cli"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        await fulfillment(of: [expectation(for: NSPredicate(format: "label CONTAINS %@", sourceCopyFreshDescription), evaluatedWith: row)], timeout: 5)
+        XCTAssertFalse(row.label.contains(sourceCopyRecheckMessage))
+        XCTAssertEqual(app.buttons["save.cli/cli"].value as? String, "Saved")
+        captureSourceCopy("source-copy-guest-fresh-bytes-replace-held-bookmark", app)
+        let after = try await metrics(endpoint)
+        XCTAssertEqual(after["posts"] as? Int, 0); XCTAssertEqual(after["gets"] as? Int, 0); XCTAssertEqual(after["keys"] as? [String], [])
+    }
+    func testSourceCopySavedOriginRetiresOnPreferencesReplacementAndRequiresReselection() async throws {
+        let (app, endpoint) = try application("paid-withdrawal"); defer { app.terminate() }
+        app.launchEnvironment["GITTOK_PAID_FIXTURE"] = "0"
+        app.launchForReturningUser(); openProject(app)
+        app.buttons["save.cli/cli"].tap()
+        app.tabBars.buttons["Saved"].tap()
+        try tapSourceCopyControl(app.buttons["saved.cli/cli"], in: app)
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+        _ = try await waitForSourceCount(2, at: endpoint)
+        // These real account transitions execute FolioAppShell's preferences replacement.
+        // A connection-only fixture action would not reconstruct preferences.
+        action("nil", app); waitState("nil/", app)
+        XCTAssertTrue(app.staticTexts["Keep something good."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        action("renew", app); waitState("B/active", app)
+        let row = app.buttons["saved.cli/cli"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        XCTAssertEqual(app.buttons["save.cli/cli"].value as? String, "Saved")
+        captureSourceCopy("source-copy-stale-saved-route-retired-before-reselection", app)
+        let before = try await metrics(endpoint)
+        XCTAssertEqual(before["sources"] as? Int, 2, "Replacing preferences must not silently reopen the old Saved route")
+        try tapSourceCopyControl(row, in: app)
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+        let after = try await waitForSourceCount(3, at: endpoint)
+        XCTAssertEqual(after["sources"] as? Int, 3)
+        XCTAssertEqual(after["posts"] as? Int, 0); XCTAssertEqual(after["gets"] as? Int, 0)
+        captureSourceCopy("source-copy-fresh-saved-selection-after-preferences-replacement", app)
+    }
+    func testSourceCopyHeldRouteRenewalRetainsDenialAndExplicitResumeLatch() async throws {
+        let (app, endpoint) = try application("paid-withdrawal"); defer { app.terminate() }
+        app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
+        app.buttons["save.cli/cli"].tap()
+        _ = try await withdrawalControl(endpoint, "source-unavailable")
+        XCUIDevice.shared.press(.home); app.activate()
+        _ = try await waitForSourceCount(2, at: endpoint)
+        let denied = app.staticTexts["This repository preview is unavailable at this address."]
+        XCTAssertTrue(denied.waitForExistence(timeout: 5))
+        let before = try await metrics(endpoint)
+        action("nil", app); waitState("nil/", app)
+        XCTAssertTrue(denied.exists); XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        action("renew", app); waitState("B/active", app)
+        XCTAssertTrue(denied.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["preview.story"].exists)
+        XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
+        let renewed = try await metrics(endpoint)
+        XCTAssertEqual(renewed["sources"] as? Int, 2)
+        assertSourceCopyPaidTraffic(renewed, equals: before)
+        captureSourceCopy("source-copy-held-route-after-nil-and-renew", app)
+        _ = try await withdrawalControl(endpoint, "newer-source")
+        _ = try await withdrawalControl(endpoint, "recover-source")
+        try tapSourceCopyControl(app.buttons["detail.retry"], in: app)
+        _ = try await waitForSourceCount(3, at: endpoint)
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["preview.story"].exists)
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 5))
+        captureSourceCopy("source-copy-renewed-held-route-fresh-source-still-requires-resume", app)
+        let after = try await metrics(endpoint); assertSourceCopyPaidTraffic(after, equals: before)
+    }
+    func testSourceCopyOriginlessPendingAnd503CreateNoPaidDemand() async throws {
+        let (app, endpoint) = try application("paid-withdrawal"); defer { app.terminate() }
+        app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
+        app.buttons["save.cli/cli"].tap()
+        _ = try await withdrawalControl(endpoint, "source-unavailable")
+        XCUIDevice.shared.press(.home); app.activate()
+        _ = try await waitForSourceCount(2, at: endpoint)
+        XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        let before = try await metrics(endpoint)
+        _ = try await withdrawalControl(endpoint, "hold-source")
+        // Deliberately open from Discover, carrying no Saved-origin authority.
+        try tapSourceCopyControl(app.buttons["repo.cli/cli"], in: app)
+        _ = try await waitForSourceCount(3, at: endpoint)
+        let pending = try await metrics(endpoint)
+        assertSourceCopyPaidTraffic(pending, equals: before)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "detail.loading").firstMatch.waitForExistence(timeout: 5))
+        captureSourceCopy("source-copy-originless-source-pending-without-paid-demand", app)
+        XCTAssertFalse(app.staticTexts["preview.story"].exists); XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        let retry = app.buttons["detail.retry"]
+        // Assertions do not short-circuit: release the pending request even on baseline failure.
+        let released = try await withdrawalControl(endpoint, "release-source-transient")
+        XCTAssertEqual(released["released"] as? Int, 1)
+        let hidden = retry.waitForExistence(timeout: 5)
+        captureSourceCopy("source-copy-originless-503-must-not-restore-paid-copy", app)
+        XCTAssertTrue(hidden, "An unverified source response must retain an honest source retry without paid presentation")
+        XCTAssertFalse(app.staticTexts["preview.story"].exists); XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
+        let after = try await metrics(endpoint)
+        assertSourceCopyPaidTraffic(after, equals: before)
+        app.tabBars.buttons["Saved"].tap()
+        _ = heldSourceCopyRow(app, screenshot: "source-copy-originless-failure-keeps-held-bookmark")
+    }
+    func testSourceCopyPaidSavedRecoveryRequiresExplicitResume() async throws {
+        let (app, endpoint) = try application("paid-withdrawal"); defer { app.terminate() }
+        app.launchForReturningUser(); openProject(app)
+        XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
+        app.buttons["save.cli/cli"].tap()
+        let before = try await metrics(endpoint)
+        _ = try await withdrawalControl(endpoint, "source-unavailable")
+        XCUIDevice.shared.press(.home); app.activate()
+        _ = try await waitForSourceCount(2, at: endpoint)
+        XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Saved"].tap()
+        guard heldSourceCopyRow(app, screenshot: "source-copy-paid-held-before-recovery") else { return }
+        // Foreground restoration can check the receipt before source denial is observed.
+        // Once held, source recovery must not restart paid observation or generation.
+        let held = try await metrics(endpoint)
+        XCTAssertEqual(held["posts"] as? Int, before["posts"] as? Int)
+        XCTAssertEqual(held["keys"] as? [String], before["keys"] as? [String])
+        app.tabBars.buttons["Discover"].tap()
+        _ = try await waitForSourceCount(3, at: endpoint)
+        let retry = app.buttons["detail.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        await fulfillment(of: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: retry)], timeout: 5)
+        _ = try await withdrawalControl(endpoint, "newer-source")
+        _ = try await withdrawalControl(endpoint, "recover-source")
+        try tapSourceCopyControl(retry, in: app)
+        _ = try await waitForSourceCount(4, at: endpoint)
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["preview.story"].exists)
+        XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 5))
+        captureSourceCopy("source-copy-paid-fresh-source-requires-resume", app)
+        try tapSourceCopyControl(app.buttons["detail.sources"], in: app)
+        let sheet = app.otherElements["evidence.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        captureSourceCopy("source-copy-fresh-evidence-after-recovery", app)
+        let top = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+        top.press(forDuration: 0.1, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        await fulfillment(of: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)], timeout: 5)
+        app.tabBars.buttons["Saved"].tap()
+        let row = app.buttons["saved.cli/cli"]; XCTAssertTrue(row.waitForExistence(timeout: 5))
+        await fulfillment(of: [expectation(for: NSPredicate(format: "label CONTAINS %@", sourceCopyFreshDescription), evaluatedWith: row)], timeout: 5)
+        XCTAssertFalse(row.label.contains("Withdrawal fixture accepted paid description"))
+        captureSourceCopy("source-copy-paid-saved-replaced-by-checked-source", app)
+        let after = try await metrics(endpoint); assertSourceCopyPaidTraffic(after, equals: held)
+    }
+
     func testSourceDenialClosesEvidenceOpenedDuringReturnCheckAndRetryRestoresSourcesOnly() async throws {
         for paid in [false, true] {
             let (app, endpoint) = try application(paid ? "paid-withdrawal" : "paused")
