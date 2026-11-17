@@ -16,6 +16,10 @@ import Observation
     public private(set) var preparationPaused = false
     public private(set) var walkthroughIdentityMismatch = false
     public private(set) var newWalkthroughAvailability: NewWalkthroughAvailability?
+    public private(set) var createConfirmation: WalkthroughOwner.CreateConfirmation?
+    private var creationID: UUID?
+    public var isCreatingNewWalkthrough: Bool { creationID != nil }
+    public var canCreateNewWalkthrough: Bool { !isCreatingNewWalkthrough && walkthroughOwner?.canCreateNewWalkthrough(self) == true }
     private var sourceObservation: WalkthroughCheckSource?
     var checkSelection: WalkthroughActionIdentity? { selectedIdentity?.action }
     var checkSource: WalkthroughCheckSource? {
@@ -27,10 +31,34 @@ import Observation
     public var canCheckNewWalkthrough: Bool { walkthroughOwner?.canCheckNewWalkthrough(self) == true }
     public var canResumeWalkthroughAccess: Bool { walkthroughOwner?.requiresAccessRecovery(self) == true }
     public func checkNewWalkthrough() { walkthroughOwner?.checkNewWalkthrough(self) }
-    func receiveAvailability(_ result: NewWalkthroughAvailability) { newWalkthroughAvailability = result }
-    private func invalidateCheck() {
+    public func beginCreateConfirmation() -> WalkthroughOwner.CreateConfirmation? {
+        guard !isCreatingNewWalkthrough else { return nil }
+        if let old = createConfirmation { walkthroughOwner?.cancelCreateConfirmation(old) }
+        createConfirmation = walkthroughOwner?.beginCreateConfirmation(self)
+        return createConfirmation
+    }
+    public func cancelCreateConfirmation(_ confirmation: WalkthroughOwner.CreateConfirmation) {
+        walkthroughOwner?.cancelCreateConfirmation(confirmation)
+        if createConfirmation?.id == confirmation.id { createConfirmation = nil }
+    }
+    public func confirmNewWalkthrough(_ confirmation: WalkthroughOwner.CreateConfirmation) {
+        guard createConfirmation?.id == confirmation.id, !isCreatingNewWalkthrough else { return }
+        walkthroughOwner?.confirmNewWalkthrough(self, confirmation: confirmation)
+        if createConfirmation?.id == confirmation.id { createConfirmation = nil }
+    }
+    func creationState(_ id: UUID, active: Bool) {
+        if active { creationID = id }
+        else if creationID == id { creationID = nil }
+    }
+    func receiveAvailability(_ result: NewWalkthroughAvailability) {
+        if result != .eligible, let confirmation = createConfirmation { cancelCreateConfirmation(confirmation) }
+        newWalkthroughAvailability = result
+    }
+    private func invalidateCheck(cancelCreation: Bool = true) {
+        if let confirmation = createConfirmation { cancelCreateConfirmation(confirmation) }
         newWalkthroughAvailability = nil
         walkthroughOwner?.cancelCheck(self)
+        if cancelCreation { walkthroughOwner?.cancelCreation(self) }
     }
     private var selectedIdentity: WalkthroughSelectedIdentity?
     private var acceptedPresentation: PaidWalkthroughPresentation?
@@ -215,7 +243,7 @@ import Observation
         let changed = selectedIdentity?.action != selected.action
         selectedIdentity = selected
         if changed {
-            invalidateCheck()
+            invalidateCheck(cancelCreation: false) // The coordinator fences other selections; owned B must finish its handoff.
             walkthroughProgress = nil; walkthroughMessage = nil; preparationPaused = false
             if let accepted = acceptedPresentation, accepted.identity.action != selected.action {
                 // Keep passive receipt identity for a later genuine historical Saved withdrawal.

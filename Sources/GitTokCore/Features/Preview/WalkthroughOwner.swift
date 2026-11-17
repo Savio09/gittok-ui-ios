@@ -3,6 +3,36 @@ import Observation
 
 /// App-lifetime composition. Owns routes and consumers, not a second action/evidence registry.
 @MainActor @Observable public final class WalkthroughOwner {
+    @MainActor public final class CreateConfirmation: Identifiable {
+        public let id = UUID()
+        public let repository: String
+        fileprivate let offer: WalkthroughCheckOperation
+        fileprivate let current: @MainActor () -> Bool
+        fileprivate var claimed = false
+        fileprivate init(repository: String, offer: WalkthroughCheckOperation, current: @escaping @MainActor () -> Bool) {
+            self.repository = repository; self.offer = offer; self.current = current
+        }
+    }
+    /// One deliberate Create tap and its bounded storage task; never restored from disk.
+    @MainActor final class CreateCommand {
+        let id: UUID, offer: WalkthroughCheckOperation, deadline: Int64, bindBefore: Int64
+        let isCurrent: @MainActor () -> Bool
+        let makeDemand: @MainActor (StoredSuccessorSelection) -> ResumeCommand?
+        let attach: @MainActor (ResumeCommand) -> Void
+        let stateChanged: @MainActor (Bool) -> Void
+        var task: Task<Void, Never>?, watchdog: Task<Void, Never>?
+        var cancelled = false
+        var child: StoredSuccessorSelection?
+        var demand: ResumeCommand?
+        fileprivate init(id: UUID, offer: WalkthroughCheckOperation, deadline: Int64, bindBefore: Int64,
+                         isCurrent: @escaping @MainActor () -> Bool,
+                         makeDemand: @escaping @MainActor (StoredSuccessorSelection) -> ResumeCommand?,
+                         attach: @escaping @MainActor (ResumeCommand) -> Void,
+                         stateChanged: @escaping @MainActor (Bool) -> Void) {
+            self.id = id; self.offer = offer; self.deadline = deadline; self.bindBefore = bindBefore
+            self.isCurrent = isCurrent; self.makeDemand = makeDemand; self.attach = attach; self.stateChanged = stateChanged
+        }
+    }
     public struct Configuration: Sendable {
         fileprivate let endpoint: WalkthroughEndpoint?
         fileprivate let deployment: String
@@ -410,6 +440,45 @@ import Observation
                     && store.checkSource?.revision == source.revision
             }, receive: { [weak store] result in store?.receiveAvailability(result) })
     }
+    func canCreateNewWalkthrough(_ store: DetailStore) -> Bool {
+        _ = checkRevision
+        guard let entry = checkRoute(store), let action = store.checkSelection, let source = store.checkSource else { return false }
+        return coordinator?.createOffer(routeID: entry.captured.id, action: action, source: source) != nil
+    }
+    func beginCreateConfirmation(_ store: DetailStore) -> CreateConfirmation? {
+        guard let entry = checkRoute(store), let action = store.checkSelection, let source = store.checkSource,
+              let offer = coordinator?.createOffer(routeID: entry.captured.id, action: action, source: source) else { return nil }
+        let registration = ObjectIdentifier(store), binding = sessionBindingGeneration
+        return CreateConfirmation(repository: entry.route.address.slug, offer: offer) { [weak self, weak store] in
+            guard let self, let store, self.sessionBindingGeneration == binding,
+                  self.registrations[registration]?.store === store else { return false }
+            return self.checkRoute(store)?.route == entry.route && store.checkSource?.revision == source.revision
+        }
+    }
+    func cancelCreateConfirmation(_ confirmation: CreateConfirmation) { confirmation.claimed = true }
+    func confirmNewWalkthrough(_ store: DetailStore, confirmation: CreateConfirmation) {
+        guard !confirmation.claimed, confirmation.current(), let entry = checkRoute(store), let coordinator,
+              entry.captured.id == confirmation.offer.route.id,
+              let expiry = coordinator.createExpiry(confirmation.offer) else { return }
+        confirmation.claimed = true // Claim before any observable callback.
+        let (deadline, overflow) = environment.monotonic().addingReportingOverflow(180_000)
+        guard !overflow else { return }
+        let current = confirmation.current, source = confirmation.offer.source
+        let command = CreateCommand(id: confirmation.id, offer: confirmation.offer, deadline: deadline, bindBefore: expiry,
+            isCurrent: current, makeDemand: { [weak self, weak store] child in
+                guard child.kind == .newlyPrepared, current(), let self, let store,
+                      store.checkSelection == child.selection.action else { return nil }
+                return self.resumeCommand(store, entry: entry, source: source, known: child.selection.action,
+                    deadline: deadline, expectedSelection: child.selection, bindBefore: expiry, current: current)
+            }, attach: { [weak store] demand in
+                store?.attachWalkthrough(coordinator: coordinator, routeID: entry.captured.id, resume: demand)
+            }, stateChanged: { [weak store] active in store?.creationState(confirmation.id, active: active) })
+        coordinator.createNewWalkthrough(command)
+    }
+    func cancelCreation(_ store: DetailStore) {
+        guard let registered = registrations[ObjectIdentifier(store)] else { return }
+        coordinator?.cancelCreation(routeID: registered.routeID)
+    }
     func cancelCheck(_ store: DetailStore) {
         guard let registered = registrations[ObjectIdentifier(store)], let entry = routes[registered.routeID] else { return }
         coordinator?.cancelCheck(routeID: entry.captured.id)
@@ -423,19 +492,25 @@ import Observation
         let deadline: Int64
         let isCurrent: @MainActor () -> Bool
         let didBind: @MainActor (ResumeCommand, WalkthroughActionIdentity) -> Void
+        let expectedSelection: WalkthroughSelectionStamp?
+        let bindingIsCurrent: @MainActor () -> Bool
         private(set) var action: WalkthroughActionIdentity?
         var cancelled = false
         fileprivate init(route: WalkthroughRoute, source: WalkthroughCheckSource, knownAction: WalkthroughActionIdentity?,
                          deadline: Int64, isCurrent: @escaping @MainActor () -> Bool,
+                         expectedSelection: WalkthroughSelectionStamp? = nil,
+                         bindingIsCurrent: @escaping @MainActor () -> Bool = { true },
                          didBind: @escaping @MainActor (ResumeCommand, WalkthroughActionIdentity) -> Void) {
             self.route = route; self.source = source; self.knownAction = knownAction; self.deadline = deadline
             self.isCurrent = isCurrent; self.didBind = didBind
+            self.expectedSelection = expectedSelection; self.bindingIsCurrent = bindingIsCurrent
         }
-        func bind(_ selected: WalkthroughActionIdentity) throws {
-            guard !cancelled, action == nil, isCurrent(), source.isCurrent(),
-                  selected.selection == route.selection, knownAction == nil || knownAction == selected else { throw CancellationError() }
-            action = selected; didBind(self, selected)
-            guard !cancelled, isCurrent(), source.isCurrent() else { throw CancellationError() }
+        func bind(_ selected: WalkthroughSelectionStamp) throws {
+            guard !cancelled, action == nil, isCurrent(), source.isCurrent(), bindingIsCurrent(),
+                  expectedSelection == nil || expectedSelection == selected,
+                  selected.action.selection == route.selection, knownAction == nil || knownAction == selected.action else { throw CancellationError() }
+            action = selected.action; didBind(self, selected.action)
+            guard !cancelled, isCurrent(), source.isCurrent(), bindingIsCurrent() else { throw CancellationError() }
         }
     }
     /// True means this entry handled (or safely refused) exact-action Resume.
@@ -454,18 +529,7 @@ import Observation
                       self.registrations[registration]?.store === store else { return false }
                 return self.checkRoute(store)?.route == entry.route && store.checkSource?.revision == source.revision
             }
-            let command = ResumeCommand(route: entry.captured, source: source, knownAction: known, deadline: deadline,
-                isCurrent: current, didBind: { [weak self, weak store] command, action in
-                    guard let self, let store else { return }
-                    let live = { !command.cancelled && command.action == action && current() && source.isCurrent()
-                        && self.environment.monotonic() < deadline && store.checkSelection == action }
-                    guard live() else { return }
-                    self.routes[registered.routeID]?.recoveryRequired = false
-                    guard live() else { return } // Observation callbacks can retire this exact command.
-                    self.routes[registered.routeID]?.hasRecoveryAuthority = true
-                    guard live() else { return }
-                    store.acknowledgeResume(action, isCurrent: live)
-                })
+            let command = resumeCommand(store, entry: entry, source: source, known: known, deadline: deadline, current: current)
             store.attachWalkthrough(coordinator: coordinator, routeID: entry.captured.id, resume: command)
             return true
         }
@@ -473,6 +537,28 @@ import Observation
         recoveryDisarmed = false; routes[registered.routeID]?.recoveryRequired = false
         attach(store)
         return false // Preserve the legacy consumer's source/receipt rules.
+    }
+    private func resumeCommand(_ store: DetailStore, entry: RouteEntry, source: WalkthroughCheckSource,
+                               known: WalkthroughActionIdentity?, deadline: Int64,
+                               expectedSelection: WalkthroughSelectionStamp? = nil, bindBefore: Int64? = nil,
+                               current: @escaping @MainActor () -> Bool) -> ResumeCommand {
+        ResumeCommand(route: entry.captured, source: source, knownAction: known, deadline: deadline,
+            isCurrent: current, expectedSelection: expectedSelection,
+            bindingIsCurrent: { [weak self] in
+                guard let self else { return false }
+                return (bindBefore.map { self.environment.monotonic() < $0 } ?? true)
+                    && (expectedSelection.map { self.coordinator?.isCurrentSelection($0) == true } ?? true)
+            }, didBind: { [weak self, weak store] command, action in
+                guard let self, let store else { return }
+                let live = { !command.cancelled && command.action == action && current() && source.isCurrent()
+                    && command.bindingIsCurrent() && self.environment.monotonic() < deadline && store.checkSelection == action }
+                guard live() else { return }
+                self.routes[entry.captured.id]?.recoveryRequired = false
+                guard live() else { return }
+                self.routes[entry.captured.id]?.hasRecoveryAuthority = true
+                guard live() else { return }
+                store.acknowledgeResume(action, isCurrent: live)
+            })
     }
     func cancelResume(_ store: DetailStore) {
         guard let registered = registrations[ObjectIdentifier(store)], let entry = routes[registered.routeID] else { return }

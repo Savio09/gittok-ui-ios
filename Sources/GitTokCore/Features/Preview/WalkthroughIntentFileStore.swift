@@ -115,8 +115,10 @@ struct StoredSuccessorSelection: Sendable {
     let kind: Kind
     let saved: StoredWalkthroughIntent
     let selection: WalkthroughSelectionStamp
+    let acknowledgedSelection: AcknowledgedWalkthroughSelection
     fileprivate init(kind: Kind, snapshot: IntentSnapshot, row: IntentRecord, scope: WalkthroughScope) throws {
         self.kind = kind
+        acknowledgedSelection = try AcknowledgedWalkthroughSelection(snapshot: snapshot, row: row, scope: scope)
         saved = try StoredWalkthroughIntent(row: row, scope: scope, request: row.storedRequest, wallHighWater: snapshot.wallHighWater)
         selection = try WalkthroughSelectionStamp(snapshot: snapshot, row: row, scope: scope)
     }

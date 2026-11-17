@@ -11,6 +11,7 @@ struct DetailView: View {
     @State private var store: DetailStore
     @State private var evidence: EvidencePresentation?
     @State private var openedInitialEvidence = false
+    @State private var showingCreateConfirmation = false
     private var walkthroughActive: Bool { isActive && evidence == nil }
     @Environment(AccountSession.self) private var account
     @Environment(DiscoveryPreferences.self) private var preferences
@@ -75,7 +76,19 @@ struct DetailView: View {
                                     .disabled(!walkthroughActive || !account.canCheckNewWalkthrough || !store.canCheckNewWalkthrough)
                                     .font(.caption.weight(.semibold)).frame(minHeight: 44)
                                     .accessibilityIdentifier("walkthrough.check-new")
+                                if store.canCreateNewWalkthrough {
+                                    Button("Create a new walkthrough…") {
+                                        showingCreateConfirmation = account.beginCreateConfirmation(store) != nil
+                                    }
+                                    .disabled(!walkthroughActive || !account.canCheckNewWalkthrough)
+                                    .font(.caption.weight(.semibold)).frame(minHeight: 44)
+                                    .accessibilityIdentifier("walkthrough.create-new")
+                                }
                             }
+                        }
+                        if store.isCreatingNewWalkthrough {
+                            ProgressView("Preparing your new walkthrough…")
+                                .font(.caption).accessibilityIdentifier("walkthrough.creating")
                         }
                         if !store.walkthroughIdentityMismatch && store.walkthroughStorageFailure == nil && (!store.sourceRecoveryRequiresResume || store.canResumeAfterSourceRecovery) && (store.preparationPaused || store.recoveryRequired || store.canResumeAfterSourceRecovery) {
                             VStack(alignment: .leading, spacing: 8) {
@@ -141,6 +154,22 @@ struct DetailView: View {
             .onChange(of: store.evidenceGeneration, initial: true) { _, _ in
                 // Inspect the current copy: a delayed denial notification cannot dismiss recovered evidence.
                 if let admission = evidence?.sourceAdmission, !store.isEvidenceCurrent(admission) { evidence = nil }
+            }
+            .confirmationDialog("Create a new walkthrough for \(store.createConfirmation?.repository ?? address.slug)?",
+                isPresented: $showingCreateConfirmation, titleVisibility: .visible, presenting: store.createConfirmation) { confirmation in
+                Button("Create walkthrough") { account.confirmNewWalkthrough(store, confirmation: confirmation) }
+                    .accessibilityIdentifier("walkthrough.confirm-create")
+                Button("Cancel", role: .cancel) { account.cancelCreateConfirmation(store, confirmation: confirmation) }
+            } message: { _ in
+                Text("Use the repository currently shown. Existing work may be reused.")
+            }
+            .onChange(of: store.createConfirmation?.id) { _, id in
+                if id == nil { showingCreateConfirmation = false }
+            }
+            .onChange(of: showingCreateConfirmation) { _, showing in
+                if !showing, let confirmation = store.createConfirmation {
+                    account.cancelCreateConfirmation(store, confirmation: confirmation)
+                }
             }
             .sheet(item: $evidence) { EvidenceSheet(presentation: $0, sourceCheckMessage: store.sourceCheck.message(showingWalkthrough: $0.repo.isWalkthrough)) }
     }

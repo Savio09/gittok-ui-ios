@@ -177,6 +177,21 @@ import GitTokCore
         guard canCheckNewWalkthrough else { return }
         store.checkNewWalkthrough()
     }
+    func beginCreateConfirmation(_ store: DetailStore) -> WalkthroughOwner.CreateConfirmation? {
+        guard canCheckNewWalkthrough else { return nil }
+        reconcile()
+        guard canCheckNewWalkthrough else { return nil }
+        return store.beginCreateConfirmation()
+    }
+    func confirmNewWalkthrough(_ store: DetailStore, confirmation: WalkthroughOwner.CreateConfirmation) {
+        guard canCheckNewWalkthrough else { store.cancelCreateConfirmation(confirmation); return }
+        reconcile()
+        guard canCheckNewWalkthrough else { store.cancelCreateConfirmation(confirmation); return }
+        store.confirmNewWalkthrough(confirmation)
+    }
+    func cancelCreateConfirmation(_ store: DetailStore, confirmation: WalkthroughOwner.CreateConfirmation) {
+        store.cancelCreateConfirmation(confirmation)
+    }
     func resumeWalkthroughAccess(_ store: DetailStore) {
         guard canResumeWalkthrough, store.canResumeWalkthroughAccess, let walkthrough,
               let capturedSession = sessionID else { return }

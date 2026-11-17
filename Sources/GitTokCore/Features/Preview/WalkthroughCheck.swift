@@ -6,7 +6,7 @@ public enum NewWalkthroughAvailability: Equatable, Sendable {
     public var message: String {
         switch self {
         case .checking: "Checking new walkthrough availability…"
-        case .eligible: "A new walkthrough may be available. Creating one is not available in this version."
+        case .eligible: "A new walkthrough may be available for this repository."
         case .refused: "A new walkthrough is not available right now. You can keep reading sources."
         case .expired: "This availability check has expired. Check again when you’re ready."
         case .paused: "Availability checking paused. You can try again when you’re ready."
