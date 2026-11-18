@@ -99,7 +99,16 @@ import GitTokCore
         #if DEBUG && targetEnvironment(simulator)
         if let fixture { return fixture.paidCapability ? (try? .init(configuredBaseURL: fixture.endpoint, deployment: fixture.id, realm: "offline-ui", allowHTTPForLoopback: true)) ?? .disabled : .disabled }
         #endif
-        return .disabled // A separate reviewed build capability is required for real paid operation.
+        guard clerk != nil else { return .disabled }
+        func setting(_ name: String) -> String { Bundle.main.object(forInfoDictionaryKey: name) as? String ?? "" }
+        #if DEBUG
+        let allowLoopback = true
+        #else
+        let allowLoopback = false
+        #endif
+        return AccountConfiguration.walkthrough(enabled: setting("GITTOK_WALKTHROUGH_ENABLED"),
+            baseURL: setting("GITTOK_WALKTHROUGH_BASE_URL"), deployment: setting("GITTOK_WALKTHROUGH_DEPLOYMENT"),
+            publishableKey: setting("CLERK_PUBLISHABLE_KEY"), allowHTTPForLoopback: allowLoopback)
     }
     func makeWalkthroughOwner() -> WalkthroughOwner {
         #if DEBUG && targetEnvironment(simulator)
@@ -149,7 +158,7 @@ import GitTokCore
                 return
             }
             #endif
-            try await walkthrough.start(.established) // Disabled is inert; no initialize-on-error fallback.
+            try await walkthrough.startForInstallation()
         } catch { /* Source browsing remains usable; typed owner status retains the refusal. */ }
     }
     private func current(_ expectedOwner: PreferenceOwner, _ expectedSession: String) -> Bool {

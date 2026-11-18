@@ -327,17 +327,22 @@ import XCTest
     /// Opt-in only: the coordinator authorizes real backend generation before running.
     func testOptInPreparedLiveRepositoryThroughLookupSpeechSaveAndEvidence() throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let repository = environment["GITTOK_LIVE_REPOSITORY"], !repository.isEmpty,
+        guard environment["GITTOK_LIVE_AUTH"] == "1",
+              let repository = environment["GITTOK_LIVE_REPOSITORY"], !repository.isEmpty,
               let baseURL = environment["GITTOK_LIVE_BASE_URL"], !baseURL.isEmpty else {
-            throw XCTSkip("Set both GITTOK_LIVE_REPOSITORY and GITTOK_LIVE_BASE_URL for an authorized prepared-backend smoke test.")
+            throw XCTSkip("Set GITTOK_LIVE_AUTH=1, GITTOK_LIVE_REPOSITORY and GITTOK_LIVE_BASE_URL for authorized real generation with a Clerk development account.")
         }
         guard repository.split(separator: "/").count == 2 else { XCTFail("Use an explicit owner/repository."); return }
         let app = XCUIApplication()
         app.launchEnvironment["GITTOK_BASE_URL"] = baseURL
         app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.live-storyboard.\(UUID().uuidString)"
         app.launchEnvironment["GITTOK_NARRATION_DRIVER"] = "native"
-        app.launchForReturningUser()
+        app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
+        app.launch()
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 10)); app.tabBars.buttons["You"].tap()
+        guard !app.buttons["account.sign-out"].exists else { throw XCTSkip("Use a fresh test simulator; do not replace an existing user's session.") }
+        app.buttons["account.sign-in"].tap()
+        try completeDevelopmentClerkSignIn(app)
         let lookup = app.buttons["profile.lookup"]
         reveal(lookup, in: app); lookup.tap()
         let input = app.textFields["lookup.input"]
@@ -379,7 +384,7 @@ import XCTest
         let save = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "save.")).firstMatch
         reveal(save, in: app, up: false); XCTAssertTrue(save.isHittable); save.tap()
         XCTAssertEqual(save.value as? String, "Saved")
-        app.terminate(); app.launchForReturningUser(); app.tabBars.buttons["Saved"].tap()
+        app.terminate(); app.launch(); app.tabBars.buttons["Saved"].tap()
         let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "saved.")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 10)); saved.tap()
         XCTAssertTrue(caption.waitForExistence(timeout: 45))

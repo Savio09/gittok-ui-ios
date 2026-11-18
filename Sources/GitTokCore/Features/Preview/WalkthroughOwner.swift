@@ -90,6 +90,8 @@ import Observation
     private var checkRevision = UUID()
     private var acquisition: Task<Void, Error>?
     private var closing: Task<Void, Error>?
+    private var installationStartup: Task<Void, Error>?
+    private var pendingInstallationClaim: (() throws -> Bool)?
     private(set) var underlyingFailure: Error?
     private struct RouteEntry {
         let route: Route
@@ -182,6 +184,40 @@ import Observation
     private var isClosing: Bool { closing != nil || status == .closing }
     private var eligible: Bool { session?.eligible == true && session?.isCurrent() == true && !isClosing }
 
+    /// The installation witness is separate from paid-action files. Never remove it to recover history.
+    public func startForInstallation() async throws {
+        try await startForInstallation(claimFirstUse: WalkthroughInstallation.claimFirstUse)
+    }
+    func startForInstallation(claimFirstUse: @escaping () throws -> Bool) async throws {
+        guard !isClosing else { throw Failure.closed }
+        if let installationStartup { return try await installationStartup.value }
+        if status == .disabled || status == .ready { return }
+        if case .refused(let failure) = status { throw failure }
+        guard status == .idle else { throw Failure.invalidTransition }
+        pendingInstallationClaim = claimFirstUse
+        try await acquireInstallation()
+    }
+    private func acquireInstallation() async throws {
+        guard !isClosing, let claim = pendingInstallationClaim else { throw Failure.invalidTransition }
+        let firstUse: Bool
+        do { firstUse = try claim() }
+        catch {
+            underlyingFailure = error; status = .refused(.unavailable)
+            throw Failure.unavailable
+        }
+        pendingInstallationClaim = nil
+        status = .idle
+        let task = Task { @MainActor in
+            guard !self.isClosing else { throw Failure.closed }
+            try await self.start(firstUse ? .firstUseInspection : .established)
+            guard !self.isClosing else { throw Failure.closed }
+            if firstUse, self.status == .firstUseAbsent { try await self.initializeNewStore() }
+        }
+        installationStartup = task
+        defer { installationStartup = nil }
+        try await task.value
+    }
+
     public func start(_ mode: BootstrapMode) async throws {
         if status == .disabled { return }
         let operation: Operation = mode == .firstUseInspection ? .inspect : .open
@@ -199,6 +235,12 @@ import Observation
         try await acquire(.initialize)
     }
     public func reopenExistingStore() async throws {
+        guard !isClosing else { throw Failure.closed }
+        if let installationStartup { return try await installationStartup.value }
+        if pendingInstallationClaim != nil {
+            requireRecovery()
+            return try await acquireInstallation()
+        }
         if let acquisition, status == .acquiring(.reopen), !isClosing { return try await acquisition.value }
         guard !isClosing, status == .ready || isRefused else { throw Failure.invalidTransition }
         requireRecovery() // Reopening restores storage; it does not grant a new observation demand.
@@ -221,6 +263,7 @@ import Observation
     private func performAcquisition(_ operation: Operation) async throws {
         defer { acquisition = nil }
         do {
+            guard pendingInstallationClaim == nil else { throw Failure.unavailable }
             let acquired: WalkthroughCoordinator
             if operation == .reopen, let coordinator {
                 try await coordinator.reopenExisting(); acquired = coordinator
