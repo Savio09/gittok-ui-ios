@@ -52,7 +52,7 @@ private struct SourceTraceReader: View {
                                 .accessibilityIdentifier("trace.path")
                             Divider().overlay(.white.opacity(0.4))
                             ScrollView(.horizontal) {
-                                Text(verbatim: block.code).font(.caption.monospaced()).textSelection(.enabled)
+                                Text(verbatim: block.code).font(.caption.monospaced()).textSelection(.enabled).multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: true, vertical: true).padding(.bottom, 4)
                                     .accessibilityIdentifier("trace.code")
                             }
@@ -84,7 +84,12 @@ private struct SourceTraceReader: View {
                 }
                 Spacer(minLength: 4)
                 if index + 1 < trace.blocks.count {
-                    Button { index += 1 } label: { Text("Follow call").fixedSize(); Image(systemName: "arrow.right") }
+                    Button { index += 1 } label: {
+                        HStack(spacing: 8) {
+                            Text("Follow call")
+                            Image(systemName: "arrow.right")
+                        }
+                    }
                         .buttonStyle(FolioButtonStyle()).accessibilityLabel("Follow call to " + trace.blocks[index + 1].title)
                         .accessibilityIdentifier("trace.next")
                 }
