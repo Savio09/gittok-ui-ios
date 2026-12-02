@@ -30,14 +30,22 @@ import XCTest
     }
     private func continueFlow(_ app: XCUIApplication) { app.buttons["onboarding.continue"].tap() }
     private func reachEditorControl(_ choice: XCUIElement, in app: XCUIApplication) {
-        reach(choice, in: app)
-        for _ in 0..<8 {
+        if !choice.exists { reach(choice, in: app) }
+        for _ in 0..<20 {
             let top = app.navigationBars.firstMatch.frame.maxY + 8
             let bottom = app.buttons["onboarding.continue"].frame.minY - 8
-            if choice.isHittable && choice.frame.midY > top && choice.frame.midY < bottom { break }
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.57))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: choice.frame.midY <= top ? 150 : -150)))
+            let midpoint = choice.frame.midY
+            if choice.isHittable && midpoint > top && midpoint < bottom { return }
+            let center = (top + bottom) / 2
+            let travel = (bottom - top) * 0.4
+            let delta = max(-travel, min(travel, center - midpoint))
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: app.frame.width / 2, dy: center - app.frame.minY))
+            // Keep the drag in the scrollable content and release after inertia subsides.
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: delta)),
+                        withVelocity: .slow, thenHoldForDuration: 0.25)
         }
+        XCTFail("Could not position \(choice.identifier) between the navigation bar and Continue")
     }
     private func choose(_ language: String, in app: XCUIApplication) {
         let choice = app.buttons["onboarding.choice." + language]; reachEditorControl(choice, in: app)
@@ -97,6 +105,9 @@ import XCTest
         let app = application(); app.launch(); configureProfile(app)
         XCTAssertEqual(firstRepository(app), "repo.profile/project-1")
         let learning = app.staticTexts["feed.reasons.profile/project-1"]; reach(learning, in: app)
+        let preview = app.buttons["preview.open.profile/project-1"]
+        XCTAssertTrue(preview.exists)
+        XCTAssertLessThanOrEqual(learning.frame.maxY, preview.frame.minY)
         XCTAssertTrue(learning.label.contains("learning-language goal")); capture("learning-priority", app: app, focus: learning, relativeTop: 0.65)
         let before = try await metrics()
         edit(app); for _ in 0..<4 { continueFlow(app) }

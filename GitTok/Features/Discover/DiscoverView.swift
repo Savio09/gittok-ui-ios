@@ -17,20 +17,8 @@ struct FolioDiscoverView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                if personalized {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "bolt")
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Ranks these loaded projects").fontWeight(.semibold)
-                            if let goal = preferences.profile.goal, ProfileChoicePolicy.supportedGoals.contains(goal) { Text(ProfileChoicePolicy.goalExplanation(goal)) }
-                            Text("Uses reported language, reported or inferred type, and selected description phrases. Missing information stays unknown.")
-                            if results.allSatisfy({ $0.reasons.isEmpty }) { Text("No supported match is established in these loaded projects. Provider order is unchanged.") }
-                        }.accessibilityIdentifier("feed.personalization")
-                        Spacer(minLength: 0)
-                        Button("Edit", action: onProfile).frame(minHeight: 44)
-                    }.font(.caption).foregroundStyle(Folio.secondary).padding(.horizontal, 22)
-                }
                 VStack(alignment: .leading, spacing: 0) {
+                    if personalized { rankingDetails }
                     Text("New in the last 30 days · 20+ stars")
                         .font(.caption).foregroundStyle(Folio.secondary)
                         .padding(.vertical, 10).accessibilityIdentifier("feed.selection")
@@ -53,14 +41,11 @@ struct FolioDiscoverView: View {
                     }
                     LazyVStack(spacing: 0) {
                         ForEach(results, id: \.repository.savedIdentity) { result in
-                            VStack(alignment: .leading, spacing: 0) {
-                                FolioStoryCard(repo: result.repository, onOpen: { onOpen(result.repository, false) }, onEvidence: { onOpen(result.repository, true) })
-                                if !result.reasons.isEmpty {
-                                    Text(result.reasons.map(\.explanation).joined(separator: "\n"))
-                                        .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 18)
-                                        .accessibilityIdentifier("feed.reasons.\(result.repository.slug)")
-                                }
-                            }
+                            FolioStoryCard(
+                                repo: result.repository, reasons: result.reasons,
+                                onOpen: { onOpen(result.repository, false) },
+                                onEvidence: { onOpen(result.repository, true) }
+                            )
                         }
                     }
                     if store.nextCursor != nil {
@@ -68,8 +53,6 @@ struct FolioDiscoverView: View {
                             HStack { Text("Load more projects"); Spacer(); if store.isLoadingMore { ProgressView() } else { Image(systemName: "arrow.down") } }
                         }.buttonStyle(FolioButtonStyle(secondary: true)).disabled(store.isLoading || store.isLoadingMore).padding(.vertical, 18).accessibilityIdentifier("feed.more")
                     }
-                    Text(personalized ? "Orders only these loaded projects using supported preferences. Filters cover loaded projects; search queries public GitHub repositories." : "Source previews help you decide what to explore. A source review does not verify that software runs.")
-                        .font(.caption2).foregroundStyle(Folio.secondary).padding(.vertical, 24)
                 }.padding(.horizontal, 20)
             }.frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.background(Folio.paper).refreshable { await store.refresh() }
@@ -82,6 +65,32 @@ struct FolioDiscoverView: View {
                 }.padding(.vertical, 4)
                 }.background(Folio.paper).overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
             }
+    }
+    private var rankingDetails: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Projects in this feed are ordered by matches to the languages, project types, and interests you selected.")
+                    if let goal = preferences.profile.goal, ProfileChoicePolicy.supportedGoals.contains(goal) {
+                        Text(ProfileChoicePolicy.goalExplanation(goal))
+                    }
+                    Button("Edit interests", action: onProfile)
+                        .frame(minHeight: 44)
+                }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                Text("How projects are ranked")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            if !results.isEmpty && results.allSatisfy({ $0.reasons.isEmpty }) {
+                Text("No matches found in the available project details. Showing Discover order.")
+                    .font(.caption)
+                    .foregroundStyle(Folio.secondary)
+            }
+        }
+        .tint(Folio.accentText)
     }
     private var feedTabs: some View {
         HStack(spacing: 22) {

@@ -23,7 +23,10 @@ import XCTest
         for _ in 0..<4 { app.buttons["onboarding.continue"].tap() }
         app.buttons["profile.for-you"].tap()
         XCTAssertTrue(app.buttons["feed.for-you"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Ranks these loaded projects")).firstMatch.exists)
+        let ranking = app.buttons["How projects are ranked"]
+        XCTAssertTrue(ranking.waitForExistence(timeout: 5))
+        ranking.tap()
+        XCTAssertTrue(app.buttons["Edit interests"].isHittable)
     }
 
     func testFirstRepositoryCanBeOpenedWithoutScrollingPastAnIntroduction() {

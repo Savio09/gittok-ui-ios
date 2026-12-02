@@ -5,6 +5,7 @@ struct FolioStoryCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption) private var metadataFontSize: CGFloat = 11
     let repo: RepoPreview
+    let reasons: [ProfileRanking.Reason]
     let onOpen: () -> Void
     let onEvidence: () -> Void
 
@@ -59,6 +60,18 @@ struct FolioStoryCard: View {
                     .padding(.top, 4)
             }
             RepositoryStats(repo: repo).padding(.vertical, 12)
+
+            if !reasons.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Why it fits").font(.subheadline.weight(.semibold))
+                    Text(reasons.map(\.explanation).joined(separator: "\n"))
+                        .font(.subheadline)
+                        .foregroundStyle(Folio.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("feed.reasons.\(repo.slug)")
+                }
+                .padding(.bottom, 12)
+            }
 
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) { actions }
