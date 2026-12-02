@@ -121,6 +121,10 @@ struct DetailView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("detail.missing-description")
                         }
+                        if let trace = store.visibleSourceTrace {
+                            SourceTraceCard(trace: trace, canOpen: { store.mayPresentEvidence(repo, admission: admission) })
+                                .id(trace.slug + trace.commit)
+                        }
                         PreviewPlayer(repo: repo, onEvidence: { presentEvidence(repo: repo, admission: admission, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
                             // Explicit reading navigation starts the next source page below the fixed header.
                             // https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)

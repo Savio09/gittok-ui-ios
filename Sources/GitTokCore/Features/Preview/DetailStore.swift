@@ -104,6 +104,13 @@ import Observation
     public private(set) var sourceDenied = false
     public private(set) var sourceRecoveryRequiresResume = false
     public private(set) var evidenceGeneration = UUID()
+    public var visibleSourceTrace: SourceTrace? {
+        guard !sourceDenied, !walkthroughIdentityMismatch, let sourcePreview,
+              let trace = sourcePreview.sourceTrace, trace.matches(sourcePreview),
+              let preview, trace.matches(preview) else { return nil }
+        if preview.isWalkthrough && preview.sourceContext?.commit != trace.commit { return nil }
+        return trace
+    }
     public var evidenceAdmission: SourceEvidenceAdmission? {
         guard !sourceDenied, let previewIdentity else { return nil }
         return SourceEvidenceAdmission(generation: evidenceGeneration, fingerprint: previewIdentity)
