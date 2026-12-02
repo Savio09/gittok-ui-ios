@@ -59,18 +59,18 @@ import XCTest
         let frames = XCTAttachment(string: elements.map { "\($0.identifier): \($0.label) frame=\($0.frame)" }.joined(separator: "\n"))
         frames.name = name + "-frames"; frames.lifetime = .keepAlways; add(frames)
     }
-    func testShortMetadataAndVolumeGrowAtLargestTextSize() {
+    func testRepositoryOwnerAndKindGrowAtLargestTextSize() {
         XCUIDevice.shared.orientation = .portrait
         var baseline: [CGRect] = []
         for large in [false, true] {
             let app = application(mode: "/p2-library", large: large)
-            let volume = app.staticTexts["feed.volume"]
+            let owner = app.staticTexts["repo.owner.example/library"]
             let metadata = app.staticTexts["repo.metadata.example/library"]
             XCTAssertTrue(metadata.waitForExistence(timeout: 10))
             var frames: [CGRect] = []
-            for (index, element) in [volume, metadata].enumerated() {
+            for (index, element) in [owner, metadata].enumerated() {
                 reach(element, in: app, discover: true)
-                XCTAssertEqual(element.label, index == 0 ? "VOL. 001" : "LIBRARY")
+                XCTAssertEqual(element.label, index == 0 ? "example" : "LIBRARY")
                 frames.append(element.frame)
                 if large {
                     // Width growth of these short labels distinguishes scaling from wrapping.

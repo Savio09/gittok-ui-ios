@@ -2,7 +2,6 @@ import SwiftUI
 import GitTokCore
 
 struct FolioDiscoverView: View {
-    @ScaledMetric(relativeTo: .caption2) private var mastheadFontSize: CGFloat = 9
     let store: FeedStore
     let results: [ProfileRanking.RankedCandidate]
     @Binding var personalized: Bool
@@ -32,9 +31,9 @@ struct FolioDiscoverView: View {
                     }.font(.caption).foregroundStyle(Folio.secondary).padding(.horizontal, 22)
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    masthead
-                    Text("Popular new repositories · created in the last 30 days · 20+ stars. Live pages may change.")
-                        .font(.caption2).foregroundStyle(Folio.secondary).padding(.bottom, 16).accessibilityIdentifier("feed.selection")
+                    Text("New in the last 30 days · 20+ stars")
+                        .font(.caption).foregroundStyle(Folio.secondary)
+                        .padding(.vertical, 10).accessibilityIdentifier("feed.selection")
                     if store.isLoading && store.items.isEmpty {
                         ProgressView("Opening the collection…").padding(.vertical, 44).frame(maxWidth: .infinity).accessibilityIdentifier("feed.loading")
                     }
@@ -53,9 +52,9 @@ struct FolioDiscoverView: View {
                         }.padding(.vertical, 30)
                     }
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(results.enumerated()), id: \.element.repository.savedIdentity) { index, result in
+                        ForEach(results, id: \.repository.savedIdentity) { result in
                             VStack(alignment: .leading, spacing: 0) {
-                                FolioStoryCard(repo: result.repository, number: index + 1, onOpen: { onOpen(result.repository, false) }, onEvidence: { onOpen(result.repository, true) })
+                                FolioStoryCard(repo: result.repository, onOpen: { onOpen(result.repository, false) }, onEvidence: { onOpen(result.repository, true) })
                                 if !result.reasons.isEmpty {
                                     Text(result.reasons.map(\.explanation).joined(separator: "\n"))
                                         .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 18)
@@ -103,16 +102,5 @@ struct FolioDiscoverView: View {
                 .foregroundStyle(filter == value ? Folio.paper : Folio.ink).background(filter == value ? Folio.ink : .clear, in: RoundedRectangle(cornerRadius: 3))
                 .overlay(RoundedRectangle(cornerRadius: 3).stroke(filter == value ? Folio.ink : Folio.rule)).frame(minHeight: 44)
         }.accessibilityAddTraits(filter == value ? .isSelected : []).accessibilityIdentifier("filter.\(value)")
-    }
-    private var masthead: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack { Text("THE OPEN SOURCE EDIT"); Spacer(); Text("VOL. 001").accessibilityIdentifier("feed.volume") }.font(.system(size: mastheadFontSize, weight: .medium)).tracking(1).padding(.top, 10)
-            HStack(alignment: .bottom) {
-                Text("Software\nwith a story").font(Folio.serif(40, relativeTo: .largeTitle)).tracking(-1.5).lineSpacing(-2).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.up.right").font(.system(size: 34, weight: .ultraLight)).foregroundStyle(Folio.accentText).padding(.bottom, 4).accessibilityHidden(true)
-            }.padding(.top, 18)
-            Text("A closer look at projects worth your time.").font(.caption).foregroundStyle(Folio.secondary).padding(.top, 12).padding(.bottom, 26)
-        }.overlay(alignment: .top) { Rectangle().fill(Folio.ink).frame(height: 0.7) }.padding(.top, 6)
     }
 }

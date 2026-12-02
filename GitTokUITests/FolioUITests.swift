@@ -25,6 +25,21 @@ import XCTest
         XCTAssertTrue(app.buttons["feed.for-you"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Ranks these loaded projects")).firstMatch.exists)
     }
+
+    func testFirstRepositoryCanBeOpenedWithoutScrollingPastAnIntroduction() {
+        let app = application(server: "http://127.0.0.1:18580/gittok")
+        app.launchForReturningUser()
+        let action = app.buttons["preview.open.cli/cli"]
+        XCTAssertTrue(action.waitForExistence(timeout: 15))
+        XCTAssertLessThanOrEqual(action.frame.maxY, app.tabBars.firstMatch.frame.minY)
+        XCTAssertTrue(action.isHittable)
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        capture.name = "first-repository"
+        capture.lifetime = .keepAlways
+        add(capture)
+        action.tap()
+        XCTAssertTrue(app.staticTexts["Project preview"].waitForExistence(timeout: 8))
+    }
     func testSavedProjectSurvivesRestartAndOpensFreshPreview() {
         let app = application(server: "http://127.0.0.1:18580/gittok")
         app.launchForReturningUser()
