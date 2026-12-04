@@ -104,6 +104,43 @@ import Observation
     public private(set) var sourceDenied = false
     public private(set) var sourceRecoveryRequiresResume = false
     public private(set) var evidenceGeneration = UUID()
+    public var indexSelection: SourceIndexSelection? {
+        guard sourceCheck == .succeeded, !sourceDenied, !walkthroughIdentityMismatch,
+              let repo = sourcePreview, preview?.isWalkthrough == false, let id = repo.githubId, id > 0,
+              repo.sourceTrace == nil, let commit = repo.indexRevision, commit.utf8.count == 40,
+              commit.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let address = try? RepoAddress(repo.slug) else { return nil }
+        return SourceIndexSelection(address: address, id: id, commit: commit)
+    }
+    private var requestedIndexRefresh: SourceIndexSelection?
+    public private(set) var indexFeedback: SourceIndexState?
+    public func observeIndex(_ selection: SourceIndexSelection) async {
+        func current() -> Bool {
+            !Task.isCancelled && indexSelection == selection && sourceIsCurrent()
+                && (sourceDemand.context.map { $0.selected && $0.foreground } ?? false)
+        }
+        guard current() else { return }
+        guard requestedIndexRefresh != selection else {
+            indexFeedback = .failed
+            return
+        }
+        indexFeedback = nil
+        do {
+            for attempt in 0..<90 {
+                if attempt > 0 { try await Task.sleep(for: .seconds(5)) }
+                guard current() else { return }
+                let state = try await api.sourceIndex(selection, start: attempt == 0)
+                guard current() else { return }
+                indexFeedback = state
+                if state == .ready, let loadedAddress {
+                    requestedIndexRefresh = selection
+                    requestSource(loadedAddress, automatic: true)
+                }
+                if state != .preparing { return }
+            }
+            if current() { indexFeedback = .unavailable }
+        } catch { if current() { indexFeedback = .unavailable } }
+    }
     public var visibleSourceTrace: SourceTrace? {
         guard !sourceDenied, !walkthroughIdentityMismatch, let sourcePreview,
               let trace = sourcePreview.sourceTrace, trace.matches(sourcePreview),

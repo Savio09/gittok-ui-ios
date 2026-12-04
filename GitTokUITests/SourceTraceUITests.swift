@@ -45,7 +45,64 @@ import XCTest
         XCTAssertTrue(app.staticTexts["trace.lines"].label.contains("061663b"))
     }
 
-    private func openRepository(in app: XCUIApplication) {
+    func testSelectedPythonRepositoryPublishesConnectedBlocks() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let base = env["GITTOK_INDEX_BASE_URL"], let slug = env["GITTOK_INDEX_REPO"],
+              let revision = env["GITTOK_INDEX_COMMIT"] else {
+            throw XCTSkip("Requires a configured local source-index worker and a pinned public repository.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
+        app.launch()
+        openRepository(in: app, slug: slug)
+        if env["GITTOK_INDEX_EXPECT_COLD"] == "1" {
+            XCTAssertTrue(app.descendants(matching: .any)["trace.preparing"].firstMatch.waitForExistence(timeout: 60))
+        }
+        let card = app.buttons["trace.open"]
+        XCTAssertTrue(card.waitForExistence(timeout: 420))
+        card.tap()
+        let path = app.staticTexts["trace.path"]
+        XCTAssertTrue(path.waitForExistence(timeout: 8))
+        let first = path.label
+        var visited: [String] = []
+        let next = app.buttons["trace.next"]
+        repeat {
+            if !visited.isEmpty { next.tap() }
+            XCTAssertTrue(path.label.hasSuffix(".py"))
+            XCTAssertNotEqual(path.label, visited.last)
+            XCTAssertTrue(app.staticTexts["trace.lines"].label.contains(revision.prefix(7)))
+            XCTAssertFalse(app.staticTexts["trace.code"].label.isEmpty)
+            XCTAssertTrue(app.links["trace.citation"].exists)
+            visited.append(path.label)
+            attachScreen(app, name: "connected-block-\(visited.count)")
+        } while next.exists && visited.count < 10
+        XCTAssertFalse(next.exists)
+        XCTAssertGreaterThanOrEqual(visited.count, 2)
+        if let paths = env["GITTOK_INDEX_PATHS"] {
+            XCTAssertEqual(visited, paths.components(separatedBy: ","))
+        }
+        for previous in visited.dropLast().reversed() {
+            app.buttons["trace.previous"].tap()
+            XCTAssertEqual(path.label, previous)
+        }
+        app.terminate()
+        app.launch()
+        openRepository(in: app, slug: slug)
+        XCTAssertTrue(card.waitForExistence(timeout: 45))
+        card.tap()
+        XCTAssertEqual(path.label, first)
+    }
+
+    private func attachScreen(_ app: XCUIApplication, name: String) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    private func openRepository(in app: XCUIApplication, slug: String = "un33k/python-slugify") {
         let profile = app.tabBars.buttons["You"]
         XCTAssertTrue(profile.waitForExistence(timeout: 15))
         profile.tap()
@@ -56,7 +113,7 @@ import XCTest
         let input = app.textFields["lookup.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 8))
         input.tap()
-        input.typeText("un33k/python-slugify")
+        input.typeText(slug)
         app.buttons["lookup.submit"].tap()
     }
 }

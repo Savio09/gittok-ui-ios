@@ -5,12 +5,22 @@ public enum APIError: LocalizedError, Equatable, Sendable {
     case invalidBaseURL, invalidRepository, invalidSearch, invalidResponse, http(Int, String), decoding, transport(String)
     public var errorDescription: String? { RepositoryFailureMessage.message(for: self) }
 }
+public enum SourceIndexState: String, Codable, Sendable { case preparing, ready, unsupported, failed, unavailable }
+
+public struct SourceIndexSelection: Equatable, Sendable {
+    public let address: RepoAddress
+    public let id: Int64
+    public let commit: String
+}
+
 public protocol RepositoryAPI: Sendable {
+    func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState
     func feed(cursor: String?) async throws -> Feed
     func search(query: String, cursor: String?) async throws -> Feed
     func preview(_ address: RepoAddress) async throws -> RepoPreview
 }
 extension RepositoryAPI {
+    public func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState { .unavailable }
     public func search(query: String, cursor: String?) async throws -> Feed { throw APIError.http(501, "Repository search is unavailable on this backend.") }
 }
 /// Internal evidence boundary; callers still require durable admission and live operation fences.
@@ -75,6 +85,21 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     }
     public func preview(_ address: RepoAddress) async throws -> RepoPreview {
         try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("preview"))
+    }
+    public func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState {
+        guard ["127.0.0.1", "localhost", "[::1]", "::1"].contains(baseURL.host?.lowercased() ?? "") else { return .unavailable }
+        let path = baseURL.appendingPathComponent("v1/repos").appendingPathComponent(selection.address.owner)
+            .appendingPathComponent(selection.address.name).appendingPathComponent("source-index")
+        guard var url = URLComponents(url: path, resolvingAgainstBaseURL: false) else { throw APIError.invalidBaseURL }
+        url.queryItems = [URLQueryItem(name: "id", value: String(selection.id)), URLQueryItem(name: "commit", value: selection.commit)]
+        guard let destination = url.url else { throw APIError.invalidBaseURL }
+        var request = URLRequest(url: destination)
+        request.httpMethod = start ? "POST" : "GET"
+        request.setValue("1", forHTTPHeaderField: "X-GitTok-Selection")
+        let (data, response) = try await BoundedResponse.load(session: session, request: request, limit: 512)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return .unavailable }
+        struct Reply: Decodable { let state: SourceIndexState }
+        return try JSONDecoder().decode(Reply.self, from: data).state
     }
     func startWalkthrough(_ request: WalkthroughRequest, actionKey: WalkthroughActionKey) async throws -> WalkthroughReceiptResponse {
         // Fail before authentication; a v2 stored action must never become the legacy `{}` body.

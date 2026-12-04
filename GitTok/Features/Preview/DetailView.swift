@@ -30,6 +30,7 @@ struct DetailView: View {
         _store = State(initialValue: detail)
     }
     var body: some View {
+        let selection = isActive && validSourceOrigin && sourceContext.foreground && sourceContext.selected ? store.indexSelection : nil
         let admission = store.evidenceAdmission
         return ScrollViewReader { scroll in
             ScrollView {
@@ -124,6 +125,19 @@ struct DetailView: View {
                         if let trace = store.visibleSourceTrace {
                             SourceTraceCard(trace: trace, canOpen: { store.mayPresentEvidence(repo, admission: admission) })
                                 .id(trace.slug + trace.commit)
+                        } else if selection != nil, let state = store.indexFeedback {
+                            switch state {
+                            case .preparing:
+                                HStack(spacing: 12) {
+                                    ProgressView()
+                                    Text("Tracing calls across source files…").font(.subheadline)
+                                }.accessibilityElement(children: .combine).accessibilityIdentifier("trace.preparing")
+                            case .failed, .unavailable:
+                                Text("The code trace is currently unavailable.").font(.footnote).foregroundStyle(.secondary)
+                            case .unsupported:
+                                Text("No supported code trace for this revision.").font(.footnote).foregroundStyle(.secondary)
+                            case .ready: EmptyView()
+                            }
                         }
                         PreviewPlayer(repo: repo, onEvidence: { presentEvidence(repo: repo, admission: admission, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
                             // Explicit reading navigation starts the next source page below the fixed header.
@@ -152,6 +166,9 @@ struct DetailView: View {
             .onChange(of: sourceCopies.map(ObjectIdentifier.init), initial: true) { _, _ in updateSourceBinding() }
             .onChange(of: validSourceOrigin) { _, _ in updateSourceBinding() }
             .onChange(of: walkthroughActive, initial: true) { _, active in store.setWalkthroughActive(active) }
+            .task(id: selection) {
+                if let selection { await store.observeIndex(selection) }
+            }
             .onDisappear { store.setWalkthroughActive(false); store.cancelSourceIfInactive() }
             // Publication revisions distinguish genuine refreshes from withdrawal fallbacks, including identical pages.
             // https://developer.apple.com/documentation/swiftui/view/onchange(of:initial:_:)-4psgg
