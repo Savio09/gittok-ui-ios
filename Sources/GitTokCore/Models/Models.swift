@@ -106,6 +106,7 @@ public struct SourceContext: Codable, Sendable {
     }
 }
 public struct RepoPreview: Codable, Identifiable, Sendable {
+    public var recording: RuntimeRecording? = nil
     public var indexRevision: String? = nil
     public var sourceTrace: SourceTrace? = nil
     public let presentation: String?

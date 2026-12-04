@@ -122,6 +122,13 @@ struct DetailView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("detail.missing-description")
                         }
+                        if isActive, sourceContext.foreground, sourceContext.selected, validSourceOrigin,
+                           let recording = store.visibleRecording {
+                            RuntimeRecordingCard(recording: recording,
+                                canOpen: { store.mayPresentEvidence(repo, admission: admission) },
+                                load: { try await store.recordingData(recording, admission: admission) })
+                                .id(recording.id)
+                        }
                         if let trace = store.visibleSourceTrace {
                             SourceTraceCard(trace: trace, canOpen: { store.mayPresentEvidence(repo, admission: admission) })
                                 .id(trace.slug + trace.commit)

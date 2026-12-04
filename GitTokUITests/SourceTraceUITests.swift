@@ -102,7 +102,10 @@ import XCTest
         add(picture)
     }
 
-    private func openRepository(in app: XCUIApplication, slug: String = "un33k/python-slugify") {
+}
+
+@MainActor extension XCTestCase {
+    func openRepository(in app: XCUIApplication, slug: String = "un33k/python-slugify") {
         let profile = app.tabBars.buttons["You"]
         XCTAssertTrue(profile.waitForExistence(timeout: 15))
         profile.tap()

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 public enum APIError: LocalizedError, Equatable, Sendable {
     case authenticationRequired, untrustedAuthenticationOrigin
@@ -14,12 +15,14 @@ public struct SourceIndexSelection: Equatable, Sendable {
 }
 
 public protocol RepositoryAPI: Sendable {
+    func recordingData(_ reference: RuntimeRecording) async throws -> Data
     func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState
     func feed(cursor: String?) async throws -> Feed
     func search(query: String, cursor: String?) async throws -> Feed
     func preview(_ address: RepoAddress) async throws -> RepoPreview
 }
 extension RepositoryAPI {
+    public func recordingData(_ reference: RuntimeRecording) async throws -> Data { throw APIError.invalidResponse }
     public func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState { .unavailable }
     public func search(query: String, cursor: String?) async throws -> Feed { throw APIError.http(501, "Repository search is unavailable on this backend.") }
 }
@@ -85,6 +88,23 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     }
     public func preview(_ address: RepoAddress) async throws -> RepoPreview {
         try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("preview"))
+    }
+    public func recordingData(_ reference: RuntimeRecording) async throws -> Data {
+        guard reference.valid, ["localhost", "127.0.0.1", "[::1]", "::1"].contains(baseURL.host?.lowercased() ?? "") else {
+            throw APIError.invalidResponse
+        }
+        let address = try RepoAddress(reference.slug)
+        let url = baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner)
+            .appendingPathComponent(address.name).appendingPathComponent("recordings").appendingPathComponent(reference.id)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("video/mp4", forHTTPHeaderField: "Accept")
+        request.setValue("1", forHTTPHeaderField: "X-GitTok-Playback")
+        let (bytes, response) = try await BoundedResponse.load(session: session, request: request, limit: reference.mediaBytes)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "video/mp4",
+              http.url == url, bytes.count == reference.mediaBytes,
+              SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == reference.mediaSha256
+        else { throw APIError.invalidResponse }
+        return bytes
     }
     public func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState {
         guard ["127.0.0.1", "localhost", "[::1]", "::1"].contains(baseURL.host?.lowercased() ?? "") else { return .unavailable }

@@ -141,6 +141,25 @@ import Observation
             if current() { indexFeedback = .unavailable }
         } catch { if current() { indexFeedback = .unavailable } }
     }
+    public var visibleRecording: RuntimeRecording? {
+        guard sourceCheck == .succeeded, !sourceDenied, !walkthroughIdentityMismatch,
+              let sourcePreview, let recording = sourcePreview.recording, recording.valid,
+              sourcePreview.githubId == recording.repoId, sourcePreview.slug == recording.slug,
+              let preview, preview.githubId == recording.repoId, preview.slug == recording.slug,
+              !preview.isWalkthrough || preview.sourceContext?.commit == recording.commit else { return nil }
+        return recording
+    }
+    public func recordingData(_ recording: RuntimeRecording, admission: SourceEvidenceAdmission?) async throws -> Data {
+        func current() -> Bool {
+            guard let preview, visibleRecording == recording else { return false }
+            return mayPresentEvidence(preview, admission: admission)
+        }
+        guard current() else { throw CancellationError() }
+        let bytes = try await api.recordingData(recording)
+        try Task.checkCancellation()
+        guard current() else { throw CancellationError() }
+        return bytes
+    }
     public var visibleSourceTrace: SourceTrace? {
         guard !sourceDenied, !walkthroughIdentityMismatch, let sourcePreview,
               let trace = sourcePreview.sourceTrace, trace.matches(sourcePreview),
