@@ -8,7 +8,7 @@ struct RootView: View {
     let foregroundReturn: UInt64
     @Environment(AccountSession.self) private var account
     private var api: any RepositoryAPI {
-        if let url = try? APIClient.validatedBaseURL(baseURL) { return APIClient(baseURL: url) }
+        if let url = try? APIClient.validatedBaseURL(baseURL) { return account.browsingAPI(at: url) }
         return UnavailableRepositoryAPI()
     }
     var body: some View {

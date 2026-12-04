@@ -3,7 +3,7 @@ import XCTest
 
 private final class StubProtocol: URLProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (Int, Data)
-    enum Proof: Sendable { case automatic, missing, value(String) }
+    enum Proof: Sendable { case automatic, missing, value(String), recording }
     static let lock = NSLock()
     nonisolated(unsafe) static var handlers: [String: Handler] = [:]
     nonisolated(unsafe) static var proofs: [String: Proof] = [:]
@@ -21,6 +21,7 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
             var headers = ["Content-Type": "application/json"]
             switch proof {
             case .automatic: headers["GitTok-Receipt-SHA256"] = IntentEncoding.digest(data)
+            case .recording: headers["Content-Type"] = "video/mp4"
             case .missing: break
             case .value(let value): headers["GitTok-Receipt-SHA256"] = value
             }
@@ -33,6 +34,35 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 final class NetworkingTests: XCTestCase {
+    func testRecordingBindsAccountToConfiguredPathAndChecksDeliveredBytes() async throws {
+        let data = Data("recording fixture".utf8)
+        let recording = RuntimeRecording(id: String(repeating: "b", count: 64), repoId: 7, slug: "o/game",
+            commit: String(repeating: "a", count: 40), scenario: "2048-arrow-v1", capturedAt: "2026-12-02T20:00:00Z",
+            durationMs: 3417, mediaBytes: data.count, mediaSha256: IntentEncoding.digest(data))
+        let origin = StubProtocol.register(proof: .recording) { request in
+            XCTAssertEqual(request.url?.path, "/app/v1/repos/o/game/recordings/" + recording.id)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-GitTok-Playback"), "1")
+            return (200, data)
+        }
+        let base = origin.appendingPathComponent("app")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubProtocol.self]
+        let browse = APIClient(baseURL: base, session: URLSession(configuration: config))
+        let trusted = browse.withRecordingAccount(configuredBaseURL: base) { "fixture" }
+        let received = try await trusted.recordingData(recording)
+        XCTAssertEqual(received, data)
+        let wrong = browse.withRecordingAccount(configuredBaseURL: origin.appendingPathComponent("other")) {
+            XCTFail("Credential requested for another deployment"); return nil
+        }
+        do { _ = try await wrong.recordingData(recording); XCTFail("Wrong path accepted") }
+        catch { XCTAssertEqual(error as? APIError, .untrustedAuthenticationOrigin) }
+        let corrupt = StubProtocol.register(proof: .recording) { _ in (200, Data(repeating: 0, count: data.count)) }
+        let corruptAPI = APIClient(baseURL: corrupt, session: URLSession(configuration: config))
+            .withRecordingAccount(configuredBaseURL: corrupt) { "fixture" }
+        do { _ = try await corruptAPI.recordingData(recording); XCTFail("Modified MP4 accepted") }
+        catch { XCTAssertEqual(error as? APIError, .invalidResponse) }
+    }
     private func client(_ handler: @escaping StubProtocol.Handler) -> APIClient {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [StubProtocol.self]
         return APIClient(baseURL: StubProtocol.register(handler), session: URLSession(configuration: config))

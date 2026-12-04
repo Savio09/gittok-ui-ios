@@ -35,6 +35,7 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     public let baseURL: URL
     private let session: URLSession
     private let authentication: APIAuthentication?
+    private var recordingAuthentication: APIAuthentication?
     private var beforeProtectedDispatch: (@Sendable () async throws -> Void)?
     private var protectedEndpoint: WalkthroughEndpoint?
     private var afterReceiptEOF: @Sendable () -> Void = {}
@@ -89,17 +90,33 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     public func preview(_ address: RepoAddress) async throws -> RepoPreview {
         try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("preview"))
     }
-    public func recordingData(_ reference: RuntimeRecording) async throws -> Data {
-        guard reference.valid, ["localhost", "127.0.0.1", "[::1]", "::1"].contains(baseURL.host?.lowercased() ?? "") else {
-            throw APIError.invalidResponse
+    /// Only the deployment configured in the build can receive the account token.
+    /// A user-editable browsing address can also contain a base path.
+    public func withRecordingAccount(configuredBaseURL: URL, token: @escaping @Sendable () async throws -> String?) -> Self {
+        var client = self
+        client.recordingAuthentication = nil
+        if let trusted = try? WalkthroughEndpoint(configuredBaseURL: configuredBaseURL),
+           let browsing = try? WalkthroughEndpoint(configuredBaseURL: baseURL), trusted == browsing {
+            client.recordingAuthentication = APIAuthentication(trustedOrigin: trusted.originURL, tokenProvider: token)
         }
+        return client
+    }
+    public func recordingData(_ reference: RuntimeRecording) async throws -> Data {
+        guard reference.valid else { throw APIError.invalidResponse }
         let address = try RepoAddress(reference.slug)
         let url = baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner)
             .appendingPathComponent(address.name).appendingPathComponent("recordings").appendingPathComponent(reference.id)
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("video/mp4", forHTTPHeaderField: "Accept")
         request.setValue("1", forHTTPHeaderField: "X-GitTok-Playback")
+        if let recordingAuthentication {
+            request.setValue(try await recordingAuthentication.authorization(for: url), forHTTPHeaderField: "Authorization")
+        } else if !["localhost", "127.0.0.1", "[::1]", "::1"].contains(baseURL.host?.lowercased() ?? "") {
+            throw APIError.untrustedAuthenticationOrigin
+        }
+        try Task.checkCancellation()
         let (bytes, response) = try await BoundedResponse.load(session: session, request: request, limit: reference.mediaBytes)
+        if (response as? HTTPURLResponse)?.statusCode == 401 { throw APIError.authenticationRequired }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "video/mp4",
               http.url == url, bytes.count == reference.mediaBytes,
               SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == reference.mediaSha256

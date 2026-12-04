@@ -185,6 +185,15 @@ import GitTokCore
                 isCurrent: { [weak self] in self?.current(currentOwner, sessionID) == true }))
         } catch { walkthrough.invalidateEligibility() }
     }
+    func browsingAPI(at url: URL) -> APIClient {
+        let client = APIClient(baseURL: url)
+        guard let setting = Bundle.main.object(forInfoDictionaryKey: "GITTOK_WALKTHROUGH_BASE_URL") as? String,
+              let trusted = URL(string: setting) else { return client }
+        let expectedOwner = owner, expectedSession = sessionID
+        return client.withRecordingAccount(configuredBaseURL: trusted) { [weak self] in
+            try await self?.token(for: expectedOwner, sessionID: expectedSession)
+        }
+    }
     func token(for expectedOwner: PreferenceOwner, sessionID expectedSession: String?) async throws -> String? {
         try Task.checkCancellation()
         guard let expectedSession, current(expectedOwner, expectedSession) else { throw APIError.authenticationRequired }

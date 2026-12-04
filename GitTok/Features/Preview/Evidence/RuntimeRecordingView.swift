@@ -42,14 +42,15 @@ private struct RecordingPlayer: View {
     @State private var player: AVPlayer?
     @State private var ended = false
     @State private var paused = false
-    @State private var failed = false
+    @State private var failure: String?
+    private let unavailable = "The recording is unavailable. Close it and open it again to retry."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             FolioSheetHeading(eyebrow: "SANDBOX RECORDING", title: "A move to the right")
             Group {
-                if failed {
-                    Text("The recording is unavailable. Close it and open it again to retry.")
+                if let failure {
+                    Text(failure)
                         .font(.body).foregroundStyle(Folio.paper).padding()
                 } else if let player {
                     RecordingSurface(player: player).accessibilityLabel("2048 game recording")
@@ -66,7 +67,7 @@ private struct RecordingPlayer: View {
                 Text(String(recording.commit.prefix(7))).font(.caption.monospaced()).foregroundStyle(Folio.secondary)
                     .accessibilityLabel("Commit " + String(recording.commit.prefix(7))).accessibilityIdentifier("recording.commit")
                 Spacer()
-                if let player, !failed {
+                if let player, failure == nil {
                     Button {
                         if ended {
                             player.seek(to: .zero)
@@ -99,16 +100,18 @@ private struct RecordingPlayer: View {
                 let movie = AVPlayer(url: url)
                 player = movie
                 movie.play()
-            } catch { if !Task.isCancelled { failed = true } }
+            } catch APIError.authenticationRequired {
+                if !Task.isCancelled { failure = "Sign in to GitTok to play this recording." }
+            } catch { if !Task.isCancelled { failure = unavailable } }
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { notice in
             if let item = notice.object as? AVPlayerItem, item === player?.currentItem { ended = true }
         }
         .onReceive(player?.currentItem?.publisher(for: \.status).eraseToAnyPublisher() ?? Just(.unknown).eraseToAnyPublisher()) { status in
-            if status == .failed { failed = true }
+            if status == .failed { failure = unavailable }
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime)) { notice in
-            if let item = notice.object as? AVPlayerItem, item === player?.currentItem { failed = true }
+            if let item = notice.object as? AVPlayerItem, item === player?.currentItem { failure = unavailable }
         }
         .onDisappear {
             player?.pause()
