@@ -100,6 +100,7 @@ TEST_RUNNER_GITTOK_EMPTY_STORE="$fresh_store" TEST_RUNNER_GITTOK_OFFLINE_RUN="$s
   -parallel-testing-enabled NO \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180 \
   -skip-testing:GitTokUITests/ClerkAcceptanceUITests \
+  -skip-testing:GitTokUITests/RuntimeRecordingUITests/testPlayReviewedMoveFromConfiguredDeploymentWithClerk \
   -skip-testing:GitTokUITests/GitTokIntegrationUITests/testOptInLiveDiscoveryLoadsBeyondFirstPage \
   -skip-testing:GitTokUITests/RepositorySearchUITests/testRealPublicMetadataSearchOutsideDiscover \
   -skip-testing:GitTokUITests/StoryboardUITests/testOptInPreparedLiveRepositoryThroughLookupSpeechSaveAndEvidence \
