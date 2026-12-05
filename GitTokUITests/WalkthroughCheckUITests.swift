@@ -42,7 +42,8 @@ import XCTest
     private func available(_ app: XCUIApplication) {
         let label = app.staticTexts["walkthrough.availability"]
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "A new walkthrough may be available"), object: label)], timeout: 8), .completed)
-        XCTAssertFalse(app.buttons["walkthrough.create-new"].exists)
+        XCTAssertTrue(app.buttons["walkthrough.create-new"].isEnabled)
+        XCTAssertFalse(app.buttons.matching(identifier: "walkthrough.confirm-create").firstMatch.exists)
     }
     func testExplicitCheckShowsAvailabilityWithoutAnotherAction() async throws {
         let (app, url) = try app(); openChangedSource(app)
