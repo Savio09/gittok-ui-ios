@@ -2,6 +2,18 @@ import XCTest
 @testable import GitTokCore
 
 final class WalkthroughEndpointTests: XCTestCase {
+    func testFreshInstallUsesHostedPathAndKeepsLoopbackForDevelopmentSimulators() {
+        let hosted = "https://api.example.com/gittok"
+        XCTAssertEqual(APIClient.defaultBrowsingAddress(configured: hosted, localSimulator: false), hosted)
+        XCTAssertEqual(APIClient.defaultBrowsingAddress(configured: hosted, localSimulator: true), hosted)
+        let local = "http://127.0.0.1:18080"
+        XCTAssertEqual(APIClient.defaultBrowsingAddress(configured: local, localSimulator: true), local)
+        for value in [nil, local, "http://example.com", "$(GITTOK_WALKTHROUGH_BASE_URL)", "https://example.com?token=x"] {
+            XCTAssertEqual(APIClient.defaultBrowsingAddress(configured: value, localSimulator: false), "")
+        }
+        XCTAssertEqual(APIClient.defaultBrowsingAddress(configured: nil, localSimulator: true), "http://localhost:8080")
+    }
+
     func testScopeDigestBytesCapturedBeforeEndpointExtraction() throws {
         let fixtures = [
             ("https://API.Example.com:443/api/", "08c52a5ad399672d442cefa4a92b8638d82253168a5c91b821b29d23243b7832"),

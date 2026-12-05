@@ -1,6 +1,7 @@
 // Optional local publishable key, trusted API origin (GITTOK_AUTH_ORIGIN), and signing team. No secret keys.
 // URL example: GITTOK_AUTH_ORIGIN = https:/$()/api.example.com
-// Paid capability is build-pinned, separate from the editable browsing URL.
+// This deployment URL also supplies the default browsing address on a fresh install.
+// Editing the browsing address in Settings never changes the trusted deployment.
 // Enable locally with YES, a complete URL, and a stable deployment identifier.
 GITTOK_WALKTHROUGH_ENABLED = NO
 GITTOK_WALKTHROUGH_BASE_URL =

@@ -2,7 +2,7 @@ import SwiftUI
 import GitTokCore
 
 struct SettingsView: View {
-    @AppStorage("backendURL") private var savedURL = "http://localhost:8080"
+    @AppStorage("backendURL") private var savedURL: String?
     @State private var address = ""
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -18,16 +18,19 @@ struct SettingsView: View {
                         savedURL = url.absoluteString; dismiss()
                     } catch { self.error = error.localizedDescription }
                 }.frame(minHeight: 44).accessibilityIdentifier("settings.save")
+                if savedURL != nil && !AppConnection.defaultAddress.isEmpty {
+                    Button("Use app default") { savedURL = nil; dismiss() }
+                        .frame(minHeight: 44).accessibilityIdentifier("settings.use-default")
+                }
             } header: { Text("Backend connection") } footer: {
-                Text("Simulator: http://localhost:8080. On an iPhone, use your computer’s local network address and allow Local Network access. Your phone and computer must share a network.")
+                Text("Use an HTTPS address for a hosted server. For local development, connect your iPhone and computer to the same network.")
             }
             Section("About this collection") {
-                Text("GitTok reads public repository evidence through your backend. Repository code is not executed. The collection is curated; search and language filters apply to loaded items.")
-                Text("No GitHub token or credentials are stored in this app. Use HTTPS for hosted servers.")
+                Text("GitTok shows sources from public repositories. When available, a preview also includes connected code blocks or a recording from a sandbox run.")
             }
         }
         .scrollContentBackground(.hidden).background(Folio.paper).foregroundStyle(Folio.ink)
         .navigationTitle("Connection").navigationBarTitleDisplayMode(.inline)
-        .onAppear { address = savedURL }
+        .onAppear { address = savedURL ?? AppConnection.defaultAddress }
     }
 }

@@ -70,6 +70,13 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
               url.query == nil, url.fragment == nil else { throw APIError.invalidBaseURL }
         return url
     }
+    public static func defaultBrowsingAddress(configured: String?, localSimulator: Bool) -> String {
+        if let configured, let url = URL(string: configured),
+           (try? WalkthroughEndpoint(configuredBaseURL: url, allowHTTPForLoopback: localSimulator)) != nil {
+            return url.absoluteString
+        }
+        return localSimulator ? "http://localhost:8080" : ""
+    }
     public func feed(cursor: String?) async throws -> Feed {
         var components = URLComponents(url: baseURL.appendingPathComponent("v1/feed"), resolvingAgainstBaseURL: false)!
         if let cursor, !cursor.isEmpty { components.queryItems = [URLQueryItem(name: "cursor", value: cursor)] }

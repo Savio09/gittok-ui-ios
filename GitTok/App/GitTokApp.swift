@@ -1,15 +1,27 @@
 import SwiftUI
 import GitTokCore
 
+enum AppConnection {
+    static let defaultAddress: String = {
+        #if DEBUG && targetEnvironment(simulator)
+        let localSimulator = true
+        #else
+        let localSimulator = false
+        #endif
+        let configured = Bundle.main.object(forInfoDictionaryKey: "GITTOK_WALKTHROUGH_BASE_URL") as? String
+        return APIClient.defaultBrowsingAddress(configured: configured, localSimulator: localSimulator)
+    }()
+}
+
 @main struct GitTokApp: App {
     @State private var account: AccountSession
     @State private var walkthrough: WalkthroughOwner
     @State private var navigation = FolioNavigation()
     @State private var backgrounded = false
     @State private var foregroundReturn: UInt64 = 0
-    @AppStorage("backendURL") private var storedURL = "http://localhost:8080"
+    @AppStorage("backendURL") private var storedURL: String?
     @Environment(\.scenePhase) private var scenePhase
-    private var baseURL: String { ProcessInfo.processInfo.environment["GITTOK_BASE_URL"] ?? storedURL }
+    private var baseURL: String { ProcessInfo.processInfo.environment["GITTOK_BASE_URL"] ?? storedURL ?? AppConnection.defaultAddress }
     init() {
         let account = AccountSession()
         let walkthrough = account.makeWalkthroughOwner()
