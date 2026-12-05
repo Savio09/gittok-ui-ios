@@ -2,6 +2,20 @@ import XCTest
 @testable import GitTokCore
 
 @MainActor final class DiscoveryPreferencesTests: XCTestCase {
+    func testReturningAccountCanOpenSavedAndStillResumeAnUnfinishedProfile() throws {
+        let defaults = UserDefaults(suiteName: "dev.gittok.test.welcome." + UUID().uuidString)!
+        let owner = PreferenceOwner.account(instance: "dev", userID: "reader")
+        let preferences = DiscoveryPreferences(defaults: defaults, owner: owner)
+        XCTAssertTrue(preferences.shouldPresentOnboarding)
+        preferences.toggleSaved(try repository("gabrielecirulli/2048"))
+        let restored = DiscoveryPreferences(defaults: defaults, owner: owner)
+        XCTAssertFalse(restored.shouldPresentOnboarding)
+        XCTAssertFalse(restored.hasCompletedOnboarding)
+        XCTAssertTrue(DiscoveryPreferences(defaults: defaults, owner: .guest).shouldPresentOnboarding)
+        restored.saveOnboardingDraft(OnboardingDraft(step: .goals, profile: restored.profile))
+        XCTAssertTrue(DiscoveryPreferences(defaults: defaults, owner: owner).shouldPresentOnboarding)
+    }
+
     private func repository(_ slug: String, kind: String = "other", language: String = "Go") throws -> RepoPreview {
         let parts = slug.split(separator: "/")
         let object: [String: Any] = ["id": slug, "owner": String(parts[0]), "name": String(parts[1]), "slug": slug, "kind": kind, "language": language, "description": "A repository", "github_url": "https://github.com/\(slug)"]

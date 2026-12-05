@@ -75,7 +75,7 @@ struct FolioAppShell: View {
         #else
         let skipOnboarding = false
         #endif
-        _showOnboarding = State(initialValue: !profile.hasCompletedOnboarding && !skipOnboarding)
+        _showOnboarding = State(initialValue: profile.shouldPresentOnboarding && !skipOnboarding)
     }
     private var results: [ProfileRanking.RankedCandidate] { ProfileRanking.results(feed.items, profile: preferences.profile, personalized: personalized, filter: filter) }
     private var languages: [String] { Array(Set(feed.items.compactMap(\.language).filter { !$0.isEmpty })).sorted() }

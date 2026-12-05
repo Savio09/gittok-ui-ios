@@ -126,6 +126,9 @@ import Observation
     public private(set) var hasCompletedOnboarding = false
     public private(set) var onboardingDisposition = OnboardingDisposition.notStarted
     public private(set) var onboardingDraft: OnboardingDraft?
+    public var shouldPresentOnboarding: Bool {
+        !hasCompletedOnboarding && (saved.isEmpty || onboardingDraft != nil)
+    }
     public private(set) var resetID = UUID()
     public let owner: PreferenceOwner
     private let defaults: UserDefaults
