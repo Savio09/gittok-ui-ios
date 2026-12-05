@@ -25,9 +25,9 @@ struct DetailView: View {
         self.sourceContext = sourceContext; self.sourceIsCurrent = sourceIsCurrent
         self.sourceCopies = sourceCopies; self.savedSourceOrigin = savedSourceOrigin; self.validSourceOrigin = validSourceOrigin
         self.address = route.address; self.openEvidenceOnLoad = openEvidenceOnLoad; self.isActive = isActive; self.onSkip = onSkip
-        let detail = walkthrough.makeDetailStore(api: api, route: route)
-        if let sourceCopies, validSourceOrigin { detail.bindSourceCopies(sourceCopies, origin: savedSourceOrigin) }
-        _store = State(initialValue: detail)
+        // SwiftUI can discard this initial value on a redraw. Bind sources only from
+        // updateSourceBinding(), where the retained store owns the route's requests.
+        _store = State(initialValue: walkthrough.makeDetailStore(api: api, route: route))
     }
     var body: some View {
         let selection = isActive && validSourceOrigin && sourceContext.foreground && sourceContext.selected ? store.indexSelection : nil
