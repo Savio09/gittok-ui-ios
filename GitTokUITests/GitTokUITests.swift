@@ -224,8 +224,8 @@ final class GitTokUITests: XCTestCase {
         let app = launch("/source-context")
         let repo = app.buttons["repo.owner/project"]
         XCTAssertTrue(repo.waitForExistence(timeout: 15)); repo.tap()
-        XCTAssertTrue(app.staticTexts["storyboard.caption"].waitForExistence(timeout: 10))
         let setup = app.staticTexts["detail.before-clone"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 10))
         reveal(setup, in: app); XCTAssertTrue(setup.isHittable)
         let declaration = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "declares field \"scripts → dev\" as \"vite\"")).firstMatch
         XCTAssertTrue(declaration.exists, "Show the actual declared command, not generic evidence-support boilerplate.")
@@ -239,7 +239,7 @@ final class GitTokUITests: XCTestCase {
         app.terminate()
         app = launch("/unavailable")
         XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "503")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["GitTok is temporarily unavailable. Please try again later."].exists)
         capture(app, "06-http-error-and-retry")
         app.buttons["Try again"].tap()
         XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 10))
@@ -247,7 +247,7 @@ final class GitTokUITests: XCTestCase {
     func testMalformedJSONHasReadableError() {
         let app = launch("/malformed")
         XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "could not be read")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["We couldn’t read this response. Please try again."].exists)
         capture(app, "07-malformed-response")
     }
     func testLoadMoreKeepsEarlierRepositories() {
