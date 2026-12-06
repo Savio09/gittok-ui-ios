@@ -121,7 +121,8 @@ jobs:
           if-no-files-found: error
   native:
     runs-on: macos-26
-    timeout-minutes: 40
+    # The serial UI suite took 53 minutes before simulator setup or compilation.
+    timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       GITTOK_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-5
