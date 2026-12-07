@@ -363,7 +363,11 @@ struct DetailView: View {
                 Link(destination: url) { HStack { Text("Open repository"); Spacer(); Image(systemName: "arrow.up.right") } }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("detail.github")
             }
             Button { preferences.toggleSaved(repo) } label: { Label(preferences.isSaved(repo) ? "Saved for later" : "Save for later", systemImage: preferences.isSaved(repo) ? "bookmark.fill" : "bookmark").frame(maxWidth: .infinity) }.buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("detail.save")
-            Button { if let onSkip { onSkip() } else { dismiss() } } label: { Label("Skip this project", systemImage: "arrow.right") }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44).accessibilityIdentifier("detail.skip")
+            Button { if let onSkip { onSkip() } else { dismiss() } } label: {
+                Label("Skip this project", systemImage: "arrow.right")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }.font(.caption).foregroundStyle(Folio.accentText).accessibilityIdentifier("detail.skip")
         }
     }
 }

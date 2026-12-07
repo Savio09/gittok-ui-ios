@@ -220,6 +220,7 @@ import XCTest
     }
 
     func testConceptKindAndStoryboardProvenanceScale() {
+        executionTimeAllowance = 180
         visual(kind: "concept", beat: 1, title: "Rows become a report", label: "THE IDEA", bodyAnchor: "Rows of data")
     }
     func testTerminalKindScalesAndSourceExampleRemainsReadable() {

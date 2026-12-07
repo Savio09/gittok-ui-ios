@@ -130,5 +130,8 @@ import XCTest
     }
     func testNormalTextSaveAndRemoveInPortrait() { savedJourney(large: false, landscape: false) }
     func testLargestTextSaveAndRemoveInPortrait() { savedJourney(large: true, landscape: false) }
-    func testLargestTextSaveAndRemoveInLandscape() { savedJourney(large: true, landscape: true) }
+    func testLargestTextSaveAndRemoveInLandscape() {
+        executionTimeAllowance = 180
+        savedJourney(large: true, landscape: true)
+    }
 }

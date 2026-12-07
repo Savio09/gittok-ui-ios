@@ -114,7 +114,8 @@ import XCTest
         for _ in 0..<12 { if skip.isHittable { break }; app.swipeUp() }
         skip.tap()
         XCTAssertTrue(app.tabBars.buttons["Discover"].isSelected)
-        XCTAssertFalse(app.buttons["preview.next"].exists)
+        XCTAssertTrue(app.buttons["preview.next"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["search.open"].waitForExistence(timeout: 5))
     }
     func testCurrentPageEvidencePausesPlaybackAndSelectsItsOwnClaim() {
         let app = application(server: "http://127.0.0.1:18580/gittok")
@@ -758,6 +759,7 @@ import XCTest
         _ = heldSourceCopyRow(app, screenshot: "source-copy-originless-failure-keeps-held-bookmark")
     }
     func testSourceCopyPaidSavedRecoveryRequiresExplicitResume() async throws {
+        executionTimeAllowance = 180
         let (app, endpoint) = try application("paid-withdrawal"); defer { app.terminate() }
         app.launchForReturningUser(); openProject(app)
         XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))

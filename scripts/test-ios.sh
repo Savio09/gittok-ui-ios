@@ -113,7 +113,7 @@ TEST_RUNNER_GITTOK_EMPTY_STORE="$fresh_store" TEST_RUNNER_GITTOK_OFFLINE_RUN="$s
   -skip-testing:GitTokUITests/ClerkAcceptanceUITests \
   -skip-testing:GitTokUITests/RuntimeRecordingUITests/testPlayReviewedMoveFromConfiguredDeploymentWithClerk \
   -skip-testing:GitTokUITests/GitTokIntegrationUITests/testOptInLiveDiscoveryLoadsBeyondFirstPage \
-  -skip-testing:GitTokUITests/RepositorySearchUITests/testRealPublicMetadataSearchOutsideDiscover \
+  -skip-testing:GitTokUITests/RepositorySearchLiveUITests/testRealPublicMetadataSearchOutsideDiscover \
   -skip-testing:GitTokUITests/StoryboardUITests/testOptInPreparedLiveRepositoryThroughLookupSpeechSaveAndEvidence \
   test "$@" CODE_SIGNING_ALLOWED=NO CLERK_PUBLISHABLE_KEY= \
   > "$evidence_dir/xcode-tests.txt" 2>&1 || { tail -80 "$evidence_dir/xcode-tests.txt" >&2; exit 1; }
