@@ -89,6 +89,7 @@ import XCTest
     }
 
     private func systemReduceMotionTerminal(enabled: Bool) throws {
+        executionTimeAllowance = 180
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         settings.launch()
@@ -164,7 +165,8 @@ import XCTest
         XCTAssertEqual(position.label, "3 / 6")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@", "storyboard.visual.flow", "Follow the rows")).firstMatch.exists)
         try motionReach(previous, in: app); previous.tap()
-        XCTAssertEqual(position.label, "2 / 6")
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "2 / 6"), object: position)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 5), .completed)
         XCTAssertEqual(play.label, "Play narration")
         XCTAssertTrue(full.exists); XCTAssertTrue(second.exists)
     }

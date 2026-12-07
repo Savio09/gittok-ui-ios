@@ -137,7 +137,7 @@ private struct StoryboardContent: View {
         }.foregroundStyle(Folio.paper)
     }
     private var previousButton: some View {
-        Button { playback.previous() } label: { Image(systemName: "backward.end.fill").frame(width: 44, height: 44) }
+        Button { playback.previous() } label: { Image(systemName: "backward.end.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
             .disabled(playback.index == 0).accessibilityLabel("Previous walkthrough beat").accessibilityIdentifier("preview.previous")
     }
     private var narrationButton: some View {
@@ -149,7 +149,7 @@ private struct StoryboardContent: View {
         }.disabled(!active || playback.state == .unavailable).accessibilityIdentifier("preview.play")
     }
     private var nextButton: some View {
-        Button { playback.next() } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44) }
+        Button { playback.next() } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
             .disabled(playback.index == playback.beats.count - 1).accessibilityLabel("Next walkthrough beat").accessibilityIdentifier("preview.next")
     }
     #if DEBUG
