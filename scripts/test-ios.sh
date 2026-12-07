@@ -89,6 +89,17 @@ phase=tests
 # Only this single test may rely on a pristine app container; all other suites share their container.
 fresh_store=0
 if [[ $# == 1 && "$1" == '-only-testing:GitTokUITests/WalkthroughCompositionUITests/testEstablishedAbsenceShowsSourceAndRetryNeverInitializes' ]]; then fresh_store=1; fi
+case "${GITTOK_NATIVE_GROUP:-all}" in
+  all) ;;
+  walkthrough|discovery)
+    selection=skip
+    if [[ "$GITTOK_NATIVE_GROUP" == walkthrough ]]; then selection=only; fi
+    for suite in WalkthroughCheckUITests WalkthroughCompositionUITests WalkthroughCreateUITests WalkthroughResumeUITests; do
+      set -- "$@" "-$selection-testing:GitTokUITests/$suite"
+    done
+    ;;
+  *) echo 'Unknown GITTOK_NATIVE_GROUP' >&2; exit 2 ;;
+esac
 xcodebuild -version > "$evidence_dir/toolchain.txt"
 swift --version >> "$evidence_dir/toolchain.txt" 2>&1
 node --version >> "$evidence_dir/toolchain.txt"
