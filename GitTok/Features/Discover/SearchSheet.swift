@@ -24,13 +24,14 @@ struct FolioSearchSheet: View {
                 ForEach(store.items, id: \.slug) { repo in
                     Button { onOpen(repo); dismiss() } label: {
                         HStack(spacing: 12) {
-                            RepositoryMark(repo: repo)
+                            if !dynamicTypeSize.isAccessibilitySize { RepositoryMark(repo: repo) }
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(repo.slug).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
                                 if let language = repo.language { Text(language).font(.caption2).foregroundStyle(Folio.accentText) }
                                 if !repo.description.isEmpty { Text(repo.description).font(.caption).foregroundStyle(Folio.secondary).lineLimit(2).multilineTextAlignment(.leading) }
                             }
-                            Spacer(minLength: 4); Image(systemName: "arrow.right").font(.caption)
+                            Spacer(minLength: 0)
+                            if !dynamicTypeSize.isAccessibilitySize { Image(systemName: "arrow.right").font(.caption) }
                         }.frame(minHeight: 44).padding(.vertical, 6).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("search.\(repo.slug)")
                     Rectangle().fill(Folio.rule).frame(height: 0.5)
@@ -62,7 +63,7 @@ struct FolioSearchSheet: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled().focused($searching)
                         .submitLabel(.search).onSubmit { searching = false; store.retry() }.accessibilityIdentifier("feed.search")
                     if !store.query.isEmpty {
-                        Button { store.query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
+                        Button { store.query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 48, height: 48).contentShape(Rectangle()) }
                             .accessibilityLabel("Clear search").accessibilityIdentifier("search.clear")
                     }
                 }.font(.footnote).padding(.horizontal, 14).frame(minHeight: 52)
@@ -71,6 +72,7 @@ struct FolioSearchSheet: View {
         }
         .scrollDismissesKeyboard(.interactively).background(Folio.surface)
         .presentationDetents([.fraction(0.68), .large]).presentationDragIndicator(.visible).presentationCornerRadius(28)
+        .presentationContentInteraction(.scrolls)
         .task { searching = true }
         .task(id: store.requestID) { await store.performRequest() }
         .onDisappear { store.cancel() }
@@ -87,7 +89,7 @@ struct FolioSearchSheet: View {
                 Spacer(minLength: 0)
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.caption).frame(width: 32, height: 32)
-                        .background(Folio.paper, in: Circle()).frame(width: 44, height: 44)
+                        .background(Folio.paper, in: Circle()).frame(width: 48, height: 48).contentShape(Rectangle())
                 }.accessibilityLabel("Close dialog")
             }
         } else {
