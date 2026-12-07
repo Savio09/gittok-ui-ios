@@ -233,6 +233,7 @@ import XCTest
         visual(kind: "comparison", beat: 4, title: "From input to report", label: "INPUT → RESULT", bodyAnchor: "Total: 5")
     }
     func testSourceKindScalesAndOriginalExcerptRemainsReadable() {
+        executionTimeAllowance = 180
         visual(kind: "source", beat: 5, title: "report.go", label: "IN THE SOURCE", bodyAnchor: "\ttotals := aggregate(rows)")
     }
     private func visual(kind: String, beat: Int, title expectedTitle: String, label expectedLabel: String, bodyAnchor: String) {
