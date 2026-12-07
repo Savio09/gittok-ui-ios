@@ -221,6 +221,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Not executed"].exists)
         app.buttons["Close dialog"].tap()
+        XCTAssertTrue(app.staticTexts["storyboard.caption"].waitForExistence(timeout: 10))
         XCTAssertEqual(position.label, secondPosition)
         XCTAssertEqual(app.buttons["preview.play"].label, "Resume narration")
         reveal(app.buttons["preview.replay"], in: app); app.buttons["preview.replay"].tap()
@@ -268,6 +269,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Declares command dev"].exists)
         XCTAssertTrue(app.staticTexts["Not executed"].exists)
         app.buttons["Close dialog"].tap()
+        XCTAssertTrue(app.staticTexts["storyboard.caption"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.staticTexts["preview.position"].label, "1 / 5")
     }
     func testConcreteVisualsAndSavedStorySurviveReopen() {

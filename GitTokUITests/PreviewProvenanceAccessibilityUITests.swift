@@ -157,6 +157,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Not executed"].exists)
         capture("storyboard-controls-evidence-AX5", app: app, elements: [evidence, app.buttons["Close dialog"]])
         tap(app.buttons["Close dialog"])
+        XCTAssertTrue(app.staticTexts["storyboard.caption"].waitForExistence(timeout: 10))
         XCTAssertEqual(position.label, "1 / 6")
         XCTAssertEqual(play.label, "Resume narration")
     }
