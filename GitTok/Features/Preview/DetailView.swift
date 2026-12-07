@@ -123,8 +123,8 @@ struct DetailView: View {
                                 .accessibilityIdentifier("detail.missing-description")
                         }
                         if isActive, sourceContext.foreground, sourceContext.selected, validSourceOrigin,
-                           let recording = store.visibleRecording {
-                            RuntimeRecordingCard(recording: recording,
+                           let recording = store.visibleRecording, let scenario = recording.observedScenario {
+                            RuntimeRecordingCard(recording: recording, scenario: scenario,
                                 canOpen: { store.mayPresentEvidence(repo, admission: admission) },
                                 load: { try await store.recordingData(recording, admission: admission) })
                                 .id(recording.id)

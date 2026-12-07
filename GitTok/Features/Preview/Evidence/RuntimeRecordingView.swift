@@ -3,8 +3,25 @@ import Combine
 import GitTokCore
 import SwiftUI
 
+private extension RuntimeRecording.Scenario {
+    var title: String {
+        switch self {
+        case .tileMove: "A move to the right"
+        case .todoPersistence: "Complete a task and reload"
+        }
+    }
+
+    var caption: String {
+        switch self {
+        case .tileMove: "Watch the tiles slide right and a new tile appear."
+        case .todoPersistence: "A task is added, checked off, and still complete after the page reloads."
+        }
+    }
+}
+
 struct RuntimeRecordingCard: View {
     let recording: RuntimeRecording
+    let scenario: RuntimeRecording.Scenario
     let canOpen: () -> Bool
     let load: @MainActor () async throws -> Data
     @State private var opened = false
@@ -19,8 +36,8 @@ struct RuntimeRecordingCard: View {
                     .background(Folio.ink, in: Circle())
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Sandbox recording").font(.caption.weight(.semibold)).foregroundStyle(Folio.accentText)
-                    Text("A move to the right").font(Folio.serif(24)).foregroundStyle(Folio.ink)
-                    Text("2048 · \(Double(recording.durationMs) / 1000, format: .number.precision(.fractionLength(1))) seconds")
+                    Text(scenario.title).font(Folio.serif(24)).foregroundStyle(Folio.ink)
+                    Text("\(recording.slug.split(separator: "/").last ?? "") · \(Double(recording.durationMs) / 1000, format: .number.precision(.fractionLength(1))) seconds")
                         .font(.subheadline).foregroundStyle(Folio.secondary)
                 }
                 Spacer(minLength: 0)
@@ -29,14 +46,15 @@ struct RuntimeRecordingCard: View {
             .background(Folio.surface, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Folio.rule))
         }
-        .buttonStyle(.plain).accessibilityHint("Play the recorded move")
+        .buttonStyle(.plain).accessibilityHint("Play the recorded interaction")
         .accessibilityIdentifier("recording.open")
-        .sheet(isPresented: $opened) { RecordingPlayer(recording: recording, load: load) }
+        .sheet(isPresented: $opened) { RecordingPlayer(recording: recording, scenario: scenario, load: load) }
     }
 }
 
 private struct RecordingPlayer: View {
     let recording: RuntimeRecording
+    let scenario: RuntimeRecording.Scenario
     let load: @MainActor () async throws -> Data
     @State private var file: URL?
     @State private var player: AVPlayer?
@@ -47,13 +65,13 @@ private struct RecordingPlayer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            FolioSheetHeading(eyebrow: "SANDBOX RECORDING", title: "A move to the right")
+            FolioSheetHeading(eyebrow: "SANDBOX RECORDING", title: scenario.title)
             Group {
                 if let failure {
                     Text(failure)
                         .font(.body).foregroundStyle(Folio.paper).padding()
                 } else if let player {
-                    RecordingSurface(player: player).accessibilityLabel("2048 game recording")
+                    RecordingSurface(player: player).accessibilityLabel(scenario.title)
                 } else {
                     ProgressView("Loading recording…").tint(Folio.paper).foregroundStyle(Folio.paper)
                 }
@@ -61,7 +79,7 @@ private struct RecordingPlayer: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Folio.ink, in: RoundedRectangle(cornerRadius: 10))
             .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text("Watch the tiles slide right and a new tile appear.")
+            Text(scenario.caption)
                 .font(.body).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text(String(recording.commit.prefix(7))).font(.caption.monospaced()).foregroundStyle(Folio.secondary)

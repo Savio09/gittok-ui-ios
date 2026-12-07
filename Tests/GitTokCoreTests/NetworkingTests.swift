@@ -34,6 +34,19 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 final class NetworkingTests: XCTestCase {
+    func testRecordingRecognizesOnlySupportedInteractions() {
+        func recording(_ scenario: String) -> RuntimeRecording {
+            RuntimeRecording(id: String(repeating: "1", count: 64), repoId: 199115298,
+                slug: "taniarascia/mvc", commit: String(repeating: "a", count: 40),
+                scenario: scenario, capturedAt: "2026-12-06T23:00:00Z",
+                durationMs: 4000, mediaBytes: 1000, mediaSha256: String(repeating: "b", count: 64))
+        }
+        XCTAssertTrue(recording("todo-persistence-v1").valid)
+        XCTAssertEqual(recording("todo-persistence-v1").observedScenario, .todoPersistence)
+        XCTAssertEqual(recording("2048-arrow-v1").observedScenario, .tileMove)
+        XCTAssertFalse(recording("unreviewed-example").valid)
+    }
+
     func testRecordingBindsAccountToConfiguredPathAndChecksDeliveredBytes() async throws {
         let data = Data("recording fixture".utf8)
         let recording = RuntimeRecording(id: String(repeating: "b", count: 64), repoId: 7, slug: "o/game",
