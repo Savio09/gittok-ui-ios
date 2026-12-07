@@ -189,6 +189,7 @@ import XCTest
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 5))
     }
     func testLargestTextKeepsProfileReasonsAndEditActionsReachable() {
+        executionTimeAllowance = 180
         let app = application()
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch(); configureProfile(app)
@@ -258,7 +259,10 @@ import XCTest
         app.terminate()
     }
     func testGroupedProfileAndInactiveEditorAtNormalTextSize() { checkGroupedProfileAndInactiveEditor(large: false) }
-    func testGroupedProfileAndInactiveEditorAtLargestTextSize() { checkGroupedProfileAndInactiveEditor(large: true) }
+    func testGroupedProfileAndInactiveEditorAtLargestTextSize() {
+        executionTimeAllowance = 180
+        checkGroupedProfileAndInactiveEditor(large: true)
+    }
     func testFilterThenAppendKeepsEachDisplayedReasonWithItsRepository() async throws {
         let app = application(); app.launch(); configureProfile(app)
         let before = try await metrics()

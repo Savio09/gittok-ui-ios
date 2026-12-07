@@ -3,6 +3,8 @@ import XCTest
 @MainActor final class PreviewProvenanceAccessibilityUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
+        // These journeys measure complete normal and accessibility-size layouts.
+        executionTimeAllowance = 180
     }
     override func tearDownWithError() throws {
         // XCTest assertion aborts need not unwind Swift defer blocks.
@@ -14,14 +16,15 @@ import XCTest
         for _ in 0..<24 {
             let top = preview ? app.navigationBars.firstMatch.frame.maxY + 8 : (discover ? app.buttons["filter.All"].frame.maxY : app.buttons["search.open"].frame.maxY) + 8
             let bottom = app.tabBars.firstMatch.frame.minY - 8
-            if element.exists && element.frame.minY >= top && element.frame.maxY <= bottom && element.isHittable { return }
+            let frame = element.exists ? element.frame : nil
+            if let frame, frame.minY >= top && frame.maxY <= bottom && element.isHittable { return }
             // Center the element with a bounded displacement; a fixed step can
             // oscillate across a short landscape viewport or move a clipped edge away.
             let step = min(140, (bottom - top) / 2 - 8)
             XCTAssertGreaterThan(step, 0, "Fixed chrome must leave a scrollable viewport")
-            let delta: CGFloat = element.exists
-                ? max(-step, min(step, (top + bottom) / 2 - element.frame.midY))
-                : (towardStart ? step : -step)
+            let delta: CGFloat
+            if let frame { delta = max(-step, min(step, (top + bottom) / 2 - frame.midY)) }
+            else { delta = towardStart ? step : -step }
             let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: (top + bottom) / 2))
             // End inside the viewport and hold before release to avoid inertial
             // overshoot past a small control in landscape.
@@ -39,7 +42,8 @@ import XCTest
         var stable: XCUIScreenshot?
         let settled = expectation(for: NSPredicate { _, _ in
             let screenshot = XCUIScreen.main.screenshot(), bytes = screenshot.pngRepresentation
-            guard (screenshot.image.size.width > screenshot.image.size.height) == (app.frame.width > app.frame.height) else { return false }
+            let appFrame = app.frame
+            guard (screenshot.image.size.width > screenshot.image.size.height) == (appFrame.width > appFrame.height) else { return false }
             if previous != bytes { previous = bytes; unchangedSince = Date(); return false }
             guard Date().timeIntervalSince(unchangedSince) >= 0.4 else { return false }
             stable = screenshot; return true
@@ -221,7 +225,6 @@ import XCTest
     }
 
     func testConceptKindAndStoryboardProvenanceScale() {
-        executionTimeAllowance = 180
         visual(kind: "concept", beat: 1, title: "Rows become a report", label: "THE IDEA", bodyAnchor: "Rows of data")
     }
     func testTerminalKindScalesAndSourceExampleRemainsReadable() {
@@ -234,7 +237,6 @@ import XCTest
         visual(kind: "comparison", beat: 4, title: "From input to report", label: "INPUT → RESULT", bodyAnchor: "Total: 5")
     }
     func testSourceKindScalesAndOriginalExcerptRemainsReadable() {
-        executionTimeAllowance = 180
         visual(kind: "source", beat: 5, title: "report.go", label: "IN THE SOURCE", bodyAnchor: "\ttotals := aggregate(rows)")
     }
     private func visual(kind: String, beat: Int, title expectedTitle: String, label expectedLabel: String, bodyAnchor: String) {
