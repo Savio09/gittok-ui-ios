@@ -205,20 +205,25 @@ import XCTest
         }
     }
     private func revealSearchAnchor(_ element: XCUIElement, app: XCUIApplication, fullyVisible: Bool = false) {
+        let viewport = app.scrollViews.containing(.button, identifier: "lookup.open").firstMatch
+        XCTAssertTrue(viewport.exists)
+        let gutterX = app.buttons["lookup.open"].frame.minX - 8
         for _ in 0..<16 {
-            let top = app.textFields["feed.search"].frame.maxY + 12
-            let bottom = app.frame.maxY - 16
+            let bounds = viewport.frame
+            let top = bounds.minY + 4
+            let bottom = min(bounds.maxY, app.frame.maxY - 16)
             let step = min(140, (bottom - top) / 2 - 8)
             XCTAssertGreaterThan(step, 0, "Pinned search chrome must leave a content viewport.")
-            let hasFrame = element.exists && !element.frame.isEmpty
-            if hasFrame {
+            let frame = element.exists ? element.frame : .zero
+            if !frame.isEmpty {
                 let visible = fullyVisible
-                    ? element.frame.minY >= top && element.frame.maxY <= bottom
-                    : element.frame.midY > top && element.frame.midY < bottom
+                    ? frame.minY >= top && frame.maxY <= bottom
+                    : frame.midY > top && frame.midY < bottom
                 if visible { return }
             }
-            let delta = hasFrame ? max(-step, min(step, (top + bottom) / 2 - element.frame.midY)) : -step
-            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: (top + bottom) / 2))
+            let delta = frame.isEmpty ? -step : max(-step, min(step, (top + bottom) / 2 - frame.midY))
+            // Start in the content gutter so the drag belongs to the results scroll view.
+            let start = viewport.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: gutterX - bounds.minX, dy: (top + bottom) / 2 - bounds.minY))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: delta)), withVelocity: .slow, thenHoldForDuration: 0.25)
         }
         XCTFail("Search result anchor is unreachable: \(element.debugDescription)")

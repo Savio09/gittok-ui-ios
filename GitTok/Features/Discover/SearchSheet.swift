@@ -11,6 +11,19 @@ struct FolioSearchSheet: View {
     @FocusState private var searching: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            searchHeader
+            results
+        }
+        .background(Folio.surface)
+        .presentationDetents([.fraction(0.68), .large]).presentationDragIndicator(.visible).presentationCornerRadius(28)
+        .presentationContentInteraction(.scrolls)
+        .task { searching = true }
+        .task(id: store.requestID) { await store.performRequest() }
+        .onDisappear { store.cancel() }
+    }
+
+    private var results: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Search public GitHub projects by name, topic, or owner/repository. Try language:Swift to filter by language.")
@@ -54,28 +67,24 @@ struct FolioSearchSheet: View {
                 }
             }.padding(.horizontal, 23).padding(.vertical, 18)
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 14) {
-                heading
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Folio.secondary)
-                    TextField("Name, topic, or owner/repository", text: $store.query)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($searching)
-                        .submitLabel(.search).onSubmit { searching = false; store.retry() }.accessibilityIdentifier("feed.search")
-                    if !store.query.isEmpty {
-                        Button { store.query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 48, height: 48).contentShape(Rectangle()) }
-                            .accessibilityLabel("Clear search").accessibilityIdentifier("search.clear")
-                    }
-                }.font(.footnote).padding(.horizontal, 14).frame(minHeight: 52)
-                    .background(Folio.paper, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(Folio.rule))
-            }.padding(.horizontal, 23).padding(.top, 14).padding(.bottom, 12).background(Folio.surface)
-        }
-        .scrollDismissesKeyboard(.interactively).background(Folio.surface)
-        .presentationDetents([.fraction(0.68), .large]).presentationDragIndicator(.visible).presentationCornerRadius(28)
-        .presentationContentInteraction(.scrolls)
-        .task { searching = true }
-        .task(id: store.requestID) { await store.performRequest() }
-        .onDisappear { store.cancel() }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private var searchHeader: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            heading
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Folio.secondary)
+                TextField("Name, topic, or owner/repository", text: $store.query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($searching)
+                    .submitLabel(.search).onSubmit { searching = false; store.retry() }.accessibilityIdentifier("feed.search")
+                if !store.query.isEmpty {
+                    Button { store.query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 48, height: 48).contentShape(Rectangle()) }
+                        .accessibilityLabel("Clear search").accessibilityIdentifier("search.clear")
+                }
+            }.font(.footnote).padding(.horizontal, 14).frame(minHeight: 52)
+                .background(Folio.paper, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(Folio.rule))
+        }.padding(.horizontal, 23).padding(.top, 14).padding(.bottom, 12).background(Folio.surface)
     }
 
     @ViewBuilder private var heading: some View {
