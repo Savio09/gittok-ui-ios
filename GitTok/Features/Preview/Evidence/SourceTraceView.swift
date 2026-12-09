@@ -61,9 +61,12 @@ private struct SourceTraceReader: View {
                         }
                         .padding(16).foregroundStyle(.white).background(Folio.olive, in: RoundedRectangle(cornerRadius: 8))
                         if let url = trace.citation(block) {
-                            Link(destination: url) { Label("Open these lines on GitHub", systemImage: "arrow.up.right") }
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText)
-                                .frame(minHeight: 44).accessibilityIdentifier("trace.citation")
+                            Link(destination: url) {
+                                Label("Open these lines on GitHub", systemImage: "arrow.up.right")
+                                    .frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText)
+                            .accessibilityAddTraits(.isLink).accessibilityIdentifier("trace.citation")
                         }
                         if index == trace.blocks.count - 1 {
                             Divider()

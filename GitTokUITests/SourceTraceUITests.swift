@@ -23,7 +23,7 @@ import XCTest
             XCTAssertEqual(path.label, files[index])
             XCTAssertTrue(app.staticTexts["trace.code"].label.contains(calls[index]))
             XCTAssertTrue(app.staticTexts["trace.lines"].label.contains(citations[index] + " · 061663b"))
-            XCTAssertTrue(app.links["trace.citation"].exists)
+            assertSourceCitation(in: app)
             let picture = XCTAttachment(screenshot: app.screenshot())
             picture.name = "source-block-\(index + 1)"
             picture.lifetime = .keepAlways
@@ -74,7 +74,7 @@ import XCTest
             XCTAssertNotEqual(path.label, visited.last)
             XCTAssertTrue(app.staticTexts["trace.lines"].label.contains(revision.prefix(7)))
             XCTAssertFalse(app.staticTexts["trace.code"].label.isEmpty)
-            XCTAssertTrue(app.links["trace.citation"].exists)
+            assertSourceCitation(in: app)
             visited.append(path.label)
             attachScreen(app, name: "connected-block-\(visited.count)")
         } while next.exists && visited.count < 10
@@ -93,6 +93,15 @@ import XCTest
         XCTAssertTrue(card.waitForExistence(timeout: 45))
         card.tap()
         XCTAssertEqual(path.label, first)
+    }
+
+    private func assertSourceCitation(in app: XCUIApplication) {
+        let citation = app.descendants(matching: .any).matching(identifier: "trace.citation").firstMatch
+        XCTAssertTrue(citation.waitForExistence(timeout: 5))
+        XCTAssertTrue([XCUIElement.ElementType.link, .button].contains(citation.elementType))
+        XCTAssertEqual(citation.label, "Open these lines on GitHub")
+        XCTAssertTrue(citation.isEnabled)
+        XCTAssertGreaterThanOrEqual(citation.frame.height, 44)
     }
 
     private func attachScreen(_ app: XCUIApplication, name: String) {
