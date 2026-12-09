@@ -239,7 +239,7 @@ final class GitTokUITests: XCTestCase {
         app.terminate()
         app = launch("/unavailable")
         XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["GitTok is temporarily unavailable. Please try again later."].exists)
+        XCTAssertTrue(app.staticTexts["GitHub couldn’t provide repository data right now. Try again later."].exists)
         capture(app, "06-http-error-and-retry")
         app.buttons["Try again"].tap()
         XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 10))
