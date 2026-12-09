@@ -251,17 +251,17 @@ extension WalkthroughCoordinatorTests {
             XCTAssertEqual(rejectedReady.observation?.disposition, .ready); XCTAssertNil(rejectedReady.presentation)
         }
     }
-    func testPollingProtocolAndTransportFailuresPauseWithoutAutomaticRetry() async throws {
+    func testPollingProtocolAndTrustFailuresPauseWithoutAutomaticRetry() async throws {
         let endings = [#"{"id":"receipt","state":"unavailable","unavailability_kind":"transient"}"#,
             #"{"id":"receipt","state":"future"}"#, #"{"id":"receipt","state":"failed"}"#,
             #"{"id":"receipt","state":"queued","poll_after_ms":false}"#,
-            #"{"id":"receipt","state":"queued","github_id":false}"#, "transport"]
+            #"{"id":"receipt","state":"queued","github_id":false}"#, "untrusted"]
         for ending in endings {
             let calls = CoordinatorBox<[String]>([]), sleeps = CoordinatorBox(0)
             let url = CoordinatorHTTP.register { request in
                 calls.change { $0.append(request.httpMethod!) }
                 if request.httpMethod == "POST" { return Data(#"{"id":"receipt","state":"queued","poll_after_ms":250}"#.utf8) }
-                if ending == "transport" { throw URLError(.networkConnectionLost) }
+                if ending == "untrusted" { throw URLError(.serverCertificateUntrusted) }
                 return Data(ending.utf8)
             }
             var env = environment(); env.sleep = { delay in
@@ -276,6 +276,46 @@ extension WalkthroughCoordinatorTests {
             try await coordinator.close()
             XCTAssertEqual(calls.read(), ["POST", "GET"]); XCTAssertEqual(sleeps.read(), 1)
             XCTAssertEqual(try snapshot(location).records.first?.receiptID, "receipt")
+        }
+    }
+    func testInterruptedReceiptReadsRecoverOrPauseWithinTheSameJob() async throws {
+        for interruptions in [1, 3] {
+            let methods = CoordinatorBox<[String]>([]), delays = CoordinatorBox<[Int64]>([])
+            let ready = readyBody
+            let url = CoordinatorHTTP.register { request in
+                methods.change { $0.append(request.httpMethod!) }
+                if request.httpMethod == "POST" {
+                    return Data(#"{"id":"receipt","state":"queued","github_id":42,"poll_after_ms":1500}"#.utf8)
+                }
+                XCTAssertTrue(request.url!.path.hasSuffix("/v1/walkthroughs/receipt"))
+                if methods.read().count - 1 <= interruptions { throw URLError(.networkConnectionLost) }
+                return ready
+            }
+            var env = environment()
+            env.sleep = { delay in
+                if delay <= 2000 { delays.change { $0.append(delay) } }
+                else { try await Task.sleep(for: .milliseconds(delay)) }
+            }
+            let location = try location(), context = try session(url), route = route(context)
+            let coordinator = try await WalkthroughCoordinator.initializeEmpty(at: location, environment: env)
+            coordinator.installSession(context)
+            coordinator.registerRoute(route, firstOpen: WalkthroughFirstOpenCommand(route: route))
+            let done = expectation(description: "delivery or bounded pause")
+            _ = coordinator.subscribe(routeID: route.id, source: try source()) { update in
+                switch update {
+                case .ready: XCTAssertEqual(interruptions, 1); done.fulfill()
+                case .paused: XCTAssertEqual(interruptions, 3); done.fulfill()
+                default: break
+                }
+            }
+            await fulfillment(of: [done], timeout: 5)
+            try await coordinator.close()
+            XCTAssertEqual(methods.read(), interruptions == 1 ? ["POST", "GET", "GET"] : ["POST", "GET", "GET", "GET"])
+            XCTAssertEqual(delays.read(), interruptions == 1 ? [1500, 1500] : [1500, 1500, 2000])
+            let saved = try snapshot(location).records
+            XCTAssertEqual(saved.count, 1)
+            XCTAssertEqual(saved.first?.receiptID, "receipt")
+            XCTAssertEqual(saved.first?.state, interruptions == 1 ? .ready : .queued)
         }
     }
     func testPollingLaterCaptureFailureRetainsLatestFullFactForReopen() async throws {

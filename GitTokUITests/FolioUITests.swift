@@ -253,12 +253,24 @@ import XCTest
         XCTAssertTrue(repo.waitForExistence(timeout: 15)); repo.tap()
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
     }
-    private func withdrawalControl(_ endpoint: URL, _ name: String) async throws -> [String: Any] {
+    private func fixtureControl(_ endpoint: URL, _ name: String) async throws -> [String: Any] {
         var request = URLRequest(url: endpoint.appendingPathComponent("fixture/" + name)); request.httpMethod = "POST"
         let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
+    func testOpeningRepositoryDeliversWalkthroughAfterInterruptedStatusRead() async throws {
+        let (app, endpoint) = try application("ready")
+        _ = try await fixtureControl(endpoint, "interrupt-status")
+        app.launchForReturningUser()
+        openProject(app)
+        XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 15))
+        let delivered = try await metrics(endpoint)
+        XCTAssertEqual(delivered["posts"] as? Int, 1)
+        XCTAssertEqual(delivered["gets"] as? Int, 2)
+        XCTAssertEqual((delivered["keys"] as? [String])?.count, 1)
+    }
+
     func testHistoricalPaidWithdrawalPreservesNewerSavedThroughActualViewCallbacks() async throws {
         let (app, endpoint) = try application("paid-withdrawal")
         app.launchForReturningUser(); openProject(app)
@@ -266,8 +278,8 @@ import XCTest
         app.buttons["save.cli/cli"].tap()
         app.tabBars.buttons["Saved"].tap()
         XCTAssertTrue(app.buttons["saved.cli/cli"].waitForExistence(timeout: 5))
-        _ = try await withdrawalControl(endpoint, "newer-source")
-        _ = try await withdrawalControl(endpoint, "arm-withdrawal")
+        _ = try await fixtureControl(endpoint, "newer-source")
+        _ = try await fixtureControl(endpoint, "arm-withdrawal")
         app.buttons["saved.cli/cli"].tap()
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
         let deadline = Date().addingTimeInterval(5)
@@ -276,7 +288,7 @@ import XCTest
             try await Task.sleep(for: .milliseconds(50)); pending = try await metrics(endpoint)
         }
         XCTAssertEqual(pending["gets"] as? Int, 1)
-        let released = try await withdrawalControl(endpoint, "release-withdrawal")
+        let released = try await fixtureControl(endpoint, "release-withdrawal")
         XCTAssertEqual(released["released"] as? Int, 1)
         // Returning to the old detail processes its withdrawal-caused source fallback callback.
         app.tabBars.buttons["Discover"].tap()
@@ -301,7 +313,7 @@ import XCTest
         XCTAssertEqual(bookmark.value as? String, "Saved")
         let before = try await metrics(endpoint)
         XCTAssertEqual(before["posts"] as? Int, 1)
-        _ = try await withdrawalControl(endpoint, "arm-withdrawal")
+        _ = try await fixtureControl(endpoint, "arm-withdrawal")
         action("observe-paid-peer", app)
         let deadline = Date().addingTimeInterval(5)
         var pending = try await metrics(endpoint)
@@ -314,7 +326,7 @@ import XCTest
         let sheet = app.otherElements["evidence.sheet"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Ordinary evidence opening must preserve its paid copy")
         let opened = XCTAttachment(screenshot: app.screenshot()); opened.name = "paid-evidence-before-concrete-withdrawal"; opened.lifetime = .keepAlways; add(opened)
-        let released = try await withdrawalControl(endpoint, "release-withdrawal")
+        let released = try await fixtureControl(endpoint, "release-withdrawal")
         XCTAssertEqual(released["released"] as? Int, 1)
         let dismissed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)
         await fulfillment(of: [dismissed], timeout: 10)
@@ -598,7 +610,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
         let twoRoutes = try await waitForSourceCount(2, at: endpoint)
         XCTAssertEqual(twoRoutes["posts"] as? Int, 1)
-        _ = try await withdrawalControl(endpoint, "hold-source")
+        _ = try await fixtureControl(endpoint, "hold-source")
         app.tabBars.buttons["Discover"].tap()
         _ = try await waitForSourceCount(3, at: endpoint)
         try tapSourceCopyControl(app.buttons["preview.sources"], in: app)
@@ -606,14 +618,14 @@ import XCTest
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
         captureSourceCopy("source-copy-paid-evidence-before-denial", app)
         let before = try await metrics(endpoint)
-        let released = try await withdrawalControl(endpoint, "release-source-denied")
+        let released = try await fixtureControl(endpoint, "release-source-denied")
         XCTAssertEqual(released["released"] as? Int, 1)
         await fulfillment(of: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)], timeout: 5)
         XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["preview.story"].exists); XCTAssertFalse(app.staticTexts["preview.title"].exists)
         captureSourceCopy("source-copy-current-paid-route-denied", app)
         // The peer's next request stays pending: its own response cannot explain hidden content.
-        _ = try await withdrawalControl(endpoint, "hold-source")
+        _ = try await fixtureControl(endpoint, "hold-source")
         app.tabBars.buttons["Saved"].tap()
         _ = try await waitForSourceCount(4, at: endpoint)
         let peerHidden = app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5)
@@ -621,7 +633,7 @@ import XCTest
         XCTAssertTrue(peerHidden, "A retained matching peer must not keep its old paid presentation")
         XCTAssertFalse(app.staticTexts["preview.story"].exists); XCTAssertFalse(app.staticTexts["preview.title"].exists)
         let pending = try await metrics(endpoint); assertSourceCopyPaidTraffic(pending, equals: before)
-        _ = try await withdrawalControl(endpoint, "release-source-denied")
+        _ = try await fixtureControl(endpoint, "release-source-denied")
         guard peerHidden else { return }
         app.navigationBars.buttons.firstMatch.tap()
         _ = heldSourceCopyRow(app, screenshot: "source-copy-paid-bookmark-retained")
@@ -631,13 +643,13 @@ import XCTest
         app.launchEnvironment["GITTOK_PAID_FIXTURE"] = "0"
         app.launchForReturningUser(); action("nil", app); waitState("nil/", app); openProject(app)
         app.buttons["save.cli/cli"].tap()
-        _ = try await withdrawalControl(endpoint, "source-unavailable")
+        _ = try await fixtureControl(endpoint, "source-unavailable")
         XCUIDevice.shared.press(.home); app.activate()
         _ = try await waitForSourceCount(2, at: endpoint)
         XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
         app.tabBars.buttons["Saved"].tap()
         guard heldSourceCopyRow(app, screenshot: "source-copy-guest-held-before-relaunch") else { return }
-        _ = try await withdrawalControl(endpoint, "source-transient")
+        _ = try await fixtureControl(endpoint, "source-transient")
         app.terminate(); app.launchForReturningUser(); action("nil", app); waitState("nil/", app)
         app.tabBars.buttons["Saved"].tap()
         guard heldSourceCopyRow(app, screenshot: "source-copy-guest-held-after-relaunch") else { return }
@@ -649,8 +661,8 @@ import XCTest
         XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].exists)
         XCTAssertFalse(app.staticTexts["preview.title"].exists); XCTAssertFalse(app.staticTexts["preview.story"].exists)
         captureSourceCopy("source-copy-guest-503-retains-hold", app)
-        _ = try await withdrawalControl(endpoint, "newer-source")
-        _ = try await withdrawalControl(endpoint, "recover-source")
+        _ = try await fixtureControl(endpoint, "newer-source")
+        _ = try await fixtureControl(endpoint, "recover-source")
         try tapSourceCopyControl(retry, in: app)
         _ = try await waitForSourceCount(4, at: endpoint)
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5)); XCTAssertFalse(app.staticTexts["preview.story"].exists)
@@ -698,7 +710,7 @@ import XCTest
         app.launchForReturningUser(); openProject(app)
         XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
         app.buttons["save.cli/cli"].tap()
-        _ = try await withdrawalControl(endpoint, "source-unavailable")
+        _ = try await fixtureControl(endpoint, "source-unavailable")
         XCUIDevice.shared.press(.home); app.activate()
         _ = try await waitForSourceCount(2, at: endpoint)
         let denied = app.staticTexts["This repository preview is unavailable at this address."]
@@ -714,8 +726,8 @@ import XCTest
         XCTAssertEqual(renewed["sources"] as? Int, 2)
         assertSourceCopyPaidTraffic(renewed, equals: before)
         captureSourceCopy("source-copy-held-route-after-nil-and-renew", app)
-        _ = try await withdrawalControl(endpoint, "newer-source")
-        _ = try await withdrawalControl(endpoint, "recover-source")
+        _ = try await fixtureControl(endpoint, "newer-source")
+        _ = try await fixtureControl(endpoint, "recover-source")
         try tapSourceCopyControl(app.buttons["detail.retry"], in: app)
         _ = try await waitForSourceCount(3, at: endpoint)
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
@@ -729,13 +741,13 @@ import XCTest
         app.launchForReturningUser(); openProject(app)
         XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
         app.buttons["save.cli/cli"].tap()
-        _ = try await withdrawalControl(endpoint, "source-unavailable")
+        _ = try await fixtureControl(endpoint, "source-unavailable")
         XCUIDevice.shared.press(.home); app.activate()
         _ = try await waitForSourceCount(2, at: endpoint)
         XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         let before = try await metrics(endpoint)
-        _ = try await withdrawalControl(endpoint, "hold-source")
+        _ = try await fixtureControl(endpoint, "hold-source")
         // Deliberately open from Discover, carrying no Saved-origin authority.
         try tapSourceCopyControl(app.buttons["repo.cli/cli"], in: app)
         _ = try await waitForSourceCount(3, at: endpoint)
@@ -746,7 +758,7 @@ import XCTest
         XCTAssertFalse(app.staticTexts["preview.story"].exists); XCTAssertFalse(app.staticTexts["preview.title"].exists)
         let retry = app.buttons["detail.retry"]
         // Assertions do not short-circuit: release the pending request even on baseline failure.
-        let released = try await withdrawalControl(endpoint, "release-source-transient")
+        let released = try await fixtureControl(endpoint, "release-source-transient")
         XCTAssertEqual(released["released"] as? Int, 1)
         let hidden = retry.waitForExistence(timeout: 5)
         captureSourceCopy("source-copy-originless-503-must-not-restore-paid-copy", app)
@@ -765,7 +777,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10))
         app.buttons["save.cli/cli"].tap()
         let before = try await metrics(endpoint)
-        _ = try await withdrawalControl(endpoint, "source-unavailable")
+        _ = try await fixtureControl(endpoint, "source-unavailable")
         XCUIDevice.shared.press(.home); app.activate()
         _ = try await waitForSourceCount(2, at: endpoint)
         XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
@@ -781,8 +793,8 @@ import XCTest
         let retry = app.buttons["detail.retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 5))
         await fulfillment(of: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: retry)], timeout: 5)
-        _ = try await withdrawalControl(endpoint, "newer-source")
-        _ = try await withdrawalControl(endpoint, "recover-source")
+        _ = try await fixtureControl(endpoint, "newer-source")
+        _ = try await fixtureControl(endpoint, "recover-source")
         try tapSourceCopyControl(retry, in: app)
         _ = try await waitForSourceCount(4, at: endpoint)
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
@@ -810,20 +822,20 @@ import XCTest
             app.launchEnvironment["GITTOK_PAID_FIXTURE"] = paid ? "1" : "0"
             app.launchForReturningUser(); openProject(app)
             if paid { XCTAssertTrue(app.staticTexts["preview.story"].waitForExistence(timeout: 10)) }
-            _ = try await withdrawalControl(endpoint, "hold-source")
+            _ = try await fixtureControl(endpoint, "hold-source")
             XCUIDevice.shared.press(.home); app.activate()
             _ = try await waitForSourceCount(2, at: endpoint)
             let sources = app.buttons["detail.sources"]; reveal(sources, in: app); sources.tap()
             let sheet = app.otherElements["evidence.sheet"]; XCTAssertTrue(sheet.waitForExistence(timeout: 5))
             let before = try await metrics(endpoint)
-            let released = try await withdrawalControl(endpoint, "release-source-denied")
+            let released = try await fixtureControl(endpoint, "release-source-denied")
             XCTAssertEqual(released["released"] as? Int, 1)
             await fulfillment(of: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)], timeout: 5)
             XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["This repository preview is unavailable at this address."].exists)
             XCTAssertFalse(app.staticTexts["preview.title"].exists); XCTAssertFalse(app.staticTexts["preview.story"].exists)
             XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
-            _ = try await withdrawalControl(endpoint, "recover-source")
+            _ = try await fixtureControl(endpoint, "recover-source")
             app.buttons["detail.retry"].tap()
             _ = try await waitForSourceCount(3, at: endpoint)
             XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
@@ -849,7 +861,7 @@ import XCTest
         app.launchForReturningUser(); openProject(app)
         let next = app.buttons["preview.next"]; reveal(next, in: app); next.tap()
         let position = app.staticTexts["preview.position"].label, title = app.staticTexts["preview.title"].label
-        _ = try await withdrawalControl(endpoint, "source-transient")
+        _ = try await fixtureControl(endpoint, "source-transient")
         XCUIDevice.shared.press(.home); app.activate()
         let result = try await waitForSourceCount(2, at: endpoint)
         let status = app.staticTexts["detail.source-check"]

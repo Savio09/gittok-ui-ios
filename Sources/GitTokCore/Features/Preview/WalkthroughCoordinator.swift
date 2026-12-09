@@ -835,10 +835,26 @@ import Foundation
                 }, afterReceiptEOF: environment.afterReceiptEOF, afterReceiptCompletion: environment.afterReceiptCompletion)
             let expectedReceipt = entry.receiptID
             var getAttempts = 0
+            var reconnects = 0
+            func readReceipt(_ id: WalkthroughReceiptID, minimumDelay: Int64) async throws -> WalkthroughReceiptResponse {
+                while true {
+                    try check(operation)
+                    getAttempts += 1 // Includes token acquisition and interrupted reads.
+                    do { return try await api.walkthrough(id) }
+                    catch let interruption as InterruptedReceiptRead {
+                        guard entry.saved.state?.isPending == true, getAttempts < 120, reconnects < 2 else { throw interruption }
+                        reconnects += 1
+                        let delay = max(minimumDelay, Int64(reconnects * 1000))
+                        let wake = environment.monotonic().addingReportingOverflow(delay)
+                        guard !wake.overflow, wake.partialValue < operation.deadline else { throw interruption }
+                        try check(operation)
+                        try await environment.sleep(delay)
+                    }
+                }
+            }
             var response: WalkthroughReceiptResponse
             if let expectedReceipt {
-                getAttempts += 1 // Charge before APIClient can acquire a token, including failed attempts.
-                response = try await api.walkthrough(expectedReceipt)
+                response = try await readReceipt(expectedReceipt, minimumDelay: 0)
             } else if entry.saved.request.version == 2 {
                 guard let action = operation.action, operation.resume?.action == action else { throw CancellationError() }
                 let attempt = SuccessorAttempt(action: action) { try self.check(operation) }
@@ -880,8 +896,7 @@ import Foundation
                 try await environment.sleep(delay)
                 try check(operation)
                 guard let id = entry.receiptID else { throw WalkthroughReceiptError.invalidBinding }
-                getAttempts += 1
-                response = try await api.walkthrough(id)
+                response = try await readReceipt(id, minimumDelay: delay)
             }
         } catch {
             emit(.paused(blocked ? "Walkthrough storage is unavailable. Reopen it before continuing." : "Walkthrough observation paused. Source remains available."), operation: operation)

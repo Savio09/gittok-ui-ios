@@ -67,6 +67,10 @@ http.createServer((req,res) => {
   if (!ownerRuns.has(ownerRun)) ownerRuns.set(ownerRun,{posts:0,gets:0,sources:0,advice:0,keys:[],receipts:new Map(),withdrawalWaiters:[],holdWithdrawal:false,withdrawn:false});
   const run=ownerRuns.get(ownerRun);
   if (route === '/fixture/metrics' && req.method === 'GET') return send(200,{posts:run.posts,gets:run.gets,sources:run.sources,advice:run.advice,keys:run.keys,...(ownerMode==='existing-child'?{childPosts:run.childPosts||0,childBody:run.childBody}: {})});
+  if (ownerMode === 'ready' && route === '/fixture/interrupt-status' && req.method === 'POST') {
+   run.interruptStatus = true;
+   return send(200, {armed:true});
+  }
   if (route === '/fixture/hold-source' && req.method === 'POST') { run.holdSource=true;run.sourceWaiters=[];return send(200,{held:true}); }
   if (['/fixture/release-source-denied','/fixture/release-source-transient'].includes(route) && req.method === 'POST') { run.sourceStatus=route.endsWith('transient')?503:404;run.holdSource=false;const waiting=run.sourceWaiters.splice(0);for(const release of waiting)release();return send(200,{released:waiting.length}); }
   if (route === '/fixture/recover-source' && req.method === 'POST') { run.sourceStatus=0;return send(200,{recovered:true}); }
@@ -132,6 +136,10 @@ http.createServer((req,res) => {
    run.gets++; const id=route.split('/').pop(), receipt=run.receipts.get(id);
    if (!receipt) return send(404,{error:'Unknown fixture receipt; never retry POST.'});
    receipt.polls++;
+   if (run.interruptStatus) {
+    run.interruptStatus = false;
+    return send(503, {error:'Temporary status read interruption'});
+   }
    if (ownerMode === 'existing-child') return send(200,receipt.child?{id,state:'ready',github_id:43,preview:{...walkthroughFixture.ready,id:source.id,owner:source.owner,name:source.name,slug:source.slug,github_url:source.github_url,github_id:43,description:'Explicit child walkthrough fixture'}}:{id,state:'failed',github_id:42});
    if (ownerMode === 'identity-mismatch') return send(200,{id,state:'failed',github_id:42});
    if (ownerMode === 'paid-withdrawal') {

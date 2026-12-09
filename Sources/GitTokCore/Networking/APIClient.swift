@@ -8,6 +8,9 @@ public enum APIError: LocalizedError, Equatable, Sendable {
 }
 public enum SourceIndexState: String, Codable, Sendable { case preparing, ready, unsupported, failed, unavailable }
 
+/// Only a dispatched receipt GET can produce this error. Auth and payload validation stay terminal.
+struct InterruptedReceiptRead: Error {}
+
 public struct SourceIndexSelection: Equatable, Sendable {
     public let address: RepoAddress
     public let id: Int64
@@ -229,11 +232,17 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await BoundedResponse.loadReceiptCompletion(session: session, request: request, afterEOF: afterReceiptEOF, afterVerifiedCompletion: afterReceiptCompletion) }
         catch {
+            if origin == .receiptGET, let network = error as? URLError,
+               [.networkConnectionLost, .timedOut, .notConnectedToInternet, .cannotConnectToHost].contains(network.code) {
+                throw InterruptedReceiptRead()
+            }
             if let failure = error as? APIError { throw failure }
             throw transportError(error)
         }
         // Verified complete payload is evidence even after cancellation. Durable handoff belongs to the owner.
         if response.statusCode == 401 { throw APIError.authenticationRequired }
+        if origin == .receiptGET, [502, 503, 504].contains(response.statusCode),
+           response.value(forHTTPHeaderField: "Retry-After") == nil { throw InterruptedReceiptRead() }
         guard response.statusCode == 200 || response.statusCode == 202 else { throw httpError(response.statusCode, data: data) }
         return WalkthroughReceiptDecoder.decode(data, statusCode: response.statusCode, origin: origin)
     }
