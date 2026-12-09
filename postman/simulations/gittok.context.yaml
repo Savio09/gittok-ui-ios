@@ -1,0 +1,86 @@
+simulation: GitTok iOS contract checks
+generated: '2026-11-05'
+purpose:
+  stands_in_for: Local GitTok HTTP API with Go-generated captured repository responses
+  unblocks: Native SwiftUI networking, evidence inspection and controlled failure tests
+assumptions:
+  - id: response-schema
+    status: supported
+    claim: Feed items and source previews carry additive evidence_status and not_executed runtime labels.
+    reason: Go-generated fixture JSON and maintained backend tests establish the schema.
+    verification: Full backend suite and native fixture-decoding tests; collection assertions verify HTTP responses.
+    source: ../../gittok-ios-backend/docs/g18-evidence-status.md
+    updated_at: '2026-11-05'
+  - id: upstream-availability
+    status: unknown
+    claim: Live GitHub will remain available and within quota during a user session.
+    reason: Local simulation cannot establish real provider availability.
+    verification: No live GitHub calls or tokens are used in these tests.
+    source: Local simulation is intentionally offline.
+    updated_at: '2026-11-05'
+  - id: provider-pagination
+    status: unknown
+    claim: Production discovery emits a bounded opaque next_cursor when additional provider results exist.
+    reason: November 7 discovery replaces the curated four-repo list with live public search, 25 results per page. The deterministic fixture still uses page-two as its own explicit token.
+    verification: Two live pages returned 50 unique GitHub identities; the saved live evidence collection passed the continuation and invalid-cursor checks.
+    source: ../../gittok-ios-backend/docs/public-discovery.md
+    updated_at: '2026-11-07'
+  - id: variable-section-media-client
+    status: supported
+    claim: The iOS client displays more than three ordered preview pages when section media is supplied by the explicit presentation fixture.
+    reason: The native HTTP test loads five labeled image fixtures and reaches page five while preserving source provenance.
+    verification: FolioUITests testVariableMediaPagesLoadImagesThroughHTTP passed in the final 44-test native run; this does not establish a production capture producer.
+    source: ../../docs/2026-11-05-folio-implementation/README.md
+    updated_at: '2026-11-06'
+  - id: contextual-evidence-client
+    status: supported
+    claim: The iOS client opens evidence for its current source page and pauses its walkthrough while that sheet is open under the captured CLI scenario.
+    reason: The native test navigates to Declared stack and verifies the cobra claim remains selected across the playback interval.
+    verification: FolioUITests testCurrentPageEvidencePausesPlaybackAndSelectsItsOwnClaim passed in the final native run.
+    source: ../../docs/2026-11-05-folio-implementation/native-tests.log
+    updated_at: '2026-11-06'
+  - id: visual-storyboard-native-client
+    status: supported
+    claim: The iOS client draws five visual kinds and preserves ordered narration, evidence and saved visual data under the explicit visual-walkthrough HTTP scenario.
+    reason: Native UI checks exercise six fixture beats, cue events, sources, lifecycle controls and online save/reopen. Real native voice callbacks were checked separately from the labeled deterministic driver.
+    verification: November 6 final simulator run passed 60 core tests and 18 UI tests, with the additional live-only case skipped until explicitly configured. A subsequent prepared actual-backend library smoke test passed lookup, real word callbacks, save/reopen and evidence. These establish local client behavior, not model reliability or target execution.
+    source: ../../docs/2026-11-06-visual-walkthrough/README.md; ../../gittok-ios-ui/GitTokUITests/StoryboardUITests.swift
+    updated_at: '2026-11-06'
+  - id: public-repository-search-native-client
+    status: supported
+    claim: Native search queries public GitHub independently of the loaded Discover collection, with paging, retry and explicit empty or failure states.
+    reason: A synthetic search result absent from the feed was found and opened; real native Excalidraw and PocketBase metadata searches also passed against the repaired Go backend.
+    verification: 87 Swift core tests, 9 targeted native checks and one opt-in live search case passed. Search simulation request events were inspected; no paid generation was requested.
+    source: ../../.local/search-investigation/COMPLETED.json
+    updated_at: '2026-11-08'
+  - id: sprint-one-audit-native-regression
+    status: supported
+    claim: The repaired native client preserves tested search, saved-state and native navigation behavior against explicit local HTTP fixtures.
+    reason: A separate audit simulator exercised the recorded fixture scenarios after identity and dead-code repairs; fixtures do not establish provider or model reliability.
+    verification: November 9 repaired build passed 94 core tests and 7 targeted UI checks. A separate real backend cold-generation test passed after an earlier independent attempt was rejected; these outcomes are recorded separately.
+    source: ../../.local/sprint-one-audit/AUDIT.md; ../../.local/sprint-one-audit/NativeRepairs.xcresult
+    updated_at: '2026-11-09'
+  - id: standalone-fixture-portability
+    status: supported
+    claim: The standalone iOS checkout serves the reviewed captured responses and deterministic failure, search and walkthrough scenarios without sibling files or provider credentials.
+    reason: Node loopback tests compare served JSON to the same Swift decoding fixtures; a generated Postman handler avoids the sandbox filesystem restriction without independent fixture edits.
+    verification: On November 10, the clean exported checkout passed 94 Swift core tests and four Node HTTP checks. The optional Postman 1.86.0 collection passed eight requests and ten assertions. Four targeted native HTTP UI cases also passed in the clean export on a dedicated iOS 26.4 simulator. Intentional fixture mutation failed the hash gate. No live provider behavior was inferred.
+    source: scripts/fixture-contract.json; scripts/check-fixtures.py; scripts/generate-simulation.py; scripts/tests/simulation.test.js; scripts/test-core.sh; scripts/test-postman.sh
+    updated_at: '2026-11-10'
+fingerprints:
+  - id: g18-g20-integration
+    date: '2026-11-05'
+    commit: Working tree after backend 3cc4c0e plus G18 changes; final hashes recorded in execution report.
+    cli: Postman 1.86.0
+  - id: folio-alignment-verification
+    date: '2026-11-06'
+    commit: UI application 77a08cd and native tests 8dd01e5; backend optional section media 889b2a6; shared simulation files remain outside the repositories.
+    cli: Postman 1.86.0
+  - id: native-visual-storyboards
+    date: '2026-11-06'
+    commit: Backend application 9f0175e and iOS 56a5c65; synthetic simulation additions are shared workspace files outside those repositories.
+    cli: Postman 1.86.0
+  - id: standalone-ios-test-harness
+    date: '2026-11-10'
+    commit: Architecture strengthening worktree, uncommitted F2 tooling; captured backend provenance pinned separately in scripts/fixture-contract.json. Existing historical workspace sources above are preserved as provenance, not standalone runtime dependencies.
+    cli: Node 24.6.0; optional Postman 1.86.0; local Xcode 27.2 and Swift 6.4.2; CI pins Xcode 26.6 separately and has not run remotely.

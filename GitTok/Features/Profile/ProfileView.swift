@@ -10,9 +10,6 @@ struct FolioProfileView: View {
     let onEdit: () -> Void
     @State private var confirmReset = false
     @Environment(DiscoveryPreferences.self) private var preferences
-    private var choices: [String] {
-        ProfileSelection.options(available: ["Backend", "Frontend", "Go", "Rust", "TypeScript", "Developer tools", "Local-first", "Open source", "Library", "Command line", "Mobile"] + languages, selected: preferences.interests)
-    }
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -24,19 +21,17 @@ struct FolioProfileView: View {
                 AccountSummary().padding(.horizontal, 24).padding(.bottom, 24)
                 VStack(alignment: .leading, spacing: 16) {
                     Button("Edit my discovery profile", action: onEdit).buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("profile.edit")
-                    HStack { Text("Your interests").font(.subheadline.weight(.semibold)); Spacer(); Text("Choose a few").font(.caption2).foregroundStyle(Folio.accentText) }
-                    Text("These shape the order of projects in your For you feed.").font(.caption).foregroundStyle(Folio.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 102), spacing: 8)], alignment: .leading, spacing: 8) {
-                        ForEach(choices, id: \.self) { value in
-                            let chosen = preferences.interests.contains { $0.caseInsensitiveCompare(value) == .orderedSame }
-                            Button { preferences.toggleInterest(value) } label: {
-                                HStack(spacing: 5) { Image(systemName: chosen ? "checkmark" : "plus"); Text(value).multilineTextAlignment(.leading) }
-                                    .font(.caption2).frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 7)
-                                    .foregroundStyle(chosen ? Folio.accentText : Folio.ink).background(chosen ? Folio.accentLight : Folio.surface, in: Capsule())
-                                    .overlay(Capsule().stroke(chosen ? Folio.accent : Folio.rule))
-                            }.accessibilityValue(chosen ? "Selected" : "Not selected").accessibilityIdentifier("interest.\(value)")
-                        }
-                    }
+                    Text("Orders the projects loaded here using reported language, reported or inferred type, and selected description phrases. Missing information stays unknown.").font(.caption).foregroundStyle(Folio.secondary)
+                    profileGroup("Languages I know", values: preferences.profile.knownTechnologies, domains: false, identifier: "known")
+                    profileGroup("Languages I want to explore", values: preferences.profile.learningTechnologies, domains: false, identifier: "learning")
+                    profileGroup("Other saved interests", values: preferences.profile.domains, domains: true, identifier: "domains")
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Language priority").font(.subheadline.weight(.semibold))
+                        if let goal = preferences.profile.goal {
+                            Text(goal.title).font(.footnote)
+                            Text(ProfileChoicePolicy.goalExplanation(goal)).font(.caption).foregroundStyle(Folio.secondary)
+                        } else { Text("Known and learning languages have equal ordering influence.").font(.caption).foregroundStyle(Folio.secondary) }
+                    }.accessibilityIdentifier("profile.goal")
                     Button(action: onForYou) { HStack { Text("See my For you feed"); Spacer(); Image(systemName: "arrow.right") } }.buttonStyle(FolioButtonStyle()).padding(.top, 10).accessibilityIdentifier("profile.for-you")
                     HStack {
                         profileCount(preferences.saved.count, "Saved projects")
@@ -57,6 +52,22 @@ struct FolioProfileView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 FolioHeader(onSearch: onSearch, onProfile: {}).background(Folio.paper).overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
             }
+    }
+    private func profileGroup(_ title: String, values: [String], domains: Bool, identifier: String) -> some View {
+        let offered = domains ? ProfileChoicePolicy.domainChoices(reportedLanguages: languages, selected: values) : ProfileChoicePolicy.languageChoices(reportedLanguages: languages, selected: values)
+        let selected = offered.filter { choice in values.contains(where: choice.matches) }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.weight(.semibold))
+            if selected.isEmpty { Text("None selected").font(.caption).foregroundStyle(Folio.secondary) }
+            ForEach(selected, id: \.value) { choice in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(choice.label).font(.footnote)
+                    if domains || !choice.support.isSelectable || choice.support == .noMatchingReportedLanguage {
+                        Text(choice.support.explanation).font(.caption).foregroundStyle(Folio.secondary)
+                    }
+                }.accessibilityIdentifier("profile.\(identifier).\(choice.value)")
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("profile.\(identifier)")
     }
     private func profileCount(_ count: Int, _ label: String) -> some View {
         VStack(spacing: 5) { Text("\(count)").font(.title2.weight(.semibold)); Text(label).font(.caption2).foregroundStyle(Folio.secondary) }.frame(maxWidth: .infinity)

@@ -6,6 +6,89 @@ final class PreviewContentTests: XCTestCase {
         let base: [String: Any] = ["id":"o/r", "owner":"o", "name":"r", "slug":"o/r", "kind":"other", "description":"", "github_url":"https://github.com/o/r"]
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: base.merging(fields) { _, new in new }))
     }
+    func testMissingRepositoryDescriptionReportsOnlyTheExactSourceMetadataField() throws {
+        for description in ["", "  \n\t"] {
+            let empty = try preview(["description": description])
+            XCTAssertTrue(empty.isRepositoryDescriptionMissing)
+            let purpose: [String: Any] = ["label": "Purpose", "source": ["kind": "file", "ref": "README.md"], "explanation": "Turns rows into a report."]
+            let classifier: [String: Any] = ["label": "Classification", "source": ["kind": "file", "ref": "package.json"], "explanation": "Classified as a backend from an Express declaration."]
+            for claim in [purpose, classifier] {
+                let repo = try preview(["description": description, "sections": [["kind": "idea", "title": "Repository descriptions", "claims": [claim]]]])
+                XCTAssertTrue(repo.isRepositoryDescriptionMissing, "Source text neither supplies nor disproves the separate repository metadata field.")
+                XCTAssertEqual(repo.previewPages.first?.claims.first?.readableSourceSummary, claim["explanation"] as? String)
+            }
+        }
+        XCTAssertFalse(try preview(["description": "  Author description\n"]).isRepositoryDescriptionMissing)
+        XCTAssertFalse(try preview(["presentation": "walkthrough", "description": ""]).isRepositoryDescriptionMissing)
+        XCTAssertFalse(try preview(["presentation": "walkthrough", "description": " \n"]).isRepositoryDescriptionMissing)
+    }
+    func testDescriptionPagesAreAttributedToRepositoryMetadata() throws {
+        let description = "A repository owner's description."
+        let synthetic = try preview(["description": description])
+        XCTAssertEqual(synthetic.previewPages.first?.provenance, .repositoryDescription)
+        let duplicate = try preview(["description": description, "sections": [["kind": "idea", "title": "Purpose", "body": description]]])
+        XCTAssertEqual(duplicate.previewPages.count, 1)
+        XCTAssertEqual(duplicate.previewPages.first?.provenance, .repositoryDescription)
+        let fileClaim: [String: Any] = ["label": "Purpose", "source": ["kind": "file", "ref": "README.md"], "explanation": description]
+        let sourced = try preview(["description": description, "sections": [["kind": "idea", "title": "Purpose", "body": description, "claims": [fileClaim]]]])
+        XCTAssertEqual(sourced.previewPages.count, 1)
+        XCTAssertEqual(sourced.previewPages.first?.provenance, .sourceSection)
+    }
+    func testWalkthroughAndMediaDoNotInheritDescriptionHeuristic() throws {
+        let body = "Accepted source narrative."
+        let section: [String: Any] = ["kind": "idea", "title": "Purpose", "body": body]
+        let story = try preview(["presentation": "walkthrough", "description": body, "sections": [section]])
+        XCTAssertEqual(story.previewPages.first?.provenance, .sourceSection)
+        let metadata: [String: Any] = ["label": "Description", "source": ["kind": "metadata", "ref": "description"], "explanation": body]
+        let capture = try preview(["sections": [["kind": "idea", "title": "Description", "body": body, "claims": [metadata], "evidence_mode": "not_executed", "media": ["kind": "video", "url": "https://example.com/demo.mp4", "evidence_mode": "observed_running"]]]])
+        XCTAssertEqual(capture.previewPages.first?.provenance, .repositoryMetadata)
+        XCTAssertEqual(capture.previewPages.first?.media?.evidenceMode, "observed_running")
+        XCTAssertEqual(capture.previewPages.first?.evidenceMode, "not_executed")
+    }
+    func testMetadataAttributionRequiresEveryClaimSourceToBeExplicitMetadata() throws {
+        let metadata: [String: Any] = ["label": "Language", "source": ["kind": "metadata", "ref": "language"], "explanation": "GitHub reports Swift."]
+        func page(_ claims: [[String: Any]]) throws -> PreviewPage {
+            try XCTUnwrap(preview(["sections": [["kind": "stack", "title": "Stack", "body": "Context", "claims": claims]]]).previewPages.first)
+        }
+        XCTAssertEqual(try page([metadata]).provenance, .repositoryMetadata)
+        for kind in ["file", "future", ""] {
+            var mixed = metadata
+            mixed["additional_sources"] = [["kind": kind, "ref": "README.md"]]
+            XCTAssertEqual(try page([mixed]).provenance, .sourceSection)
+        }
+        var absent = metadata; absent["source"] = ["ref": "language"]
+        XCTAssertEqual(try page([absent]).provenance, .sourceSection)
+        XCTAssertEqual(try page([]).provenance, .sourceSection)
+    }
+    func testSetupSummarySourceAndEvidenceStayOnTheSameClaim() throws {
+        let narrative: [String: Any] = ["label":"Handoff", "source":["kind":"file", "ref":"CONTRIBUTING.md"], "explanation":"Read the contribution guide."]
+        let commands: [[String: Any]] = ["web/package.json", "tools/package.json"].map { path in
+            ["label":"Declared build", "source":["kind":"file", "ref":path], "explanation":"\(path) declares vite build.", "supports":"A generic declaration.", "evidence_status":"supported"]
+        }
+        let repo = try preview(["sections":[["kind":"handoff", "title":"Next", "claims":[narrative]]], "source_context":["scope":"selected_source", "commit":String(repeating:"a", count:40), "sections":[["kind":"setup", "title":"Commands", "claims":commands]]]])
+        XCTAssertEqual(repo.setupSummary, "web/package.json declares vite build.")
+        XCTAssertEqual(repo.setupSource?.ref, "web/package.json")
+        XCTAssertEqual(repo.setupEvidenceEntry?.id, repo.evidenceEntries[1].id)
+        XCTAssertNotEqual(repo.setupEvidenceEntry?.id, repo.evidenceEntries[2].id)
+        XCTAssertEqual(repo.setupEvidenceEntry?.claim.status, .supported)
+    }
+    func testSetupFallbackPreservesExactExcerptThenBodyWithoutInventingAFile() throws {
+        var claim: [String: Any] = ["label":"Command", "source":["kind":"metadata", "ref":"description"], "explanation":"  ", "excerpt":"  make test\n", "supports":"Generic evidence wording"]
+        func make(_ claim: [String: Any]) throws -> RepoPreview {
+            try preview(["sections":[["kind":"setup", "title":"Setup", "body":"Read the platform-specific setup notes.", "claims":[claim]]]])
+        }
+        XCTAssertEqual(try make(claim).setupSummary, "  make test\n")
+        XCTAssertNil(try make(claim).setupSource)
+        XCTAssertEqual(try make(claim).setupEvidenceEntry?.claim.status, .unknown)
+        claim["excerpt"] = "\n "
+        XCTAssertEqual(try make(claim).setupSummary, "Read the platform-specific setup notes.")
+        XCTAssertNil(try preview([:]).setupSummary)
+        XCTAssertNil(try preview([:]).setupEvidenceEntry)
+        let bodyOnly = try preview(["sections":[["kind":"setup", "title":"Setup", "body":"Declared setup is unavailable."]]])
+        XCTAssertEqual(bodyOnly.setupSummary, "Declared setup is unavailable.")
+        XCTAssertNil(bodyOnly.setupSource)
+        XCTAssertNil(bodyOnly.setupEvidenceEntry)
+    }
     func testZeroOneAndManyPreviewPagesFollowActualContent() throws {
         XCTAssertTrue(try preview([:]).previewPages.isEmpty)
         XCTAssertEqual(try preview(["description":"Actual provider description"]).previewPages.count, 1)
@@ -115,6 +198,39 @@ final class PreviewContentTests: XCTestCase {
         let after = try story("Revised accepted wording.")
         XCTAssertEqual(before.previewPages.first?.id, after.previewPages.first?.id)
         XCTAssertEqual(before.evidenceEntries.first?.id, after.evidenceEntries.first?.id)
+    }
+
+    func testLimitedContextKeepsBodyOnlyCoverageAndOriginalObservationTime() throws {
+        let sections: [[String: Any]] = [["kind": "setup", "title": "Setup notes", "body": "No command was established."], ["kind": "decision", "title": "Inspection limits", "body": "Only six source files were inspected."]]
+        let context: [String: Any] = ["scope": "story_sources", "commit": String(repeating: "a", count: 40), "captured_at": "2026-11-02T10:00:00Z", "metadata_observed_at": "2026-11-01T12:00:00.123Z", "sections": sections]
+        let repo = try preview(["source_context": context])
+        XCTAssertEqual(repo.setupSection?.body, "No command was established.")
+        XCTAssertEqual(repo.coverageNotes, ["Only six source files were inspected."])
+        XCTAssertEqual(repo.sourceContext?.scopeLabel, "Context is limited to the sources inspected for this walkthrough.")
+        XCTAssertEqual(repo.sourceContext?.metadataObservedDate?.timeIntervalSince1970 ?? 0, 1793534400.123, accuracy: 0.001)
+        XCTAssertTrue(repo.previewPages.isEmpty)
+        let reopened = try JSONDecoder().decode(RepoPreview.self, from: JSONEncoder().encode(repo))
+        XCTAssertEqual(reopened.sourceContext?.metadataObservedAt, "2026-11-01T12:00:00.123Z")
+        XCTAssertEqual(reopened.coverageNotes, repo.coverageNotes)
+        for timestamp: Any in [NSNull(), "invalid"] {
+            let unknown = try preview(["source_context": ["scope": "future_scope", "metadata_observed_at": timestamp, "sections": sections]])
+            XCTAssertEqual(unknown.sourceContext?.scopeLabel, "The scope of this source context is unknown.")
+            XCTAssertNil(unknown.sourceContext?.metadataObservedDate)
+            XCTAssertEqual(unknown.setupSection?.body, repo.setupSection?.body)
+        }
+        XCTAssertNil(try preview([:]).sourceContext)
+    }
+    func testContextClaimIdentityIsSeparateAndStableWithoutExplicitIDs() throws {
+        let claim: [String: Any] = ["label": "Same", "source": ["ref": "README.md"], "explanation": "Declared behavior"]
+        let section: [String: Any] = ["kind": "how", "title": "Shared heading", "claims": [claim]]
+        let old = try preview(["sections": [section]])
+        let composed = try preview(["sections": [section], "source_context": ["scope": "selected_source", "sections": [section]]])
+        let inserted = try preview(["sections": [section], "source_context": ["scope": "selected_source", "sections": [["kind": "setup", "title": "Other", "claims": [claim]], section]]])
+        XCTAssertEqual(composed.evidenceEntries.count, 2)
+        XCTAssertEqual(Set(composed.evidenceEntries.map(\.id)).count, 2)
+        XCTAssertEqual(composed.evidenceEntries.first?.id, old.evidenceEntries.first?.id)
+        XCTAssertEqual(composed.evidenceEntries.last?.id, inserted.evidenceEntries.last?.id)
+        XCTAssertEqual(composed.previewPages.first?.evidenceIDs, old.previewPages.first?.evidenceIDs)
     }
 
 }

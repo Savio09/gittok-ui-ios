@@ -2,28 +2,103 @@ import SwiftUI
 import GitTokCore
 
 struct FolioStoryCard: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var metadataFontSize: CGFloat = 11
     let repo: RepoPreview
-    let number: Int
+    let reasons: [ProfileRanking.Reason]
     let onOpen: () -> Void
     let onEvidence: () -> Void
+
+    private var hasArtwork: Bool {
+        (repo.media?.renderingKind == .image && repo.media?.safeURL != nil)
+            || repo.evidenceEntries.contains { !$0.claim.allSources.isEmpty }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
-                Text(String(format: "%02d", number)).font(Folio.serif(20)).foregroundStyle(Folio.accentText)
-                Text([repo.kindTitle, repo.language].compactMap { $0 }.joined(separator: " / ").uppercased()).font(.system(size: 9)).tracking(0.5).foregroundStyle(Folio.secondary)
-                Spacer(minLength: 0)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(repo.owner)
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityIdentifier("repo.owner.\(repo.slug)")
+                    Text(repo.kindTitle.uppercased())
+                        .font(.system(size: metadataFontSize, weight: .medium))
+                        .tracking(0.6)
+                        .foregroundStyle(Folio.secondary)
+                        .accessibilityIdentifier("repo.metadata.\(repo.slug)")
+                }
+                Spacer(minLength: 8)
                 BookmarkButton(repo: repo)
-            }.padding(.top, 8).padding(.bottom, 5)
-            Button(action: onOpen) { RepositoryArtwork(repo: repo) }.buttonStyle(.plain).accessibilityLabel("Read about \(repo.name)").accessibilityIdentifier("repo.\(repo.slug)")
-            Button(action: onOpen) { HStack { Text(repo.name).font(Folio.serif(32)).tracking(-0.8).multilineTextAlignment(.leading); Spacer(); Image(systemName: "arrow.up.right").font(.title3).foregroundStyle(Folio.accentText) }.padding(.top, 14).padding(.bottom, 7).contentShape(Rectangle()) }.buttonStyle(.plain)
-            Text(repo.description.isEmpty ? "Open the preview to inspect the available sources." : repo.description).font(.footnote).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
-            RepositoryStats(repo: repo).padding(.top, 14)
-            HStack(spacing: 10) {
-                Button(action: onEvidence) { Label(repo.evidenceEntries.isEmpty ? "View sources" : "\(repo.evidenceEntries.count) claims · \(repo.sourceCount) sources", systemImage: "link").frame(minHeight: 44).contentShape(Rectangle()) }
-                    .font(.caption2).foregroundStyle(Folio.secondary).frame(minHeight: 44).accessibilityIdentifier("sources.\(repo.slug)")
-                Spacer(minLength: 0)
-                Button(action: onOpen) { Label("Read the preview", systemImage: "arrow.right").labelStyle(.titleAndIcon).frame(minHeight: 44).contentShape(Rectangle()) }.font(.caption2.weight(.medium)).foregroundStyle(Folio.accentText).frame(minHeight: 44)
-            }.padding(.top, 5)
-        }.padding(.bottom, 20).overlay(alignment: .top) { Rectangle().fill(Folio.rule).frame(height: 0.7) }
+            }
+            .padding(.vertical, 10)
+
+            if hasArtwork {
+                Button(action: onOpen) { RepositoryArtwork(repo: repo) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Read about \(repo.name)")
+                    .accessibilityIdentifier("repo.\(repo.slug)")
+            }
+
+            Button(action: onOpen) {
+                Text(repo.name)
+                    .font(Folio.serif(34, relativeTo: .largeTitle))
+                    .tracking(-0.8)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier(hasArtwork ? "repo.title.\(repo.slug)" : "repo.\(repo.slug)")
+            .padding(.top, hasArtwork ? 10 : 0)
+
+            if !repo.description.isEmpty {
+                Text(repo.description)
+                    .font(.body)
+                    .foregroundStyle(Folio.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
+            RepositoryStats(repo: repo).padding(.vertical, 12)
+
+            if !reasons.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Why it fits").font(.subheadline.weight(.semibold))
+                    Text(reasons.map(\.explanation).joined(separator: "\n"))
+                        .font(.subheadline)
+                        .foregroundStyle(Folio.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("feed.reasons.\(repo.slug)")
+                }
+                .padding(.bottom, 12)
+            }
+
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) { actions }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) { actions }
+                    VStack(alignment: .leading, spacing: 4) { actions }
+                }
+            }
+        }
+        .padding(.bottom, 20)
+        .overlay(alignment: .top) { Rectangle().fill(Folio.rule).frame(height: 1) }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button(action: onOpen) {
+            Label("Open preview", systemImage: "arrow.right")
+        }
+        .buttonStyle(FolioButtonStyle())
+        .accessibilityIdentifier("preview.open.\(repo.slug)")
+
+        Button(action: onEvidence) {
+            Label(repo.sourceCount > 0 ? "\(repo.sourceCount) sources" : "View sources", systemImage: "link")
+                .font(.footnote.weight(.medium))
+                .frame(minHeight: 44)
+        }
+        .foregroundStyle(Folio.secondary)
+        .accessibilityIdentifier("sources.\(repo.slug)")
     }
 }

@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "schema": "GitTok additive evidence API; evidence_status and evidence_mode",
+  "backend_repository": "https://github.com/Savio09/gittok-ios-backend",
+  "backend_revision": "452c8bfd53df4b0e4ef7d09c8246589f3bbe6810",
+  "fixtures": [
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/charmbracelet__glow.preview.json",
+      "sha256": "1c4feac83fdaa51aeaf2be3e1839868ea36f1acf8893c5b6d53bbea2f58a1f6f",
+      "backend_path": "internal/analysis/testdata/g17/charmbracelet__glow.preview.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/feed.captured.json",
+      "sha256": "96398e21595ca3bfa5ac734b37ab6d3c6651a6b7595082b2f188bf0613d6a07c",
+      "provenance": "Historical Go HTTP handler export; relative age metrics reflect capture time, not current time",
+      "producer": "internal/feed/evidence_test.go:TestEvidenceHTTPFeedFromCapturedMetadata"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/feed.metadata.json",
+      "sha256": "024dfde3ef7503951f59c3b7b53d7785850fad19991c911da99a7e69dc6fe4b6",
+      "backend_path": "internal/preview/testdata/g18/feed.metadata.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/pocketbase__pocketbase.preview.json",
+      "sha256": "817477a6a3a2d1cc9a8279f03b64d3efa250de284ab222c1daf9585d7ffb180f",
+      "backend_path": "internal/preview/testdata/g18/pocketbase__pocketbase.preview.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/preview.inferred.json",
+      "sha256": "32557caf21d6623715accaef5f6710852ba9c10c08a02c33198410025df65b52",
+      "backend_path": "internal/preview/testdata/g18/preview.inferred.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/preview.partial.json",
+      "sha256": "0c43dafb28b498b6bdfac6d23233135898839f45237e71d4e052ec5bbba49f69",
+      "backend_path": "internal/preview/testdata/g18/preview.partial.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/preview.unknown.json",
+      "sha256": "16f2cdb22d901ebd26daa99f9124c8676d019f0a74b834bdd98ae87e3654bd54",
+      "backend_path": "internal/preview/testdata/g18/preview.unknown.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/rack__rack.preview.json",
+      "sha256": "61bfcacd76f15cb4908dd7ef4a327e7466f5d45d895c7df41fb3e1ad80d2b19b",
+      "backend_path": "internal/analysis/testdata/g17/rack__rack.preview.json",
+      "provenance": "Go production builder output; byte-for-byte copy"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-source-report.json",
+      "sha256": "2c2c0711d7a3d1ad70019276385e746206f02d8cf573bba2978356f5e36264f9",
+      "backend_path": "internal/walkthrough/testdata/source-context/source-report.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-walkthrough-limited.json",
+      "sha256": "e1289cd72aa0183934fdb773b9697eacfcc06da57e86ae7b63d45436ea65e750",
+      "backend_path": "internal/walkthrough/testdata/source-context/walkthrough-limited.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-walkthrough-metadata.json",
+      "sha256": "fb85bf0d5319afaa10402515ae629c166611924127d6468f31fdaa9c4656611c",
+      "backend_path": "internal/walkthrough/testdata/source-context/walkthrough-metadata.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-walkthrough-mismatched.json",
+      "sha256": "e1289cd72aa0183934fdb773b9697eacfcc06da57e86ae7b63d45436ea65e750",
+      "backend_path": "internal/walkthrough/testdata/source-context/walkthrough-mismatched.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-walkthrough-selected.json",
+      "sha256": "b81438d71d89fb010f47c457ce47d3f89f471972249b47e40a6831a8b99349d7",
+      "backend_path": "internal/walkthrough/testdata/source-context/walkthrough-selected.json",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/compose_fixture_test.go:TestComposedWireFixtures"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-standalone-source-refused.json",
+      "sha256": "4e281c02f8aa5feb537c1002293ecd577c2183c2856383754e70f3f57d5940cd",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/standalone_documents_test.go:TestStandaloneDocumentsCompositionAndReciprocalFixtures",
+      "producer_baseline": "8951dc168735b5c6c41a485599211d513f160143",
+      "producer_manifest_sha256": "822e4255b8be360db61942dfb2eb636be384fc0a3adaa16b5c94bf26d8e8c0a1",
+      "producer_revision": "90fbbbec699d6c81c335c48c09c3fe33abd7639c"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-standalone-walkthrough-mixed.json",
+      "sha256": "84062b0c4c329272166f69db8315eebb60d85c776a9f8b4845816a7bc8e085b6",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/standalone_documents_test.go:TestStandaloneDocumentsCompositionAndReciprocalFixtures",
+      "producer_baseline": "8951dc168735b5c6c41a485599211d513f160143",
+      "producer_manifest_sha256": "822e4255b8be360db61942dfb2eb636be384fc0a3adaa16b5c94bf26d8e8c0a1",
+      "producer_revision": "90fbbbec699d6c81c335c48c09c3fe33abd7639c"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-standalone-walkthrough-standalone.json",
+      "sha256": "c678babbce5c088febe2a357cd2493f67d0d7def4f8f24a657c43d6a933d7fb8",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/standalone_documents_test.go:TestStandaloneDocumentsCompositionAndReciprocalFixtures",
+      "producer_baseline": "8951dc168735b5c6c41a485599211d513f160143",
+      "producer_manifest_sha256": "822e4255b8be360db61942dfb2eb636be384fc0a3adaa16b5c94bf26d8e8c0a1",
+      "producer_revision": "90fbbbec699d6c81c335c48c09c3fe33abd7639c"
+    },
+    {
+      "path": "Tests/GitTokCoreTests/Fixtures/context-standalone-walkthrough-unavailable.json",
+      "sha256": "17390f34beb609f826da84cc6d4ffb97c73de462d5ad4a56a245ae55866cc322",
+      "provenance": "Synthetic Go acquisition/composer output with fixed test clocks; byte-for-byte copy, not live repository or user-study evidence",
+      "producer": "internal/walkthrough/standalone_documents_test.go:TestStandaloneDocumentsCompositionAndReciprocalFixtures",
+      "producer_baseline": "8951dc168735b5c6c41a485599211d513f160143",
+      "producer_manifest_sha256": "822e4255b8be360db61942dfb2eb636be384fc0a3adaa16b5c94bf26d8e8c0a1",
+      "producer_revision": "90fbbbec699d6c81c335c48c09c3fe33abd7639c"
+    }
+  ],
+  "synthetic_scenarios": {
+    "source": "postman/mocks/gittok/default.js",
+    "purpose": "Client presentation/search transport only; never model or repository execution evidence"
+  }
+}

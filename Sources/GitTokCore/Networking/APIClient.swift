@@ -1,32 +1,53 @@
 import Foundation
+import CryptoKit
 
 public enum APIError: LocalizedError, Equatable, Sendable {
-    case invalidBaseURL, invalidRepository, invalidResponse, http(Int, String), decoding, transport(String)
-    public var errorDescription: String? {
-        switch self {
-        case .invalidBaseURL: "Enter an HTTP or HTTPS server address without credentials, query, or fragment."
-        case .invalidRepository: "Enter a GitHub repository as owner/repository."
-        case .invalidResponse: "The server returned an invalid response."
-        case .http(let code, let message): "Server error \(code): \(message)"
-        case .decoding: "The server response could not be read. Check that this backend supports GitTok’s preview API."
-        case .transport(let message): message
-        }
-    }
+    case authenticationRequired, untrustedAuthenticationOrigin
+    case invalidBaseURL, invalidRepository, invalidSearch, invalidResponse, http(Int, String), decoding, transport(String)
+    public var errorDescription: String? { RepositoryFailureMessage.message(for: self) }
 }
+public enum SourceIndexState: String, Codable, Sendable { case preparing, ready, unsupported, failed, unavailable }
+
+/// Only a dispatched receipt GET can produce this error. Auth and payload validation stay terminal.
+struct InterruptedReceiptRead: Error {}
+
+public struct SourceIndexSelection: Equatable, Sendable {
+    public let address: RepoAddress
+    public let id: Int64
+    public let commit: String
+}
+
 public protocol RepositoryAPI: Sendable {
+    func recordingData(_ reference: RuntimeRecording) async throws -> Data
+    func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState
     func feed(cursor: String?) async throws -> Feed
+    func search(query: String, cursor: String?) async throws -> Feed
     func preview(_ address: RepoAddress) async throws -> RepoPreview
-    func startWalkthrough(_ address: RepoAddress) async throws -> WalkthroughJob
-    func walkthrough(_ id: String) async throws -> WalkthroughJob
 }
 extension RepositoryAPI {
-    public func startWalkthrough(_ address: RepoAddress) async throws -> WalkthroughJob { throw APIError.http(501, "Walkthrough unavailable") }
-    public func walkthrough(_ id: String) async throws -> WalkthroughJob { throw APIError.http(501, "Walkthrough unavailable") }
+    public func recordingData(_ reference: RuntimeRecording) async throws -> Data { throw APIError.invalidResponse }
+    public func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState { .unavailable }
+    public func search(query: String, cursor: String?) async throws -> Feed { throw APIError.http(501, "Repository search is unavailable on this backend.") }
 }
-public struct APIClient: RepositoryAPI, Sendable {
+/// Internal evidence boundary; callers still require durable admission and live operation fences.
+protocol ProtectedWalkthroughAPI: Sendable {
+    func startWalkthrough(_ request: WalkthroughRequest, actionKey: WalkthroughActionKey) async throws -> WalkthroughReceiptResponse
+    func walkthrough(_ receiptID: WalkthroughReceiptID) async throws -> WalkthroughReceiptResponse
+}
+public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     public let baseURL: URL
     private let session: URLSession
-    public init(baseURL: URL, session: URLSession? = nil) {
+    private let authentication: APIAuthentication?
+    private var recordingAuthentication: APIAuthentication?
+    private var beforeProtectedDispatch: (@Sendable () async throws -> Void)?
+    private var protectedEndpoint: WalkthroughEndpoint?
+    private var afterReceiptEOF: @Sendable () -> Void = {}
+    private var afterReceiptCompletion: @Sendable () -> Void = {}
+    private var adviceMonotonic: @Sendable () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
+    private var afterAdviceEOF: @Sendable () -> Void = {}
+    private var afterAdviceCompletion: @Sendable () -> Void = {}
+    public init(baseURL: URL, session: URLSession? = nil, authentication: APIAuthentication? = nil) {
+        self.authentication = authentication
         self.baseURL = baseURL
         if let session { self.session = session } else {
             let configuration = URLSessionConfiguration.ephemeral
@@ -35,51 +56,217 @@ public struct APIClient: RepositoryAPI, Sendable {
             self.session = URLSession(configuration: configuration)
         }
     }
+    init(protectedEndpoint: WalkthroughEndpoint, session: URLSession? = nil, authentication: APIAuthentication,
+         beforeProtectedDispatch: @escaping @Sendable () async throws -> Void,
+         afterReceiptEOF: @escaping @Sendable () -> Void = {}, afterReceiptCompletion: @escaping @Sendable () -> Void = {},
+         adviceMonotonic: @escaping @Sendable () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) },
+         afterAdviceEOF: @escaping @Sendable () -> Void = {}, afterAdviceCompletion: @escaping @Sendable () -> Void = {}) {
+        self.init(baseURL: protectedEndpoint.baseURL, session: session, authentication: authentication)
+        self.protectedEndpoint = protectedEndpoint
+        self.beforeProtectedDispatch = beforeProtectedDispatch
+        self.afterReceiptEOF = afterReceiptEOF
+        self.afterReceiptCompletion = afterReceiptCompletion
+        self.adviceMonotonic = adviceMonotonic; self.afterAdviceEOF = afterAdviceEOF; self.afterAdviceCompletion = afterAdviceCompletion
+    }
     public static func validatedBaseURL(_ value: String) throws -> URL {
         guard let url = SafeURL.link(value.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.query == nil, url.fragment == nil else { throw APIError.invalidBaseURL }
         return url
+    }
+    public static func defaultBrowsingAddress(configured: String?, localSimulator: Bool) -> String {
+        if let configured, let url = URL(string: configured),
+           (try? WalkthroughEndpoint(configuredBaseURL: url, allowHTTPForLoopback: localSimulator)) != nil {
+            return url.absoluteString
+        }
+        return localSimulator ? "http://localhost:8080" : ""
     }
     public func feed(cursor: String?) async throws -> Feed {
         var components = URLComponents(url: baseURL.appendingPathComponent("v1/feed"), resolvingAgainstBaseURL: false)!
         if let cursor, !cursor.isEmpty { components.queryItems = [URLQueryItem(name: "cursor", value: cursor)] }
         return try await get(components.url!)
     }
+    public static func validatedSearchQuery(_ value: String) throws -> String {
+        let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, query.utf8.count <= 256,
+              !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { throw APIError.invalidSearch }
+        return query
+    }
+    public func search(query: String, cursor: String?) async throws -> Feed {
+        var components = URLComponents(url: baseURL.appendingPathComponent("v1/repos/search"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "q", value: try Self.validatedSearchQuery(query))]
+        if let cursor, !cursor.isEmpty { components.queryItems!.append(URLQueryItem(name: "cursor", value: cursor)) }
+        return try await get(components.url!)
+    }
     public func preview(_ address: RepoAddress) async throws -> RepoPreview {
         try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("preview"))
     }
-    public func startWalkthrough(_ address: RepoAddress) async throws -> WalkthroughJob {
-        try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("walkthrough"), method: "POST")
-    }
-    public func walkthrough(_ id: String) async throws -> WalkthroughJob {
-        guard !id.isEmpty, id.utf8.count <= 200, id.unicodeScalars.allSatisfy(CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_").contains) else { throw APIError.invalidResponse }
-        return try await get(baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(id))
-    }
-    // Apple async URL loading: https://developer.apple.com/documentation/foundation/urlsession/data(for:delegate:)
-    private struct ErrorBody: Decodable { let error: String }
-    private func get<T: Decodable & Sendable>(_ url: URL, method: String = "GET") async throws -> T {
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        if method == "POST" {
-            request.httpBody = Data("{}".utf8)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    /// Only the deployment configured in the build can receive the account token.
+    /// A user-editable browsing address can also contain a base path.
+    public func withRecordingAccount(configuredBaseURL: URL, token: @escaping @Sendable () async throws -> String?) -> Self {
+        var client = self
+        client.recordingAuthentication = nil
+        if let trusted = try? WalkthroughEndpoint(configuredBaseURL: configuredBaseURL),
+           let browsing = try? WalkthroughEndpoint(configuredBaseURL: baseURL), trusted == browsing {
+            client.recordingAuthentication = APIAuthentication(trustedOrigin: trusted.originURL, tokenProvider: token)
         }
+        return client
+    }
+    public func recordingData(_ reference: RuntimeRecording) async throws -> Data {
+        guard reference.valid else { throw APIError.invalidResponse }
+        let address = try RepoAddress(reference.slug)
+        let url = baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner)
+            .appendingPathComponent(address.name).appendingPathComponent("recordings").appendingPathComponent(reference.id)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("video/mp4", forHTTPHeaderField: "Accept")
+        request.setValue("1", forHTTPHeaderField: "X-GitTok-Playback")
+        if let recordingAuthentication {
+            request.setValue(try await recordingAuthentication.authorization(for: url), forHTTPHeaderField: "Authorization")
+        } else if !["localhost", "127.0.0.1", "[::1]", "::1"].contains(baseURL.host?.lowercased() ?? "") {
+            throw APIError.untrustedAuthenticationOrigin
+        }
+        try Task.checkCancellation()
+        let (bytes, response) = try await BoundedResponse.load(session: session, request: request, limit: reference.mediaBytes)
+        if (response as? HTTPURLResponse)?.statusCode == 401 { throw APIError.authenticationRequired }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "video/mp4",
+              http.url == url, bytes.count == reference.mediaBytes,
+              SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == reference.mediaSha256
+        else { throw APIError.invalidResponse }
+        return bytes
+    }
+    public func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState {
+        guard ["127.0.0.1", "localhost", "[::1]", "::1"].contains(baseURL.host?.lowercased() ?? "") else { return .unavailable }
+        let path = baseURL.appendingPathComponent("v1/repos").appendingPathComponent(selection.address.owner)
+            .appendingPathComponent(selection.address.name).appendingPathComponent("source-index")
+        guard var url = URLComponents(url: path, resolvingAgainstBaseURL: false) else { throw APIError.invalidBaseURL }
+        url.queryItems = [URLQueryItem(name: "id", value: String(selection.id)), URLQueryItem(name: "commit", value: selection.commit)]
+        guard let destination = url.url else { throw APIError.invalidBaseURL }
+        var request = URLRequest(url: destination)
+        request.httpMethod = start ? "POST" : "GET"
+        request.setValue("1", forHTTPHeaderField: "X-GitTok-Selection")
+        let (data, response) = try await BoundedResponse.load(session: session, request: request, limit: 512)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return .unavailable }
+        struct Reply: Decodable { let state: SourceIndexState }
+        return try JSONDecoder().decode(Reply.self, from: data).state
+    }
+    func startWalkthrough(_ request: WalkthroughRequest, actionKey: WalkthroughActionKey) async throws -> WalkthroughReceiptResponse {
+        // Fail before authentication; a v2 stored action must never become the legacy `{}` body.
+        guard request.version == 1 else { throw WalkthroughIntentError.invalidIdentity }
+        let endpoint = try requireProtectedEndpoint()
+        let url = endpoint.baseURL.appendingPathComponent("v1/repos").appendingPathComponent(request.owner).appendingPathComponent(request.name).appendingPathComponent("walkthrough")
+        var outgoing = URLRequest(url: url)
+        outgoing.httpMethod = "POST"; outgoing.httpBody = Data("{}".utf8)
+        outgoing.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        outgoing.setValue(actionKey.rawValue, forHTTPHeaderField: "Idempotency-Key")
+        return try await receipt(outgoing, origin: .postResponse)
+    }
+    func walkthrough(_ receiptID: WalkthroughReceiptID) async throws -> WalkthroughReceiptResponse {
+        let endpoint = try requireProtectedEndpoint()
+        let url = endpoint.baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(receiptID.rawValue)
+        return try await receipt(URLRequest(url: url), origin: .receiptGET)
+    }
+    private struct SuccessorBody: Encodable {
+        let request_version = 2
+        let predecessor_receipt_id: String
+        let expected_github_id: UInt64
+    }
+    func startSuccessor(_ attempt: WalkthroughCoordinator.SuccessorAttempt) async throws -> WalkthroughReceiptResponse {
+        let action = try await attempt.claim()
+        guard let successor = action.request.successor else { throw WalkthroughIntentError.invalidIdentity }
+        let endpoint = try requireProtectedEndpoint()
+        let url = endpoint.baseURL.appendingPathComponent("v1/repos").appendingPathComponent(action.request.owner)
+            .appendingPathComponent(action.request.name).appendingPathComponent("walkthrough")
+        var outgoing = URLRequest(url: url); outgoing.httpMethod = "POST"
+        outgoing.httpBody = try IntentEncoding.encode(SuccessorBody(predecessor_receipt_id: successor.predecessorReceiptID.rawValue,
+            expected_github_id: successor.expectedGitHubID))
+        outgoing.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        outgoing.setValue(action.key.rawValue, forHTTPHeaderField: "Idempotency-Key")
+        return try await receipt(outgoing, origin: .postResponse)
+    }
+    /// Created only by this protected API after authentication and the live dispatch gate.
+    struct AdviceDispatch: Sendable {
+        let outgoing: URLRequest
+        let request: WalkthroughAdviceRequest
+        let dispatchedAt: Int64
+        fileprivate init(outgoing: URLRequest, request: WalkthroughAdviceRequest, dispatchedAt: Int64) {
+            self.outgoing = outgoing; self.request = request; self.dispatchedAt = dispatchedAt
+        }
+    }
+    func successorAdvice(_ advice: WalkthroughAdviceRequest) async throws -> VerifiedWalkthroughAdvice {
+        let endpoint = try requireProtectedEndpoint()
+        guard let authentication, let beforeProtectedDispatch else { throw APIError.untrustedAuthenticationOrigin }
+        let url = endpoint.baseURL.appendingPathComponent("v1/walkthroughs").appendingPathComponent(advice.target.predecessorReceiptID.rawValue).appendingPathComponent("successor-advice")
+        var outgoing = URLRequest(url: url); outgoing.httpMethod = "POST"; outgoing.timeoutInterval = 20
+        outgoing.httpBody = try IntentEncoding.encode(["expected_github_id": advice.target.expectedGitHubID])
+        outgoing.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        outgoing.setValue("application/json", forHTTPHeaderField: "Accept")
+        outgoing.setValue(try await authentication.authorization(for: url), forHTTPHeaderField: "Authorization")
+        try await beforeProtectedDispatch()
+        try Task.checkCancellation()
+        let dispatch = AdviceDispatch(outgoing: outgoing, request: advice, dispatchedAt: adviceMonotonic())
+        let completion: BoundedResponse.AdviceCompletion
+        do {
+            completion = try await BoundedResponse.loadAdviceCompletion(session: session, dispatch: dispatch,
+                afterEOF: afterAdviceEOF, afterVerifiedCompletion: afterAdviceCompletion)
+        } catch {
+            if let failure = error as? APIError { throw failure }
+            throw transportError(error)
+        }
+        if completion.response.statusCode == 401 { throw APIError.authenticationRequired }
+        guard completion.response.statusCode == 200 else { throw httpError(completion.response.statusCode, data: completion.data) }
+        return try WalkthroughAdviceDecoder.decode(completion)
+    }
+    private func requireProtectedEndpoint() throws -> WalkthroughEndpoint {
+        guard authentication != nil else { throw APIError.authenticationRequired }
+        guard let protectedEndpoint else { throw APIError.untrustedAuthenticationOrigin }
+        return protectedEndpoint
+    }
+    private func receipt(_ outgoing: URLRequest, origin: WalkthroughReceiptOrigin) async throws -> WalkthroughReceiptResponse {
+        guard let authentication else { throw APIError.authenticationRequired }
+        var request = outgoing
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(try await authentication.authorization(for: request.url!), forHTTPHeaderField: "Authorization")
+        guard let beforeProtectedDispatch else { throw APIError.untrustedAuthenticationOrigin }
+        try await beforeProtectedDispatch()
+        try Task.checkCancellation()
+        let data: Data, response: HTTPURLResponse
+        do { (data, response) = try await BoundedResponse.loadReceiptCompletion(session: session, request: request, afterEOF: afterReceiptEOF, afterVerifiedCompletion: afterReceiptCompletion) }
+        catch {
+            if origin == .receiptGET, let network = error as? URLError,
+               [.networkConnectionLost, .timedOut, .notConnectedToInternet, .cannotConnectToHost].contains(network.code) {
+                throw InterruptedReceiptRead()
+            }
+            if let failure = error as? APIError { throw failure }
+            throw transportError(error)
+        }
+        // Verified complete payload is evidence even after cancellation. Durable handoff belongs to the owner.
+        if response.statusCode == 401 { throw APIError.authenticationRequired }
+        if origin == .receiptGET, [502, 503, 504].contains(response.statusCode),
+           response.value(forHTTPHeaderField: "Retry-After") == nil { throw InterruptedReceiptRead() }
+        guard response.statusCode == 200 || response.statusCode == 202 else { throw httpError(response.statusCode, data: data) }
+        return WalkthroughReceiptDecoder.decode(data, statusCode: response.statusCode, origin: origin)
+    }
+    private struct ErrorBody: Decodable { let error: String }
+    private func get<T: Decodable & Sendable>(_ url: URL) async throws -> T {
+        var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
-        catch {
-            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
-            throw APIError.transport((error as? URLError)?.code == .timedOut ? "The server took too long. Try again." : "Could not reach the backend. Check its address and that the server is running.")
-        }
+        do { (data, response) = try await BoundedResponse.load(session: session, request: request) }
+        catch { throw transportError(error) }
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
-        guard (200..<300).contains(response.statusCode) else {
-            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data).error) ?? "Request failed. Try again."
-            throw APIError.http(response.statusCode, String(message.prefix(400)))
-        }
-        guard data.count <= 8 * 1024 * 1024 else { throw APIError.invalidResponse }
+        guard (200..<300).contains(response.statusCode) else { throw httpError(response.statusCode, data: data) }
         do { return try Wire.decoder().decode(T.self, from: data) }
         catch { throw APIError.decoding }
+    }
+    private func transportError(_ error: Error) -> Error {
+        if Task.isCancelled || (error as? URLError)?.code == .cancelled { return CancellationError() }
+        if let error = error as? APIError { return error }
+        return APIError.transport((error as? URLError)?.code == .timedOut ? "The server took too long. Try again." : "Could not reach the backend. Check its address and that the server is running.")
+    }
+    private func httpError(_ code: Int, data: Data) -> APIError {
+        let message = (try? JSONDecoder().decode(ErrorBody.self, from: data).error) ?? "Request failed. Try again."
+        return .http(code, String(message.prefix(400)))
     }
 }

@@ -1,2 +1,10 @@
-// Optional machine-local Clerk publishable key and signing team. No secret keys.
+// Optional local publishable key, trusted API origin (GITTOK_AUTH_ORIGIN), and signing team. No secret keys.
+// URL example: GITTOK_AUTH_ORIGIN = https:/$()/api.example.com
+// A configured walkthrough deployment takes precedence for public browsing on a fresh install.
+// Editing the browsing address in Settings never changes the trusted deployment.
+// Enable locally with YES, a complete URL, and a stable deployment identifier.
+GITTOK_WALKTHROUGH_ENABLED = NO
+GITTOK_PUBLIC_BASE_URL = https:/$()/gittok-api-staging.onrender.com
+GITTOK_WALKTHROUGH_BASE_URL =
+GITTOK_WALKTHROUGH_DEPLOYMENT =
 #include? "Clerk.local.xcconfig"

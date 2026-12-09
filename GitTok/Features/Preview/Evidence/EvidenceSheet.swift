@@ -27,7 +27,11 @@ struct EvidencePresentation: Identifiable {
     let repo: RepoPreview
     let items: [EvidenceItem]
     let selectedID: String?
-    init(repo: RepoPreview, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0) {
+    let sourceAdmission: SourceEvidenceAdmission?
+    let paidPresentationToken: UUID?
+    init(repo: RepoPreview, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0, paidPresentationToken: UUID? = nil, sourceAdmission: SourceEvidenceAdmission? = nil) {
+        self.sourceAdmission = sourceAdmission
+        self.paidPresentationToken = paidPresentationToken
         self.repo = repo; self.selectedID = selectedID
         items = metric.map { [EvidenceItem(metric: $0, index: metricIndex)] } ?? repo.evidenceEntries.map(EvidenceItem.init(entry:))
     }
@@ -35,9 +39,10 @@ struct EvidencePresentation: Identifiable {
 
 struct EvidenceSheet: View {
     let presentation: EvidencePresentation
+    let sourceCheckMessage: String?
     @State private var selectedID: String?
-    init(presentation: EvidencePresentation) {
-        self.presentation = presentation
+    init(presentation: EvidencePresentation, sourceCheckMessage: String? = nil) {
+        self.presentation = presentation; self.sourceCheckMessage = sourceCheckMessage
         _selectedID = State(initialValue: presentation.selectedID ?? presentation.items.first?.id)
     }
     private var item: EvidenceItem? { presentation.items.first(where: { $0.id == selectedID }) ?? presentation.items.first }
@@ -47,6 +52,10 @@ struct EvidenceSheet: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
+                        if let sourceCheckMessage {
+                            Text(sourceCheckMessage).font(.caption).foregroundStyle(Folio.secondary)
+                                .accessibilityIdentifier("evidence.source-check")
+                        }
                         Text("Inspect the repository files behind each claim.").font(.caption).foregroundStyle(Folio.secondary).id("top")
                         HStack(spacing: 10) {
                             RepositoryMark(repo: presentation.repo)
@@ -60,6 +69,7 @@ struct EvidenceSheet: View {
                                         Button { selectedID = candidate.id } label: {
                                             Text("Claim \(index + 1)").font(.caption).padding(.horizontal, 11).frame(minHeight: 44).foregroundStyle(item?.id == candidate.id ? Folio.accentText : Folio.ink).background(item?.id == candidate.id ? Folio.accentLight : Folio.paper, in: RoundedRectangle(cornerRadius: 5))
                                         }.accessibilityLabel("Claim \(index + 1): \(candidate.title)").accessibilityIdentifier("evidence.claim.\(index)")
+                                            .accessibilityAddTraits(item?.id == candidate.id ? .isSelected : [])
                                     }
                                 }
                             }

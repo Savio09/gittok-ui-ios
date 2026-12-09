@@ -3,10 +3,9 @@ import GitTokCore
 
 struct FolioDiscoverView: View {
     let store: FeedStore
-    let results: [RepoPreview]
+    let results: [ProfileRanking.RankedCandidate]
     @Binding var personalized: Bool
     @Binding var filter: String
-    @Binding var query: String
     let languages: [String]
     let onSearch: () -> Void
     let onProfile: () -> Void
@@ -18,21 +17,11 @@ struct FolioDiscoverView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                if personalized {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "bolt")
-                        Text("Based on your interests: \(preferences.interests.prefix(3).joined(separator: ", ").isEmpty ? "choose a few in You" : preferences.interests.prefix(3).joined(separator: ", "))")
-                        Spacer(minLength: 0)
-                        Button("Edit", action: onProfile).frame(minHeight: 44)
-                    }.font(.caption).foregroundStyle(Folio.secondary).padding(.horizontal, 22)
-                }
                 VStack(alignment: .leading, spacing: 0) {
-                    masthead
-                    Text("Popular new repositories · created in the last 30 days · 20+ stars. Live pages may change.")
-                        .font(.caption2).foregroundStyle(Folio.secondary).padding(.bottom, 16).accessibilityIdentifier("feed.selection")
-                    if !query.isEmpty {
-                        HStack { Text("Search: \(query)"); Spacer(); Button { query = "" } label: { Image(systemName: "xmark.circle") }.accessibilityLabel("Clear search").frame(width: 44, height: 44) }.font(.caption).foregroundStyle(Folio.secondary)
-                    }
+                    if personalized { rankingDetails }
+                    Text("New in the last 30 days · 20+ stars")
+                        .font(.caption).foregroundStyle(Folio.secondary)
+                        .padding(.vertical, 10).accessibilityIdentifier("feed.selection")
                     if store.isLoading && store.items.isEmpty {
                         ProgressView("Opening the collection…").padding(.vertical, 44).frame(maxWidth: .infinity).accessibilityIdentifier("feed.loading")
                     }
@@ -45,14 +34,18 @@ struct FolioDiscoverView: View {
                     }
                     if !store.isLoading && store.error == nil && results.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
-                            StateMessage(title: store.items.isEmpty ? "A quiet shelf" : "No matching projects", message: store.items.isEmpty ? "There are no projects in this collection yet. Refresh later or open a repository by name." : "Try another filter, clear your search, or explore a repository by name.", symbol: "magnifyingglass")
-                            Button("Show all projects") { query = ""; filter = "All" }.buttonStyle(FolioButtonStyle(secondary: true))
+                            StateMessage(title: store.items.isEmpty ? "A quiet shelf" : "No matching projects", message: store.items.isEmpty ? "There are no projects in this collection yet. Refresh later or open a repository by name." : "Try another filter or search for a repository.", symbol: "magnifyingglass")
+                            Button("Show all projects") { filter = "All" }.buttonStyle(FolioButtonStyle(secondary: true))
                             Button("Open a repository", action: onSearch).font(.footnote).frame(minHeight: 44).accessibilityIdentifier("lookup.open")
                         }.padding(.vertical, 30)
                     }
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(results.enumerated()), id: \.element.slug) { index, repo in
-                            FolioStoryCard(repo: repo, number: index + 1, onOpen: { onOpen(repo, false) }, onEvidence: { onOpen(repo, true) })
+                        ForEach(results, id: \.repository.savedIdentity) { result in
+                            FolioStoryCard(
+                                repo: result.repository, reasons: result.reasons,
+                                onOpen: { onOpen(result.repository, false) },
+                                onEvidence: { onOpen(result.repository, true) }
+                            )
                         }
                     }
                     if store.nextCursor != nil {
@@ -60,8 +53,6 @@ struct FolioDiscoverView: View {
                             HStack { Text("Load more projects"); Spacer(); if store.isLoadingMore { ProgressView() } else { Image(systemName: "arrow.down") } }
                         }.buttonStyle(FolioButtonStyle(secondary: true)).disabled(store.isLoading || store.isLoadingMore).padding(.vertical, 18).accessibilityIdentifier("feed.more")
                     }
-                    Text(personalized ? "Ordered locally using project language, type, and description. Search and filters cover loaded projects." : "Source previews help you decide what to explore. A source review does not verify that software runs.")
-                        .font(.caption2).foregroundStyle(Folio.secondary).padding(.vertical, 24)
                 }.padding(.horizontal, 20)
             }.frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.background(Folio.paper).refreshable { await store.refresh() }
@@ -74,6 +65,32 @@ struct FolioDiscoverView: View {
                 }.padding(.vertical, 4)
                 }.background(Folio.paper).overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
             }
+    }
+    private var rankingDetails: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Projects in this feed are ordered by matches to the languages, project types, and interests you selected.")
+                    if let goal = preferences.profile.goal, ProfileChoicePolicy.supportedGoals.contains(goal) {
+                        Text(ProfileChoicePolicy.goalExplanation(goal))
+                    }
+                    Button("Edit interests", action: onProfile)
+                        .frame(minHeight: 44)
+                }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                Text("How projects are ranked")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            if !results.isEmpty && results.allSatisfy({ $0.reasons.isEmpty }) {
+                Text("No matches found in the available project details. Showing Discover order.")
+                    .font(.caption)
+                    .foregroundStyle(Folio.secondary)
+            }
+        }
+        .tint(Folio.accentText)
     }
     private var feedTabs: some View {
         HStack(spacing: 22) {
@@ -94,16 +111,5 @@ struct FolioDiscoverView: View {
                 .foregroundStyle(filter == value ? Folio.paper : Folio.ink).background(filter == value ? Folio.ink : .clear, in: RoundedRectangle(cornerRadius: 3))
                 .overlay(RoundedRectangle(cornerRadius: 3).stroke(filter == value ? Folio.ink : Folio.rule)).frame(minHeight: 44)
         }.accessibilityAddTraits(filter == value ? .isSelected : []).accessibilityIdentifier("filter.\(value)")
-    }
-    private var masthead: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack { Text("THE OPEN SOURCE EDIT"); Spacer(); Text("VOL. 001") }.font(.system(size: 9, weight: .medium)).tracking(1).padding(.top, 10)
-            HStack(alignment: .bottom) {
-                Text("Software\nwith a story").font(Folio.serif(40, relativeTo: .largeTitle)).tracking(-1.5).lineSpacing(-2).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.up.right").font(.system(size: 34, weight: .ultraLight)).foregroundStyle(Folio.accentText).padding(.bottom, 4).accessibilityHidden(true)
-            }.padding(.top, 18)
-            Text("A closer look at projects worth your time.").font(.caption).foregroundStyle(Folio.secondary).padding(.top, 12).padding(.bottom, 26)
-        }.overlay(alignment: .top) { Rectangle().fill(Folio.ink).frame(height: 0.7) }.padding(.top, 6)
     }
 }

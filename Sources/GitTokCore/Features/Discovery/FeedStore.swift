@@ -25,7 +25,7 @@ import Observation
             nextCursor = page.nextCursor.flatMap { $0.isEmpty ? nil : $0 }
         } catch {
             guard generation == token, !Task.isCancelled, !(error is CancellationError) else { return }
-            self.error = error.localizedDescription
+            self.error = RepositoryFailureMessage.message(for: error)
         }
     }
     public func loadMore() async {
@@ -41,7 +41,7 @@ import Observation
             nextCursor = page.nextCursor.flatMap { $0.isEmpty || $0 == cursor ? nil : $0 }
         } catch {
             guard generation == token, !Task.isCancelled, !(error is CancellationError) else { return }
-            self.error = error.localizedDescription
+            self.error = RepositoryFailureMessage.message(for: error)
             paginationFailed = true
             if case APIError.http(400, _) = error { nextCursor = nil }
         }

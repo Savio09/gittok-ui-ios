@@ -2,6 +2,8 @@ import SwiftUI
 import GitTokCore
 
 struct SourceOverview: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var headerFontSize: CGFloat = 9
     let repo: RepoPreview
     var page: PreviewPage?
     private var sources: [String] {
@@ -10,11 +12,20 @@ struct SourceOverview: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("SOURCE OVERVIEW").tracking(1.5)
-                Spacer()
-                Text(repo.language ?? repo.kindTitle)
-            }.font(.system(size: 9, weight: .medium)).foregroundStyle(Folio.secondary)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(page?.provenance.isMetadata == true ? "REPOSITORY METADATA" : "SOURCE OVERVIEW").tracking(1.5)
+                        Text(repo.language ?? repo.kindTitle)
+                    }
+                } else {
+                    HStack {
+                        Text(page?.provenance.isMetadata == true ? "REPOSITORY METADATA" : "SOURCE OVERVIEW").tracking(1.5)
+                        Spacer()
+                        Text(repo.language ?? repo.kindTitle)
+                    }
+                }
+            }.font(.system(size: headerFontSize, weight: .medium)).foregroundStyle(Folio.secondary)
             Spacer(minLength: 0)
             if sources.isEmpty {
                 HStack(alignment: .center) {
@@ -36,8 +47,8 @@ struct SourceOverview: View {
                 }
             }
             Spacer(minLength: 0)
-            HStack { Text(sources.isEmpty ? "Explore the repository" : "Follow the source"); Spacer(); Image(systemName: "arrow.up.right") }
+            HStack { Text(page?.provenance.isMetadata == true ? "Reported by the repository" : (sources.isEmpty ? "Explore the repository" : "Follow the source")); Spacer(); Image(systemName: "arrow.up.right") }
                 .font(.caption2).foregroundStyle(Folio.secondary)
-        }.padding(14).frame(maxWidth: .infinity).frame(height: 205).background(Folio.tint(for: repo.kind), in: RoundedRectangle(cornerRadius: 4))
+        }.padding(14).frame(maxWidth: .infinity).frame(minHeight: 205).background(Folio.tint(for: repo.kind), in: RoundedRectangle(cornerRadius: 4))
     }
 }
