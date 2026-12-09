@@ -70,6 +70,7 @@ private struct DiagnosticFailure: LocalizedError {
             (.http(408, diagnosticMarker), "This is taking longer than expected. Please try again."),
             (.http(504, diagnosticMarker), "This is taking longer than expected. Please try again."),
             (.http(502, diagnosticMarker), "GitTok is temporarily unavailable. Please try again later."),
+            (.http(503, "GitHub temporarily unavailable"), "GitHub couldn’t provide repository data right now. Try again later."),
             (.http(307, diagnosticMarker), "We couldn’t load this information. Please try again."),
             (.http(999, diagnosticMarker), "We couldn’t load this information. Please try again."),
             (.invalidResponse, "We couldn’t read this response. Please try again."),

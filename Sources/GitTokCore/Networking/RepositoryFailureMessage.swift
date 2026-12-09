@@ -19,6 +19,8 @@ public enum RepositoryFailureMessage {
         case .invalidSearch: return "Try a shorter search using ordinary text."
         case .invalidResponse, .decoding: return "We couldn’t read this response. Please try again."
         case .transport: return connection
+        case .http(503, "GitHub temporarily unavailable"):
+            return "GitHub couldn’t provide repository data right now. Try again later."
         case .http(let status, _):
             switch status {
             case 401: return "Sign in to continue."
