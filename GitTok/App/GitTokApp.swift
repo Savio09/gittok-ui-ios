@@ -9,7 +9,9 @@ enum AppConnection {
         let localSimulator = false
         #endif
         let configured = Bundle.main.object(forInfoDictionaryKey: "GITTOK_WALKTHROUGH_BASE_URL") as? String
-        return APIClient.defaultBrowsingAddress(configured: configured, localSimulator: localSimulator)
+        let publicAddress = Bundle.main.object(forInfoDictionaryKey: "GITTOK_PUBLIC_BASE_URL") as? String
+        let address = configured?.isEmpty == false ? configured : publicAddress
+        return APIClient.defaultBrowsingAddress(configured: address, localSimulator: localSimulator)
     }()
 }
 

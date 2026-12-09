@@ -237,6 +237,32 @@ import XCTest
 }
 
 @MainActor final class RepositorySearchLiveUITests: XCTestCase {
+    func testStagingSearchOpensRepositoryPreview() throws {
+        guard ProcessInfo.processInfo.environment["GITTOK_VERIFY_STAGING"] == "1" else {
+            throw XCTSkip("Set GITTOK_VERIFY_STAGING=1 to exercise the app's configured staging deployment.")
+        }
+        continueAfterFailure = false
+        let slug = "taniarascia/mvc"
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.staging." + UUID().uuidString
+        app.launchForReturningUser()
+        let search = app.buttons["search.open"]
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        let input = app.textFields["feed.search"]
+        input.tap()
+        input.typeText(slug + "\n")
+        let match = app.buttons["search." + slug]
+        XCTAssertTrue(match.waitForExistence(timeout: 60))
+        match.tap()
+        XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["save." + slug].exists)
+        let screen = XCTAttachment(screenshot: app.screenshot())
+        screen.name = "GitTok staging repository preview"
+        screen.lifetime = .keepAlways
+        add(screen)
+    }
+
     func testRealPublicMetadataSearchOutsideDiscover() throws {
         guard ProcessInfo.processInfo.environment["GITTOK_LIVE_SEARCH"] == "1" else { throw XCTSkip("Opt-in live metadata search; no walkthrough generation") }
         let app = XCUIApplication()
