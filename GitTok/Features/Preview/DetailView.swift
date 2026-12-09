@@ -57,8 +57,8 @@ struct DetailView: View {
                                 Text("Saved walkthroughs couldn’t be opened. You can keep reading sources.")
                                     .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("walkthrough.storage-error")
-                                Button("Retry saved walkthroughs") { Task { try? await store.retryWalkthroughStorage() } }
-                                    .disabled(!walkthroughActive).font(.caption.weight(.semibold)).frame(minHeight: 44)
+                                walkthroughButton("Retry saved walkthroughs") { Task { try? await store.retryWalkthroughStorage() } }
+                                    .disabled(!walkthroughActive)
                                     .accessibilityIdentifier("walkthrough.storage-retry")
                             }
                         }
@@ -68,9 +68,8 @@ struct DetailView: View {
                                 .accessibilityIdentifier("walkthrough.identity-mismatch")
                         }
                         if store.canResumeWalkthroughAccess {
-                            Button("Resume walkthrough access") { account.resumeWalkthroughAccess(store) }
+                            walkthroughButton("Resume walkthrough access") { account.resumeWalkthroughAccess(store) }
                                 .disabled(!walkthroughActive || !account.canResumeWalkthrough)
-                                .font(.caption.weight(.semibold)).frame(minHeight: 44)
                                 .accessibilityIdentifier("walkthrough.resume-access")
                         }
                         if store.canCheckNewWalkthrough || store.newWalkthroughAvailability != nil {
@@ -80,16 +79,14 @@ struct DetailView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                         .accessibilityIdentifier("walkthrough.availability")
                                 }
-                                Button("Check new walkthrough availability") { account.checkNewWalkthrough(store) }
+                                walkthroughButton("Check new walkthrough availability") { account.checkNewWalkthrough(store) }
                                     .disabled(!walkthroughActive || !account.canCheckNewWalkthrough || !store.canCheckNewWalkthrough)
-                                    .font(.caption.weight(.semibold)).frame(minHeight: 44)
                                     .accessibilityIdentifier("walkthrough.check-new")
                                 if store.canCreateNewWalkthrough {
-                                    Button("Create a new walkthrough…") {
+                                    walkthroughButton("Create a new walkthrough…") {
                                         showingCreateConfirmation = account.beginCreateConfirmation(store) != nil
                                     }
                                     .disabled(!walkthroughActive || !account.canCheckNewWalkthrough)
-                                    .font(.caption.weight(.semibold)).frame(minHeight: 44)
                                     .accessibilityIdentifier("walkthrough.create-new")
                                 }
                             }
@@ -103,9 +100,9 @@ struct DetailView: View {
                                 Text(store.sourceRecoveryRequiresResume ? "Sources are available again. Resume when you’re ready to check the saved walkthrough." : (store.walkthroughMessage ?? "Walkthrough preparation is paused. Resume when you’re ready."))
                                     .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("walkthrough.message")
-                                Button("Resume walkthrough") { account.resumeWalkthrough(store) }
+                                walkthroughButton("Resume walkthrough") { account.resumeWalkthrough(store) }
                                     .disabled(!walkthroughActive || !account.canResumeWalkthrough)
-                                    .font(.caption.weight(.semibold)).frame(minHeight: 44).accessibilityIdentifier("walkthrough.resume")
+                                    .accessibilityIdentifier("walkthrough.resume")
                             }
                         }
                         if let refreshError = store.refreshError {
@@ -207,6 +204,13 @@ struct DetailView: View {
                 }
             }
             .sheet(item: $evidence) { EvidenceSheet(presentation: $0, sourceCheckMessage: store.sourceCheck.message(showingWalkthrough: $0.repo.isWalkthrough)) }
+    }
+
+    private func walkthroughButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.caption.weight(.semibold))
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }
     }
     private func updateSourceBinding() {
         // A preferences/account transition must not bind the retained store to an invalid pair.
