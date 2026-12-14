@@ -16,7 +16,7 @@ final class GitTokUITests: XCTestCase {
         input.tap(); input.typeText("invalid")
         app.buttons["lookup.submit"].tap()
         XCTAssertTrue(app.staticTexts["lookup.error"].exists)
-        XCTAssertTrue(app.staticTexts["Inspect the sources and available previews."].exists)
+        XCTAssertTrue(app.staticTexts["Enter a public repository, such as tartley/colorama."].exists)
     }
     @MainActor func testBackendFailureHasRetryAndSettings() {
         let app = XCUIApplication()
@@ -62,7 +62,7 @@ final class GitTokUITests: XCTestCase {
         reveal(claim, in: app)
         capture(app, "02-cli-source-preview")
         claim.tap()
-        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Project sources"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Evidence: Inferred"].exists)
         XCTAssertTrue(app.staticTexts["Not executed"].exists)
         capture(app, "03-inferred-evidence-excerpt-and-limits")
@@ -86,7 +86,7 @@ final class GitTokUITests: XCTestCase {
         let position = app.staticTexts["preview.position"].label
         let source = app.buttons["source.fact.0"]
         reveal(source, in: app); XCTAssertTrue(source.isHittable); source.tap()
-        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Project sources"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Why this is a CLI"].exists)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "evidence.path.0").firstMatch.label, "cmd/gen-docs/main.go")
         let first = app.buttons["evidence.claim.0"]
@@ -102,7 +102,7 @@ final class GitTokUITests: XCTestCase {
         XCTAssertTrue(second.isSelected)
         capture(app, "evidence-selection-second-claim")
         app.buttons["Close dialog"].tap()
-        XCTAssertFalse(app.staticTexts["Evidence, not guesswork."].exists)
+        XCTAssertFalse(app.staticTexts["Project sources"].exists)
         XCTAssertEqual(app.staticTexts["preview.position"].label, position)
         XCTAssertTrue(app.staticTexts["preview.title"].exists)
     }
@@ -114,7 +114,7 @@ final class GitTokUITests: XCTestCase {
         let purpose = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "GitHub CLI, or the gh CLI, is GitHub on the command line.")).firstMatch
         reveal(purpose, in: app)
         XCTAssertTrue(purpose.isHittable, "The attributed README description must be readable before opening an evidence sheet.")
-        XCTAssertFalse(app.staticTexts["Evidence, not guesswork."].exists)
+        XCTAssertFalse(app.staticTexts["Project sources"].exists)
         capture(app, "source-preview-readable-purpose")
     }
     func testSourcePresentationBackendWithWeakREADME() { verifySourcePresentation("p2-backend") }
@@ -183,7 +183,7 @@ final class GitTokUITests: XCTestCase {
                 let position = app.staticTexts["preview.position"]
                 reveal(position, in: app)
                 XCTAssertEqual(position.label, "\(index + 1) / \(row.pages.count)")
-                XCTAssertFalse(app.staticTexts["Evidence, not guesswork."].exists)
+                XCTAssertFalse(app.staticTexts["Project sources"].exists)
                 if index + 1 < row.pages.count {
                     let next = app.buttons["preview.next"]
                     reveal(next, in: app); XCTAssertTrue(next.isHittable); next.tap()
@@ -199,7 +199,7 @@ final class GitTokUITests: XCTestCase {
                 reveal(fact, in: app)
                 guard fact.isHittable else { XCTFail("Unreadable setup/limit \(row.mode): \(text)"); return }
             }
-            XCTAssertFalse(app.staticTexts["Evidence, not guesswork."].exists)
+            XCTAssertFalse(app.staticTexts["Project sources"].exists)
             capture(app, row.mode + "-setup-and-limits")
         }
     }
@@ -216,7 +216,7 @@ final class GitTokUITests: XCTestCase {
         XCTAssertTrue(more.isHittable); more.tap()
         let source = app.buttons["source.fact.2"]
         reveal(source, in: app); XCTAssertTrue(source.isHittable); source.tap()
-        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Project sources"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["GitHub primary language"].exists)
         XCTAssertTrue(app.staticTexts["GitHub reports language as \"Go\"."].exists)
     }
@@ -234,7 +234,7 @@ final class GitTokUITests: XCTestCase {
     }
     func testEmptyCollectionAndHTTPFailureAreActionable() {
         var app = launch("/empty")
-        XCTAssertTrue(app.staticTexts["A quiet shelf"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["No projects yet"].waitForExistence(timeout: 10))
         capture(app, "05-empty-collection")
         app.terminate()
         app = launch("/unavailable")

@@ -29,7 +29,7 @@ import XCTest
             XCTAssertTrue(app.buttons["claim.Why this is a CLI"].waitForExistence(timeout: 15))
         }
         app.tabBars.buttons["Saved"].tap()
-        XCTAssertTrue(app.staticTexts["Keep something good."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["No saved projects yet"].waitForExistence(timeout: 10))
         app.terminate(); app.launch()
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 15)); app.tabBars.buttons["You"].tap()
         XCTAssertTrue(app.buttons["account.sign-out"].waitForExistence(timeout: 10))

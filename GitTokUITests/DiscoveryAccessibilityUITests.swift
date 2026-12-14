@@ -118,7 +118,7 @@ import XCTest
         XCTAssertEqual(bookmark.value as? String, "Saved")
         capture("saved-row-\(size)-\(orientation)", app: app, elements: [row, bookmark])
         tap(bookmark)
-        XCTAssertTrue(app.staticTexts["Keep something good."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No saved projects yet"].waitForExistence(timeout: 5))
         XCTAssertFalse(row.exists)
         let explore = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Explore projects")).firstMatch
         reach(explore, in: app, discover: false)

@@ -156,7 +156,7 @@ import XCTest
         let source = app.buttons["preview.sources"]
         reach(source, in: app, discover: false, towardStart: true, preview: true)
         tap(source)
-        let evidence = app.staticTexts["Evidence, not guesswork."]
+        let evidence = app.staticTexts["Project sources"]
         XCTAssertTrue(evidence.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Not executed"].exists)
         capture("storyboard-controls-evidence-AX5", app: app, elements: [evidence, app.buttons["Close dialog"]])

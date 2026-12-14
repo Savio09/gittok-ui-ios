@@ -149,7 +149,7 @@ import XCTest
         captureSearch("submitted-sheet-AX5-" + name, app: app, elements: [field, close])
         if !landscape {
             // Expand the existing smaller detent by a real drag in its fixed header.
-            let heading = app.staticTexts["Search projects."]
+            let heading = app.staticTexts["Search projects"]
             let before = field.frame.minY
             let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: app.frame.height * 0.15))

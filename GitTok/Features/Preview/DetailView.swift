@@ -245,33 +245,36 @@ struct DetailView: View {
                 Text(repo.kindTitle).font(.caption2).foregroundStyle(Folio.secondary).padding(.horizontal, 9).padding(.vertical, 6).overlay(Capsule().stroke(Folio.rule))
             }
             RepositoryStats(repo: repo)
-            if repo.kindStatus == .unknown { Text("Project type is not established by the available evidence.").font(.caption2).foregroundStyle(Folio.secondary) }
         }.accessibilityIdentifier("detail.content")
     }
-    private func interestContext(_ repo: RepoPreview) -> some View {
+    @ViewBuilder private func interestContext(_ repo: RepoPreview) -> some View {
         let matches = ProfileRanking.reasons(for: repo, profile: preferences.profile)
-        return VStack(alignment: .leading, spacing: 10) {
-            Label("MATCHES IN THIS PREVIEW", systemImage: "bolt").font(.caption2.weight(.semibold)).tracking(0.7).foregroundStyle(Folio.accentText)
-            Text(matches.isEmpty ? "No supported match is established from this preview. Missing information stays unknown." : matches.map(\.explanation).joined(separator: "\n"))
-                .font(.footnote).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detail.profile-matches")
-            Text("Based on this project’s current information.").font(.caption).foregroundStyle(Folio.secondary)
-            if let summary = repo.fit?.summary, !summary.isEmpty {
-                Divider()
-                Text("REPOSITORY SUMMARY").font(.caption2.weight(.semibold)).foregroundStyle(Folio.secondary)
-                Text(summary).font(.footnote).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detail.repository-summary")
+        if !matches.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Your interests", systemImage: "bookmark").font(.subheadline.weight(.semibold))
+                Text(matches.map(\.explanation).joined(separator: "\n"))
+                    .font(.footnote).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detail.profile-matches")
+            }.padding(15).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Folio.accentLight, in: RoundedRectangle(cornerRadius: 12))
+        }
+        if let summary = repo.fit?.summary, !summary.isEmpty, summary != repo.description {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Project summary").font(.subheadline.weight(.semibold))
+                Text(summary).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("detail.repository-summary")
             }
-        }.padding(15).frame(maxWidth: .infinity, alignment: .leading).background(Folio.accentLight, in: RoundedRectangle(cornerRadius: 4))
+        }
     }
     private func sourceContext(_ repo: RepoPreview) -> some View {
         let admission = store.evidenceAdmission
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("What the preview is based on").font(.subheadline.weight(.semibold))
+                Text("Sources").font(Folio.serif(24))
                 Spacer(minLength: 4)
                 Button("View all") { presentEvidence(repo: repo, admission: admission) }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44).accessibilityIdentifier("detail.sources")
             }
             if repo.evidenceEntries.isEmpty {
-                Text("No source claims were supplied for this preview. Metadata alone does not verify the project’s behavior.").font(.footnote).foregroundStyle(Folio.secondary)
+                Text("Only GitHub metadata is available for this preview.").font(.footnote).foregroundStyle(Folio.secondary)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(repo.evidenceEntries.prefix(4).enumerated()), id: \.element.id) { index, entry in
@@ -299,7 +302,7 @@ struct DetailView: View {
         let narration = (section.claims ?? []).compactMap(\.supports).filter { !$0.isEmpty }.joined(separator: "\n\n")
         let entry = repo.evidenceEntries.first { $0.sectionKind == "handoff" }
         return VStack(alignment: .leading, spacing: 12) {
-            Text("Your next investigation").font(.subheadline.weight(.semibold))
+            Text("Where to look next").font(.subheadline.weight(.semibold))
             Text(narration.isEmpty ? (section.body ?? "Inspect the cited repository sources.") : narration)
                 .font(.footnote).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("detail.handoff")
             if let entry {
@@ -312,7 +315,7 @@ struct DetailView: View {
                     }.frame(minHeight: 44)
                 }.foregroundStyle(Folio.accentText).accessibilityIdentifier("detail.handoff-source")
             }
-            Text("A direction to explore from source inspection. Execution and setup have not been verified.")
+            Text("Setup and execution are unverified.")
                 .font(.caption2).foregroundStyle(Folio.secondary)
         }.padding(15).background(Folio.surface, in: RoundedRectangle(cornerRadius: 4)).overlay(RoundedRectangle(cornerRadius: 4).stroke(Folio.rule))
     }
@@ -325,10 +328,10 @@ struct DetailView: View {
             if let context = repo.sourceContext {
                 Text(context.scopeLabel).font(.caption).foregroundStyle(Folio.secondary)
                 if let observed = context.metadataObservedDate {
-                    Text("Repository information observed: \(observed.formatted(date: .abbreviated, time: .shortened))")
+                    Text("Checked \(observed.formatted(date: .abbreviated, time: .shortened))")
                         .font(.caption2).foregroundStyle(Folio.secondary)
                 } else {
-                    Text("The observation time of the repository information is unavailable.")
+                    Text("Last check unknown")
                         .font(.caption2).foregroundStyle(Folio.secondary)
                 }
             }

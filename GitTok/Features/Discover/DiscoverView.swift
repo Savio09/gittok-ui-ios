@@ -34,7 +34,7 @@ struct FolioDiscoverView: View {
                     }
                     if !store.isLoading && store.error == nil && results.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
-                            StateMessage(title: store.items.isEmpty ? "A quiet shelf" : "No matching projects", message: store.items.isEmpty ? "There are no projects in this collection yet. Refresh later or open a repository by name." : "Try another filter or search for a repository.", symbol: "magnifyingglass")
+                            StateMessage(title: store.items.isEmpty ? "No projects yet" : "No matching projects", message: store.items.isEmpty ? "Try again later or search GitHub." : "Try another filter or search for a repository.", symbol: "magnifyingglass")
                             Button("Show all projects") { filter = "All" }.buttonStyle(FolioButtonStyle(secondary: true))
                             Button("Open a repository", action: onSearch).font(.footnote).frame(minHeight: 44).accessibilityIdentifier("lookup.open")
                         }.padding(.vertical, 30)
@@ -70,7 +70,7 @@ struct FolioDiscoverView: View {
         VStack(alignment: .leading, spacing: 0) {
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Projects in this feed are ordered by matches to the languages, project types, and interests you selected.")
+                    Text("Projects matching your languages and interests appear first.")
                     if let goal = preferences.profile.goal, ProfileChoicePolicy.supportedGoals.contains(goal) {
                         Text(ProfileChoicePolicy.goalExplanation(goal))
                     }
@@ -85,7 +85,7 @@ struct FolioDiscoverView: View {
                     .frame(minHeight: 44)
             }
             if !results.isEmpty && results.allSatisfy({ $0.reasons.isEmpty }) {
-                Text("No matches found in the available project details. Showing Discover order.")
+                Text("No matches yet. Showing projects in Discover order.")
                     .font(.caption)
                     .foregroundStyle(Folio.secondary)
             }

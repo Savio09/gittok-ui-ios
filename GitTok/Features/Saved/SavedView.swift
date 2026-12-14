@@ -11,14 +11,17 @@ struct FolioSavedView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("YOUR SHORTLIST").font(.caption2).tracking(2).foregroundStyle(Folio.secondary)
-                    (Text("Worth another look ").foregroundStyle(Folio.ink) + Text("↗").foregroundStyle(Folio.accentText)).font(Folio.serif(30)).tracking(-0.8).accessibilityAddTraits(.isHeader)
-                    Text("\(preferences.saved.count) saved \(preferences.saved.count == 1 ? "project" : "projects"). Pick up where curiosity left off.").font(.caption).foregroundStyle(Folio.secondary)
                     if preferences.saved.isEmpty {
                         VStack(alignment: .leading, spacing: 20) {
-                            StateMessage(title: "Keep something good.", message: "Tap the bookmark on a project to return to it here.", symbol: "bookmark")
+                            StateMessage(title: "No saved projects yet", message: "Tap a project’s bookmark to save it here.", symbol: "bookmark")
                             Button(action: onExplore) { HStack { Text("Explore projects"); Spacer(); Image(systemName: "arrow.right") } }.buttonStyle(FolioButtonStyle())
                         }.padding(.vertical, 36)
+                    } else {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Saved projects").font(Folio.serif(32)).accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            Text(preferences.saved.count, format: .number).font(.headline.monospacedDigit()).foregroundStyle(Folio.secondary)
+                        }.padding(.bottom, 8)
                     }
                     ForEach(preferences.saved, id: \.savedIdentity) { repo in
                         let origin = preferences.sourceOrigin(for: repo)
@@ -31,7 +34,8 @@ struct FolioSavedView: View {
                                 HStack(alignment: .top, spacing: 10) {
                                     RepositoryMark(repo: repo)
                                     VStack(alignment: .leading, spacing: 5) {
-                                        Text(repo.name).font(.subheadline.weight(.semibold)).foregroundStyle(Folio.ink)
+                                        Text(repo.owner).font(.caption).foregroundStyle(Folio.secondary)
+                                        Text(repo.name).font(Folio.serif(22)).foregroundStyle(Folio.ink)
                                         Text(repo.description).font(.caption).foregroundStyle(Folio.secondary).lineLimit(2).multilineTextAlignment(.leading)
                                         Text(preferences.sourceIsHeld(repo) ? "Source check required" : [repo.language, repo.kindTitle].compactMap { $0 }.joined(separator: " · "))
                                             .font(.caption2).foregroundStyle(Folio.accentText)

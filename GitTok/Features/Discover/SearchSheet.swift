@@ -26,7 +26,7 @@ struct FolioSearchSheet: View {
     private var results: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Search public GitHub projects by name, topic, or owner/repository. Try language:Swift to filter by language.")
+                Text("Filter by language with a query like language:Swift.")
                     .font(.caption).foregroundStyle(Folio.secondary)
                 Button { onLookup(); dismiss() } label: {
                     HStack { Text("Open a repository by name"); Spacer(); Image(systemName: "arrow.up.right") }
@@ -63,7 +63,7 @@ struct FolioSearchSheet: View {
                     Button("Load more results") { store.requestMore() }.buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("search.more")
                 }
                 if store.hasSearched {
-                    Text("Results are ranked by GitHub relevance. Narrow broad searches to explore beyond the first 1,000 matches.").font(.caption2).foregroundStyle(Folio.secondary)
+                    Text("GitHub ranks results by relevance and returns up to 1,000 matches.").font(.caption2).foregroundStyle(Folio.secondary)
                 }
             }.padding(.horizontal, 23).padding(.vertical, 18)
         }
@@ -91,9 +91,9 @@ struct FolioSearchSheet: View {
         if dynamicTypeSize.isAccessibilitySize && verticalSizeClass == .compact {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 9) {
-                    Text("FOLLOW YOUR CURIOSITY")
+                    Text("PUBLIC GITHUB REPOSITORIES")
                         .font(.system(size: 9, weight: .semibold)).tracking(1.2).foregroundStyle(Folio.accentText)
-                    Text("Search projects.").font(Folio.serif(28)).tracking(-0.7).accessibilityAddTraits(.isHeader)
+                    Text("Search projects").font(Folio.serif(28)).tracking(-0.7).accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: 0)
                 Button { dismiss() } label: {
@@ -102,7 +102,7 @@ struct FolioSearchSheet: View {
                 }.accessibilityLabel("Close dialog")
             }
         } else {
-            FolioSheetHeading(eyebrow: "FOLLOW YOUR CURIOSITY", title: "Search projects.")
+            FolioSheetHeading(eyebrow: "PUBLIC GITHUB REPOSITORIES", title: "Search projects")
         }
     }
 }

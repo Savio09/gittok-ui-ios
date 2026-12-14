@@ -125,7 +125,8 @@ import XCTest
             // The canonical frontend's first page contains repository metadata,
             // not file sources. These text elements are outside a button here.
             let header = app.staticTexts["REPOSITORY METADATA"]
-            let footer = app.staticTexts["Reported by the repository"]
+            let footer = app.staticTexts["preview.byline"]
+            XCTAssertTrue(footer.label.contains("owner"))
             let segment = app.buttons["Preview segment 1 of 4"]
             let attribution = app.staticTexts["preview.attribution"]
             let title = app.staticTexts["preview.title"]

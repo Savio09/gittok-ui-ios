@@ -15,7 +15,7 @@ import XCTest
         app.launchForReturningUser()
         XCTAssertTrue(app.tabBars.buttons["Saved"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Saved"].tap()
-        XCTAssertTrue(app.staticTexts["Keep something good."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No saved projects yet"].waitForExistence(timeout: 5))
         app.tabBars.buttons["You"].tap()
         app.buttons["profile.edit"].tap()
         XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 5)); app.buttons["onboarding.continue"].tap()
@@ -61,7 +61,7 @@ import XCTest
         XCTAssertEqual(app.buttons["save.cli/cli"].value as? String, "Saved")
         app.buttons["save.cli/cli"].tap()
         app.tabBars.buttons["Saved"].tap()
-        XCTAssertTrue(app.staticTexts["Keep something good."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No saved projects yet"].waitForExistence(timeout: 5))
     }
     func testFeedSourceShortcutLoadsActualEvidence() {
         let app = application(server: "http://127.0.0.1:18580/gittok")
@@ -78,7 +78,7 @@ import XCTest
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: delta)))
         }
         source.tap()
-        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Project sources"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Evidence: Inferred"].exists)
         XCTAssertTrue(app.staticTexts["cmd/gen-docs/main.go"].exists)
     }
@@ -145,7 +145,7 @@ import XCTest
         XCTAssertGreaterThan(source.frame.minY, app.buttons["BackButton"].frame.maxY)
         XCTAssertLessThan(source.frame.maxY, app.frame.maxY - 100)
         source.tap()
-        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Project sources"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Declares github.com/spf13/cobra"].exists)
         app.buttons["Close dialog"].tap()
         XCTAssertEqual(title.label, "Declared stack")
@@ -688,7 +688,7 @@ import XCTest
         // These real account transitions execute FolioAppShell's preferences replacement.
         // A connection-only fixture action would not reconstruct preferences.
         action("nil", app); waitState("nil/", app)
-        XCTAssertTrue(app.staticTexts["Keep something good."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No saved projects yet"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["preview.title"].exists)
         action("renew", app); waitState("B/active", app)
         let row = app.buttons["saved.cli/cli"]

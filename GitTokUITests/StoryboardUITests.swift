@@ -218,7 +218,7 @@ import XCTest
         XCTAssertEqual(position.label, secondPosition, "A completed old utterance cannot advance the new beat.")
         let source = app.buttons["preview.sources"]
         reveal(source, in: app, up: false); source.tap()
-        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Project sources"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Not executed"].exists)
         app.buttons["Close dialog"].tap()
         XCTAssertTrue(app.staticTexts["storyboard.caption"].waitForExistence(timeout: 10))
@@ -265,7 +265,7 @@ import XCTest
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "go-source-context-before-clone"; attachment.lifetime = .keepAlways; add(attachment)
         commands.tap()
-        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Project sources"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Declares command dev"].exists)
         XCTAssertTrue(app.staticTexts["Not executed"].exists)
         app.buttons["Close dialog"].tap()
@@ -395,7 +395,7 @@ import XCTest
         XCTAssertEqual(caption.label, firstNarration, "Online reopening preserves the prepared accepted story.")
         let source = app.buttons["preview.sources"]
         reveal(source, in: app); source.tap()
-        XCTAssertTrue(app.staticTexts["Evidence, not guesswork."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Project sources"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Not executed"].exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "evidence.path.0").firstMatch.exists)
         let attachment = XCTAttachment(screenshot: app.screenshot())

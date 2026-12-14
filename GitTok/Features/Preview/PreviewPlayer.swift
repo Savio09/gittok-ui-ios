@@ -66,7 +66,10 @@ struct PreviewPlayer: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(String(format: "%02d / %@", index + 1, page.media == nil ? page.provenance.title.uppercased() : "PREVIEW")).font(.system(size: attributionFontSize, weight: .medium)).tracking(1.2).foregroundStyle(Folio.paper.opacity(0.8)).accessibilityIdentifier("preview.attribution")
                     Text(page.title).font(Folio.serif(28)).foregroundStyle(Folio.paper).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("preview.title")
-                    if !page.body.isEmpty && (!repo.isWalkthrough || page.media != nil) { Text(page.body).font(.footnote).foregroundStyle(Folio.paper.opacity(0.85)).fixedSize(horizontal: false, vertical: true) }
+                    if !page.body.isEmpty && (!repo.isWalkthrough || page.media != nil) {
+                        Text(page.body).font(.body).lineSpacing(3).foregroundStyle(Folio.paper)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if !page.claims.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             if !repo.isWalkthrough {
@@ -81,13 +84,14 @@ struct PreviewPlayer: View {
                     }
                 }.padding(.horizontal, 3).padding(.vertical, 4)
                 HStack {
-                    Text("Read at your pace").font(.caption2).frame(minHeight: 44).accessibilityIdentifier("preview.reading-mode")
+                    Text(index + 1 < pages.count ? "Next · " + pages[index + 1].title : (pages.count == 1 ? "Overview" : "Back to start"))
+                        .font(.caption.weight(.medium)).frame(minHeight: 44).lineLimit(2).accessibilityIdentifier("preview.reading-mode")
                     Spacer(minLength: 4)
-                    Text("\(index + 1) / \(pages.count)").font(.caption2).accessibilityIdentifier("preview.position")
+                    Text("\(index + 1) / \(pages.count)").font(.caption.monospacedDigit()).fixedSize().accessibilityIdentifier("preview.position")
                     Spacer(minLength: 4)
                     Button { advance() } label: { Image(systemName: "arrow.right").frame(width: 44, height: 44) }.disabled(pages.count < 2).accessibilityLabel("Next preview segment").accessibilityIdentifier("preview.next")
                 }.foregroundStyle(Folio.paper.opacity(0.9))
-            }.padding(12).background(Folio.olive, in: RoundedRectangle(cornerRadius: 6))
+            }.padding(16).background(Folio.olive, in: RoundedRectangle(cornerRadius: 14))
                 .onChange(of: pages.map(\.id)) { _, _ in selected = 0 }
         }
     }

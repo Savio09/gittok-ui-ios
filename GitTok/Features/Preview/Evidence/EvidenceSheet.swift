@@ -48,7 +48,7 @@ struct EvidenceSheet: View {
     private var item: EvidenceItem? { presentation.items.first(where: { $0.id == selectedID }) ?? presentation.items.first }
     var body: some View {
         VStack(spacing: 0) {
-            FolioSheetHeading(eyebrow: "FOLLOW THE SOURCE", title: "Evidence, not guesswork.").padding(.horizontal, 23)
+            FolioSheetHeading(eyebrow: presentation.repo.slug, title: "Project sources").padding(.horizontal, 23)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -56,12 +56,7 @@ struct EvidenceSheet: View {
                             Text(sourceCheckMessage).font(.caption).foregroundStyle(Folio.secondary)
                                 .accessibilityIdentifier("evidence.source-check")
                         }
-                        Text("Inspect the repository files behind each claim.").font(.caption).foregroundStyle(Folio.secondary).id("top")
-                        HStack(spacing: 10) {
-                            RepositoryMark(repo: presentation.repo)
-                            VStack(alignment: .leading, spacing: 4) { Text(presentation.repo.name).font(.subheadline.weight(.semibold)); Text("\(presentation.repo.owner)/\(presentation.repo.name)").font(.caption2).foregroundStyle(Folio.secondary) }
-                            Spacer()
-                        }.padding(12).background(Folio.surface, in: RoundedRectangle(cornerRadius: 13)).overlay(RoundedRectangle(cornerRadius: 13).stroke(Folio.rule))
+                        Color.clear.frame(height: 0).id("top")
                         if presentation.items.count > 1 {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
