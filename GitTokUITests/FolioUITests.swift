@@ -83,20 +83,31 @@ import XCTest
         XCTAssertTrue(app.staticTexts["cmd/gen-docs/main.go"].exists)
     }
     func testVariableMediaPagesLoadImagesThroughHTTP() {
+        continueAfterFailure = false
         let app = application(server: "http://127.0.0.1:18580/gittok/presentation")
         app.launchForReturningUser()
         let repo = app.buttons["repo.cli/cli"]
-        XCTAssertTrue(repo.waitForExistence(timeout: 15)); repo.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "preview.image").firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(repo.waitForExistence(timeout: 15), "Presentation repository did not load")
+        repo.tap()
+        // Let navigation finish before asking XCTest to locate the async image.
+        // The preview exposes its caption only after the image has decoded.
         let counter = app.staticTexts["preview.position"]
+        XCTAssertTrue(counter.waitForExistence(timeout: 20), "Preview did not open")
         let parts = counter.label.split(separator: "/").map { $0.trimmingCharacters(in: .whitespaces) }
         XCTAssertGreaterThanOrEqual(Int(parts.last ?? "") ?? 0, 5)
-        for _ in 0..<4 {
+        let image = app.otherElements["preview.image"]
+        for page in 1...5 {
+            let caption = "HTTP image transport fixture \(page)"
+            let loaded = NSPredicate(format: "exists == true AND label == %@", caption)
+            let ready = XCTNSPredicateExpectation(predicate: loaded, object: image)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, "Missing image on page \(page)")
+            XCTAssertTrue(counter.label.hasPrefix("\(page) /"), "Image and page counter disagree on page \(page)")
+            if page == 5 { break }
             let next = app.buttons["preview.next"]
             for _ in 0..<5 { if next.isHittable { break }; app.swipeUp() }
+            XCTAssertTrue(next.isHittable, "Next is unreachable on page \(page)")
             next.tap()
         }
-        XCTAssertTrue(counter.label.hasPrefix("5 /"))
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = "folio-variable-media-pages"; attachment.lifetime = .keepAlways; add(attachment)
     }
     func testLookupRetainsSharedNavigationAndSkipReturnsToDiscover() {
