@@ -1,0 +1,207 @@
+name: iOS baseline
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      backend_ref:
+        description: Backend branch or commit for coordinated contract validation
+        default: main
+        required: true
+        type: string
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        id: checkout
+        with:
+          persist-credentials: false
+      - name: Select the independently maintained backend
+        id: source
+        run: |
+          python3 - <<'PYTHON' 2>&1 | tee "$RUNNER_TEMP/ios-contract-source.log"
+          import json, os, re
+          from pathlib import Path
+          contract = json.loads(Path('scripts/fixture-contract.json').read_text())
+          match = re.fullmatch(r'https://github.com/([\w.-]+/[\w.-]+)', contract['backend_repository'])
+          assert match, 'Expected an explicit GitHub backend repository in the fixture manifest'
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('repository=' + match[1] + '\n')
+          print('Reviewed capture provenance:', contract['backend_revision'])
+          print('CI compares with current selected backend, not that historical capture revision.')
+          PYTHON
+      - name: Resolve companion revision for the contract check
+        id: peer
+        env:
+          REQUESTED: ${{ inputs.backend_ref }}
+          PR_BRANCH: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
+          REPOSITORY: ${{ steps.source.outputs.repository }}
+        run: |
+          ref=${REQUESTED:-main}
+          if [[ -z "$REQUESTED" && -n "$PR_BRANCH" ]]; then
+            match=$(git ls-remote --heads "https://github.com/$REPOSITORY.git" "refs/heads/$PR_BRANCH")
+            if [[ -n "$match" ]]; then
+              read -r ref _ <<< "$match"
+            fi
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Companion repository $REPOSITORY at $ref"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        id: backend
+        with:
+          repository: ${{ steps.source.outputs.repository }}
+          ref: ${{ steps.peer.outputs.ref }}
+          path: .contract/backend
+          persist-credentials: false
+      - name: Compare iOS candidate fixtures with selected backend source
+        id: comparison
+        run: |
+          git -C .contract/backend rev-parse HEAD | tee "$RUNNER_TEMP/ios-contract-backend-revision.log"
+          python3 scripts/check-fixtures.py --backend .contract/backend 2>&1 | tee "$RUNNER_TEMP/ios-contract-comparison.log"
+      - name: Record outcomes including skipped checks
+        if: always()
+        env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          SOURCE: ${{ steps.source.outcome }}
+          BACKEND_CHECKOUT: ${{ steps.backend.outcome }}
+          COMPARISON: ${{ steps.comparison.outcome }}
+          BACKEND_REF: ${{ steps.peer.outputs.ref }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          Path(os.environ['RUNNER_TEMP'], 'ios-contract-status.json').write_text(json.dumps(
+              {k: os.environ[k] for k in ('CHECKOUT', 'SOURCE', 'BACKEND_CHECKOUT', 'COMPARISON', 'BACKEND_REF')}, indent=2))
+          PYTHON
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: contract-${{ job.status }}
+          path: ${{ runner.temp }}/ios-contract-*
+          if-no-files-found: error
+  core:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        id: checkout
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        id: node
+        with:
+          node-version: 24.6.0
+      - name: Verify reproducible project
+        id: generation
+        run: |
+          { python3 scripts/generate_project.py && git diff --exit-code -- GitTok.xcodeproj; } 2>&1 | tee "$RUNNER_TEMP/ios-core-generation.log"
+      - name: Core and loopback HTTP contracts
+        id: core
+        run: scripts/test-core.sh 2>&1 | tee "$RUNNER_TEMP/ios-core-tests.log"
+      - name: Build portable core
+        id: release
+        run: swift build -c release 2>&1 | tee "$RUNNER_TEMP/ios-core-release.log"
+      - name: Record outcomes including skipped checks
+        if: always()
+        env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          NODE: ${{ steps.node.outcome }}
+          GENERATION: ${{ steps.generation.outcome }}
+          CORE: ${{ steps.core.outcome }}
+          RELEASE: ${{ steps.release.outcome }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          Path(os.environ['RUNNER_TEMP'], 'ios-core-status.json').write_text(json.dumps(
+              {k: os.environ[k] for k in ('CHECKOUT', 'NODE', 'GENERATION', 'CORE', 'RELEASE')}, indent=2))
+          PYTHON
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: core-${{ job.status }}
+          path: ${{ runner.temp }}/ios-core-*
+          if-no-files-found: error
+  discovery:
+    uses: ./.github/workflows/simulator.yml
+    with:
+      groups: '["browse","preview","library"]'
+  walkthrough:
+    uses: ./.github/workflows/simulator.yml
+    with:
+      groups: '["composition","actions"]'
+
+  # These exact names are protected on main. A skipped, failed or cancelled
+  # simulator run must never turn into a successful required check.
+  discovery-required:
+    name: native (discovery)
+    needs: discovery
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.discovery.result }}" = success
+  walkthrough-required:
+    name: native (walkthrough)
+    needs: walkthrough
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.walkthrough.result }}" = success
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        id: checkout
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        id: go
+        with:
+          go-version: 1.26.1
+          cache: false
+      - name: Install pinned secret scanner
+        id: tools
+        run: go install github.com/zricethezav/gitleaks/v8@v8.30.1 2>&1 | tee "$RUNNER_TEMP/ios-security-tools.log"
+      - name: Scan repository history (redacted)
+        id: secrets
+        run: gitleaks git --redact --no-banner --report-format json --report-path "$RUNNER_TEMP/ios-security-secrets.json" 2>&1 | tee "$RUNNER_TEMP/ios-security-secrets.log"
+      - name: Check pinned SwiftPM revisions against OSV
+        id: dependencies
+        if: success() || failure()
+        run: python3 scripts/check-dependencies.py 2>&1 | tee "$RUNNER_TEMP/ios-security-dependencies.log"
+      - name: Record outcomes including skipped checks
+        if: always()
+        env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          GO: ${{ steps.go.outcome }}
+          TOOLS: ${{ steps.tools.outcome }}
+          SECRETS: ${{ steps.secrets.outcome }}
+          DEPENDENCIES: ${{ steps.dependencies.outcome }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          Path(os.environ['RUNNER_TEMP'], 'ios-security-status.json').write_text(json.dumps(
+              {k: os.environ[k] for k in ('CHECKOUT', 'GO', 'TOOLS', 'SECRETS', 'DEPENDENCIES')}, indent=2))
+          PYTHON
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: security-${{ job.status }}
+          path: ${{ runner.temp }}/ios-security-*
+          if-no-files-found: error

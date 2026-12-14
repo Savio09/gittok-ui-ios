@@ -19,7 +19,7 @@ public struct Storyboard: Codable, Equatable, Sendable {
     public let beats: [StoryboardBeat]
 }
 
-public struct ResolvedStoryBeat: Identifiable, Sendable {
+public struct ResolvedStoryBeat: Identifiable, Equatable, Sendable {
     public let id: String
     public let claim: Claim
     public let narration: String
@@ -28,6 +28,19 @@ public struct ResolvedStoryBeat: Identifiable, Sendable {
     public let sceneID: String
     public let sceneTitle: String
     public let sceneKind: String
+    /// Compare live inputs when a publication fingerprint is unavailable. This is
+    /// not a restoration key and is never retained in the cursor memory.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.id == rhs.id, lhs.narration == rhs.narration, lhs.visual == rhs.visual,
+              lhs.evidenceID == rhs.evidenceID, lhs.sceneID == rhs.sceneID,
+              lhs.sceneTitle == rhs.sceneTitle, lhs.sceneKind == rhs.sceneKind else { return false }
+        let a = lhs.claim, b = rhs.claim
+        return a.id == b.id && a.label == b.label && a.source == b.source
+            && a.additionalSources == b.additionalSources && a.excerpt == b.excerpt
+            && a.explanation == b.explanation && a.supports == b.supports && a.limit == b.limit
+            && a.confidence == b.confidence && a.stance == b.stance
+            && a.evidenceStatus == b.evidenceStatus && a.visual == b.visual
+    }
     /// First literal cue position, in the units used by AVSpeechSynthesizer callbacks.
     public var cueUTF16Offset: Int {
         guard let range = narration.range(of: visual.cue, options: .literal) else { return NSNotFound }
@@ -106,4 +119,46 @@ private func validVisualText(_ text: String, maximum: Int) -> Bool {
     let scalars = text.unicodeScalars
     return scalars.count <= maximum && scalars.contains(where: { !$0.properties.isWhitespace })
         && scalars.allSatisfy({ $0.properties.generalCategory != .control })
+}
+
+/// Content-free reading position. Restoring a started beat never grants autoplay.
+public struct PreviewCursor: Equatable, Sendable {
+    public let index: Int
+    public let started: Bool
+    public init(index: Int = 0, started: Bool = false) {
+        self.index = index; self.started = started
+    }
+    public func validated(count: Int) -> Self {
+        (0..<max(0, count)).contains(index) ? self : Self()
+    }
+}
+
+/// At most one source and one walkthrough fingerprint/cursor; no evidence or driver.
+public struct PreviewCursorMemory: Sendable {
+    private struct Entry: Sendable { let identity: String; var cursor = PreviewCursor() }
+    private var source: Entry?
+    private var walkthrough: Entry?
+    public init() {}
+    public mutating func activate(identity: String?, walkthrough isWalkthrough: Bool) {
+        let old = isWalkthrough ? walkthrough : source
+        guard old?.identity != identity || identity == nil else { return }
+        let entry = identity.map { Entry(identity: $0) }
+        if isWalkthrough { walkthrough = entry } else { source = entry }
+    }
+    public mutating func save(_ cursor: PreviewCursor, identity: String?, walkthrough isWalkthrough: Bool) {
+        guard let identity else { return }
+        // A disappearing old renderer must not overwrite a newer evidence cursor.
+        if isWalkthrough {
+            guard walkthrough?.identity == identity else { return }
+            walkthrough?.cursor = cursor
+        } else {
+            guard source?.identity == identity else { return }
+            source?.cursor = cursor
+        }
+    }
+    public func restore(identity: String?, walkthrough isWalkthrough: Bool, count: Int) -> PreviewCursor {
+        let entry = isWalkthrough ? walkthrough : source
+        guard let identity, entry?.identity == identity else { return PreviewCursor() }
+        return (entry?.cursor ?? PreviewCursor()).validated(count: count)
+    }
 }

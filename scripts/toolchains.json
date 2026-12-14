@@ -1,0 +1,8 @@
+{
+  "ci": { "runner": "macos-26", "xcode": "26.6", "ios_runtime": "26.5", "node": "24.6.0", "gitleaks": "8.30.1" },
+  "minimum_local": { "swift": "6.0", "node_major": 22, "python_major": 3 },
+  "optional_postman": "1.86.0",
+  "package_resolution": "GitTok.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+  "live_tests": "Excluded by test-ios.sh; invoke explicit Xcode acceptance selectors and GITTOK_LIVE_* settings separately only with authorization. Never included in pull-request CI.",
+  "dependency_downloads": "A first native build needs public SwiftPM packages; tests then use local fixtures and require no provider credentials."
+}

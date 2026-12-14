@@ -27,7 +27,11 @@ struct EvidencePresentation: Identifiable {
     let repo: RepoPreview
     let items: [EvidenceItem]
     let selectedID: String?
-    init(repo: RepoPreview, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0) {
+    let sourceAdmission: SourceEvidenceAdmission?
+    let paidPresentationToken: UUID?
+    init(repo: RepoPreview, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0, paidPresentationToken: UUID? = nil, sourceAdmission: SourceEvidenceAdmission? = nil) {
+        self.sourceAdmission = sourceAdmission
+        self.paidPresentationToken = paidPresentationToken
         self.repo = repo; self.selectedID = selectedID
         items = metric.map { [EvidenceItem(metric: $0, index: metricIndex)] } ?? repo.evidenceEntries.map(EvidenceItem.init(entry:))
     }
@@ -35,24 +39,24 @@ struct EvidencePresentation: Identifiable {
 
 struct EvidenceSheet: View {
     let presentation: EvidencePresentation
+    let sourceCheckMessage: String?
     @State private var selectedID: String?
-    init(presentation: EvidencePresentation) {
-        self.presentation = presentation
+    init(presentation: EvidencePresentation, sourceCheckMessage: String? = nil) {
+        self.presentation = presentation; self.sourceCheckMessage = sourceCheckMessage
         _selectedID = State(initialValue: presentation.selectedID ?? presentation.items.first?.id)
     }
     private var item: EvidenceItem? { presentation.items.first(where: { $0.id == selectedID }) ?? presentation.items.first }
     var body: some View {
         VStack(spacing: 0) {
-            FolioSheetHeading(eyebrow: "FOLLOW THE SOURCE", title: "Evidence, not guesswork.").padding(.horizontal, 23)
+            FolioSheetHeading(eyebrow: presentation.repo.slug, title: "Project sources").padding(.horizontal, 23)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        Text("Inspect the repository files behind each claim.").font(.caption).foregroundStyle(Folio.secondary).id("top")
-                        HStack(spacing: 10) {
-                            RepositoryMark(repo: presentation.repo)
-                            VStack(alignment: .leading, spacing: 4) { Text(presentation.repo.name).font(.subheadline.weight(.semibold)); Text("\(presentation.repo.owner)/\(presentation.repo.name)").font(.caption2).foregroundStyle(Folio.secondary) }
-                            Spacer()
-                        }.padding(12).background(Folio.surface, in: RoundedRectangle(cornerRadius: 13)).overlay(RoundedRectangle(cornerRadius: 13).stroke(Folio.rule))
+                        if let sourceCheckMessage {
+                            Text(sourceCheckMessage).font(.caption).foregroundStyle(Folio.secondary)
+                                .accessibilityIdentifier("evidence.source-check")
+                        }
+                        Color.clear.frame(height: 0).id("top")
                         if presentation.items.count > 1 {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
@@ -60,6 +64,7 @@ struct EvidenceSheet: View {
                                         Button { selectedID = candidate.id } label: {
                                             Text("Claim \(index + 1)").font(.caption).padding(.horizontal, 11).frame(minHeight: 44).foregroundStyle(item?.id == candidate.id ? Folio.accentText : Folio.ink).background(item?.id == candidate.id ? Folio.accentLight : Folio.paper, in: RoundedRectangle(cornerRadius: 5))
                                         }.accessibilityLabel("Claim \(index + 1): \(candidate.title)").accessibilityIdentifier("evidence.claim.\(index)")
+                                            .accessibilityAddTraits(item?.id == candidate.id ? .isSelected : [])
                                     }
                                 }
                             }

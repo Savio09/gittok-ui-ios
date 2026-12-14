@@ -1,0 +1,31 @@
+{
+  "producer_revision": "0f95eb50c8b8d145da504ce1f641648f83d41c92",
+  "producer_wire_manifest_sha256": "850faaf91af8501b58e71c492b9f95e422317be909ad2d20a93f4a30788f8b3e",
+  "fixtures": {
+    "request.json": {
+      "bytes": 105,
+      "sha256": "f2d513cb6bde5b21d0241c3273cc30249d77945acf623b03d176b6eac2967f3d",
+      "terminal_newline": false
+    },
+    "successor_exists_advice.json": {
+      "bytes": 332,
+      "sha256": "6cfa0547ed9c8907eac9b568705fcd6b3c3bf7d8ded3a3bd30838f7232beca35",
+      "terminal_newline": true
+    },
+    "successor_exists_error.json": {
+      "bytes": 75,
+      "sha256": "d36e62ed4a407fc55c15de08629e418f0c9d15d7e24681fdc128c96cf3bb327a",
+      "terminal_newline": true
+    },
+    "target_changed_advice.json": {
+      "bytes": 347,
+      "sha256": "3039c141ce47333927879ad8175de81db62c00f9b158bca23355424f9a4a4a88",
+      "terminal_newline": true
+    },
+    "target_changed_receipt.json": {
+      "bytes": 158,
+      "sha256": "656b2477fcc7e4909a47e12edd6f85c2757843b2953c2fc9570eccdbbec1b02e",
+      "terminal_newline": true
+    }
+  }
+}

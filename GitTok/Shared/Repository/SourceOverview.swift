@@ -2,6 +2,8 @@ import SwiftUI
 import GitTokCore
 
 struct SourceOverview: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var headerFontSize: CGFloat = 9
     let repo: RepoPreview
     var page: PreviewPage?
     private var sources: [String] {
@@ -9,12 +11,36 @@ struct SourceOverview: View {
         return (page?.claims ?? repo.evidenceEntries.map(\.claim)).flatMap(\.allSources).map(\.ref).filter { seen.insert($0).inserted }
     }
     var body: some View {
+        if page?.provenance.isMetadata == true {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("REPOSITORY METADATA").font(.system(size: headerFontSize, weight: .semibold))
+                    .tracking(1.2).foregroundStyle(Folio.secondary)
+                Text([repo.owner, repo.language].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Folio.ink)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("preview.byline")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+            .background(Folio.tint(for: repo.kind), in: RoundedRectangle(cornerRadius: 8))
+        } else {
+            fileOverview
+        }
+    }
+    private var fileOverview: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("SOURCE OVERVIEW").tracking(1.5)
-                Spacer()
-                Text(repo.language ?? repo.kindTitle)
-            }.font(.system(size: 9, weight: .medium)).foregroundStyle(Folio.secondary)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("SOURCE OVERVIEW").tracking(1.5)
+                        Text(repo.language ?? repo.kindTitle)
+                    }
+                } else {
+                    HStack {
+                        Text("SOURCE OVERVIEW").tracking(1.5)
+                        Spacer()
+                        Text(repo.language ?? repo.kindTitle)
+                    }
+                }
+            }.font(.system(size: headerFontSize, weight: .medium)).foregroundStyle(Folio.secondary)
             Spacer(minLength: 0)
             if sources.isEmpty {
                 HStack(alignment: .center) {
@@ -38,6 +64,6 @@ struct SourceOverview: View {
             Spacer(minLength: 0)
             HStack { Text(sources.isEmpty ? "Explore the repository" : "Follow the source"); Spacer(); Image(systemName: "arrow.up.right") }
                 .font(.caption2).foregroundStyle(Folio.secondary)
-        }.padding(14).frame(maxWidth: .infinity).frame(height: 205).background(Folio.tint(for: repo.kind), in: RoundedRectangle(cornerRadius: 4))
+        }.padding(14).frame(maxWidth: .infinity).frame(minHeight: 205).background(Folio.tint(for: repo.kind), in: RoundedRectangle(cornerRadius: 4))
     }
 }

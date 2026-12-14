@@ -10,17 +10,16 @@ struct LookupView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text("Take a closer look.").font(.system(.largeTitle, design: .serif)).accessibilityAddTraits(.isHeader)
-                    Text("Open any public GitHub repository by name. The preview will show the sources available to your backend.").foregroundStyle(Folio.secondary)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Repository").font(.headline)
+                        Text("GitHub repository").font(Folio.serif(30)).accessibilityAddTraits(.isHeader)
+                        Text("Enter a public repository, such as tartley/colorama.").font(.subheadline).foregroundStyle(Folio.secondary)
                         TextField("owner/repository", text: $input).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .submitLabel(.go).onSubmit(open)
                             .padding(12).frame(minHeight: 48).overlay(Rectangle().stroke(Folio.rule)).accessibilityIdentifier("lookup.input")
                         if let error { Text(error).foregroundStyle(Folio.accentText).font(.subheadline).accessibilityIdentifier("lookup.error") }
                     }
-                    Button(action: open) { Label("Read preview", systemImage: "arrow.right") }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("lookup.submit")
-                    Text("Inspect the sources and available previews.").font(.footnote).foregroundStyle(Folio.secondary)
+                    Button(action: open) { Label("Open project", systemImage: "arrow.right").frame(maxWidth: .infinity) }
+                        .buttonStyle(FolioButtonStyle()).accessibilityIdentifier("lookup.submit")
                 }.padding(24)
             }
             .background(Folio.paper).foregroundStyle(Folio.ink)

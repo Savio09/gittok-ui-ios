@@ -3,6 +3,16 @@ import Foundation
 /// Validate configuration before calling an SDK that asserts on malformed keys.
 /// This only checks the public key's shape; Clerk still verifies the instance.
 public enum AccountConfiguration {
+    /// Only trusted build settings may call this. Browsing preferences are not capability grants.
+    public static func walkthrough(enabled: String, baseURL: String, deployment: String,
+                                   publishableKey: String, allowHTTPForLoopback: Bool = false) -> WalkthroughOwner.Configuration {
+        guard enabled == "YES", let realm = instanceID(publishableKey),
+              !deployment.isEmpty, !deployment.contains("$("),
+              deployment == deployment.trimmingCharacters(in: .whitespacesAndNewlines),
+              !baseURL.contains("$("), let url = URL(string: baseURL) else { return .disabled }
+        return (try? .init(configuredBaseURL: url, deployment: deployment, realm: realm,
+                           allowHTTPForLoopback: allowHTTPForLoopback)) ?? .disabled
+    }
     public static func publishableKey(_ value: String) -> String? { validated(value)?.key }
     public static func instanceID(_ value: String) -> String? { validated(value)?.host }
     private static func validated(_ value: String) -> (key: String, host: String)? {

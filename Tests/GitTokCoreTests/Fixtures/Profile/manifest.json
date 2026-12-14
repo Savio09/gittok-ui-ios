@@ -1,0 +1,46 @@
+{
+  "baseline_commit": "fdc61e6992e04ee8bb4e6f8b9e7fc2ba1dae0bb5",
+  "provenance": "Synthetic preferences captured through actual pre-change production persistence; no user data or backend wire capture",
+  "files": [
+    {
+      "path": "fixtures/v1-ambiguous-interests.json",
+      "sha256": "381267d57001eac4a91aa7b6b7e6549e35c3910240934bd2bc1029b2711f12b7",
+      "bytes": 526
+    },
+    {
+      "path": "fixtures/v2-developSkills.json",
+      "sha256": "04c49035716d45ae5e58d3b03a2c6ead8a3af327025e647eba85b76bf873b2a7",
+      "bytes": 747
+    },
+    {
+      "path": "fixtures/v2-empty.json",
+      "sha256": "c7f7bc800e17c8d6719d385d6bd148b0a31d00a51e2712fdab4533bbb0c9aa1a",
+      "bytes": 597
+    },
+    {
+      "path": "fixtures/v2-findCommunity.json",
+      "sha256": "0f734b0c6709a9894eae4ffc70fe294a61c9026adee951a84fb0079658aae881",
+      "bytes": 747
+    },
+    {
+      "path": "fixtures/v2-firstContribution.json",
+      "sha256": "8225f52644d17e31e0650b68bebc4464750ab66114581aa3e169d89a01208db0",
+      "bytes": 751
+    },
+    {
+      "path": "fixtures/v2-interrupted-goal-draft.json",
+      "sha256": "8181f5d5937850948cc1458de589e1c31a8f8e52593ae9ed0d63543d96343f88",
+      "bytes": 848
+    },
+    {
+      "path": "fixtures/v2-learnCodebase.json",
+      "sha256": "6e96ef887963400bd6e2a7f742ff81080196e5c312a4b2a01c3eb383f805c446",
+      "bytes": 747
+    },
+    {
+      "path": "fixtures/v2-skipped-partial.json",
+      "sha256": "69bb4f069ad17471da5a36877df8709b7aa3dab0fc23391e0a4e0666bcb3e6e0",
+      "bytes": 722
+    }
+  ]
+}

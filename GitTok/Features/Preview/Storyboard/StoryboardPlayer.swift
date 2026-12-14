@@ -2,23 +2,64 @@ import SwiftUI
 import GitTokCore
 
 struct StoryboardPlayer: View {
-    let onEvidence: (String?) -> Void
+    let beats: [ResolvedStoryBeat]
     var active: Bool
-    @State private var playback: StoryboardPlayback
+    let evidenceIdentity: String?
+    let cursor: PreviewCursor
+    let onCursor: (PreviewCursor) -> Void
+    let onEvidence: (String?) -> Void
+    @State private var playback: StoryboardPlayback?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let playback {
+                StoryboardContent(playback: playback, active: active, onEvidence: onEvidence)
+            }
+        }
+        // Allocate only when mounted, and release the actual driver on withdrawal.
+        // https://developer.apple.com/documentation/swiftui/state
+        .onAppear { if playback == nil { playback = StoryboardPlayback(beats: beats, cursor: cursor) } }
+        // Nil disables restoration, but unchanged live content keeps its player.
+        // Only this fallback compares beats; published fingerprints use view identity.
+        .onChange(of: evidenceIdentity == nil ? beats : []) { _, current in
+            guard evidenceIdentity == nil, playback != nil else { return }
+            playback?.stop()
+            playback = StoryboardPlayback(beats: current)
+        }
+        .onDisappear {
+            guard let playback else { return }
+            onCursor(playback.cursor)
+            playback.stop()
+            self.playback = nil
+        }
+    }
+}
+
+private struct StoryboardContent: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var headerFontSize: CGFloat = 8
+    @ScaledMetric(relativeTo: .caption2) private var provenanceFontSize: CGFloat = 9
+    let playback: StoryboardPlayback
+    var active: Bool
+    let onEvidence: (String?) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    init(beats: [ResolvedStoryBeat], active: Bool, onEvidence: @escaping (String?) -> Void) {
-        self.active = active; self.onEvidence = onEvidence
-        _playback = State(initialValue: StoryboardPlayback(beats: beats))
-    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             sceneNavigation
-            HStack(alignment: .firstTextBaseline) {
-                Text(playback.beat.sceneTitle).font(.caption.weight(.semibold)).accessibilityIdentifier("preview.title")
-                Spacer(minLength: 4)
-                Text("SOURCE WALKTHROUGH").font(.system(size: 8, weight: .medium)).tracking(1)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(playback.beat.sceneTitle).font(.caption.weight(.semibold)).accessibilityIdentifier("preview.title")
+                        Text("SOURCE WALKTHROUGH").font(.system(size: headerFontSize, weight: .medium)).tracking(1)
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(playback.beat.sceneTitle).font(.caption.weight(.semibold)).accessibilityIdentifier("preview.title")
+                        Spacer(minLength: 4)
+                        Text("SOURCE WALKTHROUGH").font(.system(size: headerFontSize, weight: .medium)).tracking(1)
+                    }
+                }
             }.foregroundStyle(Folio.paper.opacity(0.9))
             StoryboardVisual(visual: playback.beat.visual, revealed: playback.revealed, progress: playback.visualProgress, playing: playback.isPlaying)
             StoryboardCaption(narration: playback.beat.narration, wordRange: playback.wordRange)
@@ -26,12 +67,23 @@ struct StoryboardPlayer: View {
                 Label("No native voice is available. Read the captions and use the arrows.", systemImage: "speaker.slash")
                     .font(.caption2).foregroundStyle(Folio.paper).accessibilityIdentifier("storyboard.unavailable")
             }
-            HStack {
-                Button { playback.pause(); onEvidence(playback.beat.evidenceID) } label: {
-                    Label("Read supporting source", systemImage: "text.magnifyingglass").font(.caption.weight(.semibold)).frame(minHeight: 44)
-                }.accessibilityIdentifier("preview.sources")
-                Spacer(minLength: 4)
-                Text("Source only · Not executed").font(.system(size: 9)).accessibilityIdentifier("preview.source-mode")
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button { playback.pause(); onEvidence(playback.beat.evidenceID) } label: {
+                            Label("Read supporting source", systemImage: "text.magnifyingglass").font(.caption.weight(.semibold)).frame(minHeight: 44)
+                        }.accessibilityIdentifier("preview.sources")
+                        Text("Source only · Not executed").font(.system(size: provenanceFontSize)).accessibilityIdentifier("preview.source-mode")
+                    }
+                } else {
+                    HStack {
+                        Button { playback.pause(); onEvidence(playback.beat.evidenceID) } label: {
+                            Label("Read supporting source", systemImage: "text.magnifyingglass").font(.caption.weight(.semibold)).frame(minHeight: 44)
+                        }.accessibilityIdentifier("preview.sources")
+                        Spacer(minLength: 4)
+                        Text("Source only · Not executed").font(.system(size: provenanceFontSize)).accessibilityIdentifier("preview.source-mode")
+                    }
+                }
             }.foregroundStyle(Folio.paper.opacity(0.9))
             controls
             #if DEBUG
@@ -41,7 +93,6 @@ struct StoryboardPlayer: View {
         }.padding(12).background(Folio.olive, in: RoundedRectangle(cornerRadius: 6))
             .onChange(of: active) { _, value in if !value { playback.pause() } }
             .onChange(of: scenePhase) { _, value in if value != .active { playback.pause() } }
-            .onDisappear { playback.stop() }
     }
     private var sceneNavigation: some View {
         ScrollViewReader { proxy in
@@ -62,18 +113,20 @@ struct StoryboardPlayer: View {
     }
     private var controls: some View {
         VStack(spacing: 4) {
-            HStack(spacing: 6) {
-                Button { playback.previous() } label: { Image(systemName: "backward.end.fill").frame(width: 44, height: 44) }
-                    .disabled(playback.index == 0).accessibilityLabel("Previous walkthrough beat").accessibilityIdentifier("preview.previous")
-                Spacer(minLength: 0)
-                Button { playback.toggle() } label: {
-                    Label(playback.buttonTitle, systemImage: playback.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.caption.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 44)
-                        .overlay(Capsule().stroke(Folio.paper.opacity(0.3)))
-                }.disabled(!active || playback.state == .unavailable).accessibilityIdentifier("preview.play")
-                Spacer(minLength: 0)
-                Button { playback.next() } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44) }
-                    .disabled(playback.index == playback.beats.count - 1).accessibilityLabel("Next walkthrough beat").accessibilityIdentifier("preview.next")
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 6) {
+                    previousButton
+                    narrationButton
+                    nextButton
+                }
+            } else {
+                HStack(spacing: 6) {
+                    previousButton
+                    Spacer(minLength: 0)
+                    narrationButton
+                    Spacer(minLength: 0)
+                    nextButton
+                }
             }
             HStack {
                 Button { playback.replay() } label: { Label("Replay beat", systemImage: "arrow.counterclockwise").font(.caption2).frame(minHeight: 44) }
@@ -82,6 +135,22 @@ struct StoryboardPlayer: View {
                 Text("\(playback.index + 1) / \(playback.beats.count)").font(.caption2.monospacedDigit()).accessibilityIdentifier("preview.position")
             }
         }.foregroundStyle(Folio.paper)
+    }
+    private var previousButton: some View {
+        Button { playback.previous() } label: { Image(systemName: "backward.end.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
+            .disabled(playback.index == 0).accessibilityLabel("Previous walkthrough beat").accessibilityIdentifier("preview.previous")
+    }
+    private var narrationButton: some View {
+        Button { playback.toggle() } label: {
+            Label(playback.buttonTitle, systemImage: playback.isPlaying ? "pause.fill" : "play.fill")
+                .font(.caption.weight(.semibold)).padding(.horizontal, 12)
+                .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
+                .overlay(Capsule().stroke(Folio.paper.opacity(0.3)))
+        }.disabled(!active || playback.state == .unavailable).accessibilityIdentifier("preview.play")
+    }
+    private var nextButton: some View {
+        Button { playback.next() } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
+            .disabled(playback.index == playback.beats.count - 1).accessibilityLabel("Next walkthrough beat").accessibilityIdentifier("preview.next")
     }
     #if DEBUG
     private var testControls: some View {

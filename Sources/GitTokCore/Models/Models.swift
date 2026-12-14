@@ -83,7 +83,32 @@ public struct PreviewSection: Codable, Sendable {
         storyboard = try? values.decodeIfPresent(Storyboard.self, forKey: .storyboard)
     }
 }
+/// Deterministic source facts retained alongside the accepted narrative.
+public struct SourceContext: Codable, Sendable {
+    public let scope: String
+    public let commit: String?
+    public let capturedAt: String?
+    public let metadataObservedAt: String?
+    public let sections: [PreviewSection]
+    public var scopeLabel: String {
+        switch scope {
+        case "selected_source": "Context from the repository source inspection."
+        case "story_sources": "Context is limited to the sources inspected for this walkthrough."
+        case "metadata_only": "Only repository metadata is available for this context."
+        default: "The scope of this source context is unknown."
+        }
+    }
+    public var metadataObservedDate: Date? {
+        guard let metadataObservedAt else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: metadataObservedAt) ?? ISO8601DateFormatter().date(from: metadataObservedAt)
+    }
+}
 public struct RepoPreview: Codable, Identifiable, Sendable {
+    public var recording: RuntimeRecording? = nil
+    public var indexRevision: String? = nil
+    public var sourceTrace: SourceTrace? = nil
     public let presentation: String?
     public var isWalkthrough: Bool { presentation == "walkthrough" }
     public let media: PreviewMedia?
@@ -102,6 +127,7 @@ public struct RepoPreview: Codable, Identifiable, Sendable {
     public let license: String?
     public let metrics: [Metric]?
     public let sections: [PreviewSection]?
+    public let sourceContext: SourceContext?
     public let kindEvidenceStatus: EvidenceStatus?
     public let evidenceMode: String?
     public var kindStatus: EvidenceStatus { kindEvidenceStatus ?? .unknown }

@@ -1,0 +1,11 @@
+version: 1
+name: GitTok evidence API
+slug: gittok-evidence-api
+protocol: http
+port: 18080
+interceptRequests: true
+origin: http://localhost:18080
+scenarios:
+  - name: default
+    path: ./default.js
+    default: true

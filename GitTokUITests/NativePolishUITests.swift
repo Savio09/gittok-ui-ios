@@ -11,14 +11,31 @@ import XCTest
         return app
     }
     func testDiscoverHeaderAndFiltersRemainAvailableWhileScrolling() {
-        let app = launch()
-        let search = app.buttons["search.open"]
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
-        let originalY = search.frame.minY
-        app.swipeUp(); app.swipeUp()
-        XCTAssertTrue(search.isHittable)
-        XCTAssertEqual(search.frame.minY, originalY, accuracy: 2)
-        XCTAssertTrue(app.buttons["filter.open"].isHittable)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        for identifier in ["search.open", "filter.open"] {
+            let app = launch()
+            let control = app.buttons[identifier]
+            XCTAssertTrue(control.waitForExistence(timeout: 10))
+            let firstCard = app.buttons["repo.cli/cli"]
+            XCTAssertTrue(firstCard.waitForExistence(timeout: 10))
+            let cardY = firstCard.frame.minY
+            let originalFrame = control.frame
+            app.swipeUp(); app.swipeUp()
+            XCTAssertTrue(!firstCard.exists || firstCard.frame.minY < cardY - 100,
+                          "The feed must actually scroll before checking fixed controls")
+            XCTAssertEqual(control.frame.minY, originalFrame.minY, accuracy: 2)
+            XCTAssertTrue(app.frame.contains(control.frame))
+            // Verify the visible control's actual response; scroll-inset elements
+            // can report an unavailable accessibility hit point after scrolling.
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if identifier == "search.open" {
+                XCTAssertTrue(app.textFields["feed.search"].waitForExistence(timeout: 5))
+            } else {
+                XCTAssertTrue(app.buttons["sheet-filter.All"].waitForExistence(timeout: 5))
+            }
+            app.terminate()
+        }
     }
     func testNativeTabsPreserveRepositoryNavigation() {
         let app = launch()
@@ -36,9 +53,51 @@ import XCTest
 }
 
 @MainActor extension XCUIApplication {
+    func configureWalkthroughFixture(_ mode: String, id: String = UUID().uuidString) {
+        let env = ProcessInfo.processInfo.environment
+        guard let isolation = env["GITTOK_OFFLINE_RUN"] ?? env["TEST_RUNNER_GITTOK_OFFLINE_RUN"] else {
+            XCTFail("Use scripts/test-ios.sh for isolated walkthrough fixtures"); return
+        }
+        launchEnvironment["GITTOK_OFFLINE_RUN"] = isolation
+        launchEnvironment["GITTOK_SESSION_FIXTURE"] = id
+        launchEnvironment["GITTOK_BASE_URL"] = "http://127.0.0.1:18580/gittok/owner/\(id)/\(mode)"
+        launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.uitests.\(id)"
+    }
     func launchForReturningUser() {
         launchEnvironment["GITTOK_ONBOARDING"] = "skip"
         launchEnvironment["GITTOK_AUTH_DISABLED"] = "1"
         launch()
+    }
+}
+
+@MainActor extension XCTestCase {
+    /// Verify the layout we are documenting. The clock and other system pixels can change
+    /// independently of our content, even when every control has stopped moving.
+    func captureSettledLayout(_ name: String, app: XCUIApplication, elements: [XCUIElement],
+                              file: StaticString = #filePath, line: UInt = #line) {
+        var previous: [CGRect] = []
+        var stableSince = ContinuousClock.now
+        var screenshot: XCUIScreenshot?
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let viewport = app.frame
+            let frames = [viewport] + elements.map { $0.frame }
+            guard previous == frames else {
+                previous = frames
+                stableSince = .now
+                return false
+            }
+            guard stableSince.duration(to: .now) >= .milliseconds(400) else { return false }
+            let image = XCUIScreen.main.screenshot()
+            let size = image.image.size
+            guard (size.width > size.height) == (viewport.width > viewport.height) else { return false }
+            screenshot = image
+            return true
+        }, object: app)
+        let result = XCTWaiter.wait(for: [settled], timeout: 8)
+        let picture = XCTAttachment(screenshot: screenshot ?? XCUIScreen.main.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+        XCTAssertEqual(result, .completed, "Layout did not settle for \(name). Frames \(previous)", file: file, line: line)
     }
 }

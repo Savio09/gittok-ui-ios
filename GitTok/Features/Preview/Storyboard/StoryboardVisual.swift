@@ -3,6 +3,8 @@ import GitTokCore
 
 /// Concrete accepted facts occupy the stage; narration and evidence live below it.
 struct StoryboardVisual: View {
+    @ScaledMetric(relativeTo: .caption2) private var labelFontSize: CGFloat = 9
+    @ScaledMetric(relativeTo: .caption2) private var terminalLabelFontSize: CGFloat = 8
     let visual: StoryVisual
     let revealed: Bool
     let progress: Double
@@ -13,7 +15,7 @@ struct StoryboardVisual: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Label(kindLabel, systemImage: symbol).font(.system(size: 9, weight: .semibold)).tracking(1.2)
+                Label(kindLabel, systemImage: symbol).font(.system(size: labelFontSize, weight: .semibold)).tracking(1.2)
                 Spacer()
                 Image(systemName: "quote.opening").accessibilityHidden(true)
             }.foregroundStyle(Folio.secondary)
@@ -65,7 +67,7 @@ struct StoryboardVisual: View {
     }
     private var terminal: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 5) { ForEach(0..<3) { _ in Circle().fill(Folio.paper.opacity(0.4)).frame(width: 5, height: 5) }; Spacer(); Text("SOURCE EXAMPLE").font(.system(size: 8)).tracking(1) }.accessibilityHidden(true)
+            HStack(spacing: 5) { ForEach(0..<3) { _ in Circle().fill(Folio.paper.opacity(0.4)).frame(width: 5, height: 5) }; Spacer(); Text("SOURCE EXAMPLE").font(.system(size: terminalLabelFontSize)).tracking(1).foregroundStyle(Folio.paper.opacity(0.8)) }.accessibilityHidden(true)
             ForEach(Array(visual.lines.enumerated()), id: \.offset) { index, line in
                 HStack(alignment: .top, spacing: 8) {
                     Text(index == 0 ? "$" : "›").foregroundStyle(Folio.accentLight)
@@ -103,7 +105,7 @@ struct StoryboardVisual: View {
             ForEach(Array(visual.lines.enumerated()), id: \.offset) { index, line in
                 if index == 1 { Image(systemName: "arrow.down").foregroundStyle(Folio.accentText).padding(.leading, 15).accessibilityHidden(true) }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(index == 0 ? "INPUT" : "RESULT").font(.system(size: 9, weight: .semibold)).tracking(1).foregroundStyle(Folio.secondary)
+                    Text(index == 0 ? "INPUT" : "RESULT").font(.system(size: labelFontSize, weight: .semibold)).tracking(1).foregroundStyle(Folio.secondary)
                     Text(line).font(.system(.subheadline, design: .monospaced)).fixedSize(horizontal: false, vertical: true)
                 }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     .background(index == focused ? Folio.accentLight : Folio.paper, in: RoundedRectangle(cornerRadius: 4))
