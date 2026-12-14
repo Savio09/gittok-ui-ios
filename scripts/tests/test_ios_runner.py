@@ -2,13 +2,49 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import sys
 import socket
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+sys.path.insert(0, str(ROOT / 'scripts'))
+from native_groups import selectors
+
+
+class SimulatorGroups(unittest.TestCase):
+    def test_parallel_groups_cover_each_original_suite_once(self):
+        sources = [path.read_text() for path in (ROOT / 'GitTokUITests').glob('*.swift')]
+        suites = {'GitTokUITests/' + name for text in sources
+                  for name in re.findall(r'class\s+(\w+)\s*:\s*XCTestCase', text)}
+        self.assertIn('GitTokUITests/WalkthroughCompositionUITests', suites)
+        self.assertIn('GitTokUITests/PreviewProvenanceAccessibilityUITests', suites)
+        workflow = (ROOT / '.github/workflows/ios.yml').read_text()
+        matrices = [json.loads(value) for value in re.findall(r"groups: '(.+)'", workflow)]
+        self.assertEqual(len(matrices), 2)
+        self.assertEqual(selectors('all'), [])
+        with self.assertRaises(ValueError):
+            selectors('missing')
+
+        def selected(group, suite):
+            options = selectors(group)
+            includes = [arg.split(':')[1] for arg in options if arg.startswith('-only-testing:')]
+            return (not includes or suite in includes) and '-skip-testing:' + suite not in options
+
+        for group in matrices[0] + matrices[1]:
+            self.assertTrue(selectors(group))
+            for option in selectors(group):
+                self.assertIn(option.split(':')[1], suites)
+        # Entire core target and new suites must keep running even before assignment.
+        for suite in suites | {'GitTokCoreTests', 'GitTokUITests/FutureUITests'}:
+            for original, groups in zip(('discovery', 'walkthrough'), matrices):
+                self.assertEqual(sum(selected(group, suite) for group in groups),
+                                 int(selected(original, suite)), (original, suite))
 
 
 class NativeRunnerFailures(unittest.TestCase):

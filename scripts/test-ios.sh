@@ -47,6 +47,7 @@ while IFS= read -r key; do
   case "$key" in GITTOK_LIVE_*|TEST_RUNNER_GITTOK_LIVE_*) unset "$key";; esac
 done < <(compgen -e)
 
+python3 "$root/scripts/native_groups.py" "${GITTOK_NATIVE_GROUP:-all}" > "$evidence_dir/selectors.txt"
 phase=fixtures
 python3 "$root/scripts/check-fixtures.py"
 python3 "$root/scripts/generate-simulation.py" --check
@@ -89,17 +90,9 @@ phase=tests
 # Only this single test may rely on a pristine app container; all other suites share their container.
 fresh_store=0
 if [[ $# == 1 && "$1" == '-only-testing:GitTokUITests/WalkthroughCompositionUITests/testEstablishedAbsenceShowsSourceAndRetryNeverInitializes' ]]; then fresh_store=1; fi
-case "${GITTOK_NATIVE_GROUP:-all}" in
-  all) ;;
-  walkthrough|discovery)
-    selection=skip
-    if [[ "$GITTOK_NATIVE_GROUP" == walkthrough ]]; then selection=only; fi
-    for suite in WalkthroughCheckUITests WalkthroughCompositionUITests WalkthroughCreateUITests WalkthroughResumeUITests; do
-      set -- "$@" "-$selection-testing:GitTokUITests/$suite"
-    done
-    ;;
-  *) echo 'Unknown GITTOK_NATIVE_GROUP' >&2; exit 2 ;;
-esac
+while IFS= read -r selector; do
+  set -- "$@" "$selector"
+done < "$evidence_dir/selectors.txt"
 xcodebuild -version > "$evidence_dir/toolchain.txt"
 swift --version >> "$evidence_dir/toolchain.txt" 2>&1
 node --version >> "$evidence_dir/toolchain.txt"
