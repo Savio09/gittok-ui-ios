@@ -7,8 +7,7 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
     nonisolated(unsafe) static var handlers: [String: Handler] = [:]
     nonisolated(unsafe) static var proofs: [String: Proof] = [:]
-    static func register(proof: Proof = .automatic, _ handler: @escaping Handler) -> URL {
-        let host = "\(UUID().uuidString.lowercased()).test"
+    static func register(host: String = "\(UUID().uuidString.lowercased()).test", proof: Proof = .automatic, _ handler: @escaping Handler) -> URL {
         lock.withLock { handlers[host] = handler; proofs[host] = proof }
         return URL(string: "https://\(host)")!
     }
@@ -141,11 +140,31 @@ final class NetworkingTests: XCTestCase {
         await store.load(try RepoAddress("o/r"))
         XCTAssertNotNil(store.preview); XCTAssertNil(store.walkthroughMessage); XCTAssertFalse(store.preparationPaused)
     }
+    func testStagingCanWakeUpDuringOnePublicRead() async throws {
+        let requests = CoordinatorBox(0)
+        let base = StubProtocol.register(host: "gittok-api-staging.onrender.com") { request in
+            requests.change { $0 += 1 }
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertEqual(request.timeoutInterval, 55)
+            return (200, Data(#"{"items":[]}"#.utf8))
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubProtocol.self]
+        let deployment = try XCTUnwrap(APIClient.stagingBrowsingConfiguration(for: base))
+        XCTAssertEqual(deployment.timeoutIntervalForResource, 60)
+        XCTAssertNil(APIClient.stagingBrowsingConfiguration(for: base.appendingPathComponent("other")))
+        let api = APIClient(baseURL: base, session: URLSession(configuration: config))
+        _ = try await api.search(query: "colorama", cursor: nil)
+        XCTAssertEqual(requests.read(), 1)
+    }
+
     func testRepositorySearchEncodesQueryAndCursorAsSeparateParameters() async throws {
         let api = client { request in
             let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
             let values = Dictionary(uniqueKeysWithValues: components.queryItems!.map { ($0.name, $0.value!) })
             XCTAssertEqual(request.url?.path, "/v1/repos/search")
+            XCTAssertEqual(request.timeoutInterval, 20)
             XCTAssertEqual(values, ["q": "C++ & language:Swift", "cursor": "a+/b=&?"])
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
             return (200, Data(#"{"items":[],"next_cursor":"next"}"#.utf8))

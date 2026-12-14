@@ -41,7 +41,7 @@ struct DetailView: View {
                         Button("Try again") { Task { await store.load(address) } }.buttonStyle(FolioButtonStyle())
                             .disabled(store.isLoading).accessibilityIdentifier("detail.retry")
                     } else if store.isLoading {
-                        ProgressView("Reading repository evidence…").frame(maxWidth: .infinity, minHeight: 260).accessibilityIdentifier("detail.loading")
+                        BrowsingProgress(label: "Opening \(address.name)…").frame(maxWidth: .infinity, minHeight: 260).accessibilityIdentifier("detail.loading")
                     } else if let error = store.error {
                         StateMessage(title: "Preview unavailable", message: error, symbol: "doc.text.magnifyingglass")
                         Button("Try again") { Task { await store.load(address) } }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("detail.retry")

@@ -32,7 +32,7 @@ struct FolioSearchSheet: View {
                     HStack { Text("Open a repository by name"); Spacer(); Image(systemName: "arrow.up.right") }
                 }.buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("lookup.open")
                 if store.isLoading {
-                    ProgressView("Searching GitHub…").frame(maxWidth: .infinity).padding(.vertical, 18).accessibilityIdentifier("search.loading")
+                    BrowsingProgress(label: "Searching GitHub…").id(store.requestID).frame(maxWidth: .infinity).padding(.vertical, 18).accessibilityIdentifier("search.loading")
                 }
                 ForEach(store.items, id: \.slug) { repo in
                     Button { onOpen(repo); dismiss() } label: {

@@ -37,6 +37,8 @@ protocol ProtectedWalkthroughAPI: Sendable {
 public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     public let baseURL: URL
     private let session: URLSession
+    private let browsingSession: URLSession
+    private let browsingTimeout: TimeInterval
     private let authentication: APIAuthentication?
     private var recordingAuthentication: APIAuthentication?
     private var beforeProtectedDispatch: (@Sendable () async throws -> Void)?
@@ -49,12 +51,29 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     public init(baseURL: URL, session: URLSession? = nil, authentication: APIAuthentication? = nil) {
         self.authentication = authentication
         self.baseURL = baseURL
-        if let session { self.session = session } else {
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.timeoutIntervalForRequest = 20
-            configuration.timeoutIntervalForResource = 30
-            self.session = URLSession(configuration: configuration)
+        self.session = session ?? URLSession(configuration: Self.configuration())
+        // Free staging can sleep between visits. Let one anonymous GET wait for startup
+        // without extending recording, indexing or authenticated walkthrough requests.
+        if let staging = Self.stagingBrowsingConfiguration(for: baseURL) {
+            browsingTimeout = staging.timeoutIntervalForRequest
+            browsingSession = session ?? URLSession(configuration: staging)
+        } else {
+            browsingTimeout = 20
+            browsingSession = self.session
         }
+    }
+    private static func configuration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 30
+        return configuration
+    }
+    static func stagingBrowsingConfiguration(for baseURL: URL) -> URLSessionConfiguration? {
+        guard baseURL.absoluteString == "https://gittok-api-staging.onrender.com" else { return nil }
+        let configuration = configuration()
+        configuration.timeoutIntervalForRequest = 55
+        configuration.timeoutIntervalForResource = 60
+        return configuration
     }
     init(protectedEndpoint: WalkthroughEndpoint, session: URLSession? = nil, authentication: APIAuthentication,
          beforeProtectedDispatch: @escaping @Sendable () async throws -> Void,
@@ -249,10 +268,10 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     private struct ErrorBody: Decodable { let error: String }
     private func get<T: Decodable & Sendable>(_ url: URL) async throws -> T {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 20
+        request.timeoutInterval = browsingTimeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let data: Data, response: URLResponse
-        do { (data, response) = try await BoundedResponse.load(session: session, request: request) }
+        do { (data, response) = try await BoundedResponse.load(session: browsingSession, request: request) }
         catch { throw transportError(error) }
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }

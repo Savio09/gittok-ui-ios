@@ -23,7 +23,7 @@ struct FolioDiscoverView: View {
                         .font(.caption).foregroundStyle(Folio.secondary)
                         .padding(.vertical, 10).accessibilityIdentifier("feed.selection")
                     if store.isLoading && store.items.isEmpty {
-                        ProgressView("Opening the collection…").padding(.vertical, 44).frame(maxWidth: .infinity).accessibilityIdentifier("feed.loading")
+                        BrowsingProgress(label: "Opening the collection…").padding(.vertical, 44).frame(maxWidth: .infinity).accessibilityIdentifier("feed.loading")
                     }
                     if let error = store.error {
                         VStack(alignment: .leading, spacing: 16) {
