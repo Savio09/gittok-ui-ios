@@ -13,15 +13,12 @@ struct FolioProfileView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                VStack(spacing: 12) {
-                    Image(systemName: "person").font(.system(size: 30, weight: .light)).foregroundStyle(Folio.accentText).frame(width: 76, height: 76).background(Folio.accentLight, in: RoundedRectangle(cornerRadius: 24))
-                    Text("Your developer profile").font(Folio.serif(26)).accessibilityAddTraits(.isHeader)
-                    Text("Make discovery feel a little more like you.").font(.caption).foregroundStyle(Folio.secondary)
-                }.padding(.top, 25).padding(.bottom, 36)
-                AccountSummary().padding(.horizontal, 24).padding(.bottom, 24)
+                Text("Your profile").font(Folio.serif(32)).accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(24)
+                AccountSummary().padding(.horizontal, 24)
                 VStack(alignment: .leading, spacing: 16) {
-                    Button("Edit my discovery profile", action: onEdit).buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("profile.edit")
-                    Text("Orders the projects loaded here using reported language, reported or inferred type, and selected description phrases. Missing information stays unknown.").font(.caption).foregroundStyle(Folio.secondary)
+                    Button("Edit interests", action: onEdit).buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("profile.edit")
+                        .padding(.top, 16)
                     profileGroup("Languages I know", values: preferences.profile.knownTechnologies, domains: false, identifier: "known")
                     profileGroup("Languages I want to explore", values: preferences.profile.learningTechnologies, domains: false, identifier: "learning")
                     profileGroup("Other saved interests", values: preferences.profile.domains, domains: true, identifier: "domains")
@@ -30,7 +27,7 @@ struct FolioProfileView: View {
                         if let goal = preferences.profile.goal {
                             Text(goal.title).font(.footnote)
                             Text(ProfileChoicePolicy.goalExplanation(goal)).font(.caption).foregroundStyle(Folio.secondary)
-                        } else { Text("Known and learning languages have equal ordering influence.").font(.caption).foregroundStyle(Folio.secondary) }
+                        } else { Text("All your languages have equal priority.").font(.caption).foregroundStyle(Folio.secondary) }
                     }.accessibilityIdentifier("profile.goal")
                     Button(action: onForYou) { HStack { Text("See my For you feed"); Spacer(); Image(systemName: "arrow.right") } }.buttonStyle(FolioButtonStyle()).padding(.top, 10).accessibilityIdentifier("profile.for-you")
                     HStack {

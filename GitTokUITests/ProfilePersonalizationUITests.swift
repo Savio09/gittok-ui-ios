@@ -180,10 +180,12 @@ import XCTest
     }
     func testHistoricalGoalDraftRestoresAndInvalidFixtureIsolationDoesNotSeed() {
         let invalid = historicalApplication("deferred", validIsolation: false); invalid.launch()
-        XCTAssertTrue(invalid.buttons["onboarding.continue"].waitForExistence(timeout: 10)); XCTAssertTrue(invalid.staticTexts["Find the projects\nworth your time."].exists); invalid.terminate()
+        XCTAssertTrue(invalid.buttons["onboarding.continue"].waitForExistence(timeout: 10))
+        XCTAssertTrue(invalid.staticTexts["Learn from real code."].exists)
+        invalid.terminate()
         let app = historicalApplication("draft"); app.launch()
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 10)); edit(app)
-        XCTAssertTrue(app.staticTexts["What brings you here?"].exists)
+        XCTAssertTrue(app.staticTexts["What should come first?"].exists)
         XCTAssertTrue(app.buttons["onboarding.goal.developSkills"].exists); capture("restored-goal-draft", app: app)
         continueFlow(app)
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 5))

@@ -1,6 +1,52 @@
 import XCTest
 
 @MainActor final class SourceTraceUITests: XCTestCase {
+    func testFirstRunExampleReopensFromSavedOnStaging() throws {
+        guard ProcessInfo.processInfo.environment["GITTOK_VERIFY_STAGING"] == "1" else {
+            throw XCTSkip("Set GITTOK_VERIFY_STAGING=1 to verify the hosted example.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.example." + UUID().uuidString
+        app.launch()
+        let example = app.buttons["onboarding.example"]
+        XCTAssertTrue(example.waitForExistence(timeout: 15))
+        attachScreen(app, name: "Welcome")
+        example.tap()
+        let trace = app.buttons["trace.open"]
+        XCTAssertTrue(trace.waitForExistence(timeout: 90))
+        attachScreen(app, name: "Colorama")
+        let bookmark = app.buttons["save.tartley/colorama"]
+        XCTAssertEqual(bookmark.value as? String, "Not saved")
+        bookmark.tap()
+        XCTAssertEqual(bookmark.value as? String, "Saved")
+        trace.tap()
+        let path = app.staticTexts["trace.path"]
+        for (index, file) in ["demos/demo06.py", "colorama/initialise.py", "colorama/ansitowin32.py"].enumerated() {
+            if index > 0 { app.buttons["trace.next"].tap() }
+            XCTAssertTrue(path.waitForExistence(timeout: 8))
+            XCTAssertEqual(path.label, file)
+            assertSourceCitation(in: app)
+            attachScreen(app, name: "Code step \(index + 1)")
+        }
+        XCTAssertFalse(app.buttons["trace.next"].exists)
+        app.buttons["trace.previous"].tap()
+        XCTAssertEqual(path.label, "colorama/initialise.py")
+        app.terminate()
+        app.launch()
+        let saved = app.tabBars.buttons["Saved"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 15))
+        saved.tap()
+        let row = app.buttons["saved.tartley/colorama"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        attachScreen(app, name: "Saved")
+        row.tap()
+        XCTAssertTrue(trace.waitForExistence(timeout: 90))
+        trace.tap()
+        XCTAssertTrue(path.waitForExistence(timeout: 8))
+        XCTAssertEqual(path.label, "demos/demo06.py")
+    }
+
     func testOpenRepositoryAndFollowIndexedCalls() throws {
         guard let base = ProcessInfo.processInfo.environment["GITTOK_LIVE_TRACE_BASE_URL"] else {
             throw XCTSkip("Requires the backend serving the verified Azure index.")

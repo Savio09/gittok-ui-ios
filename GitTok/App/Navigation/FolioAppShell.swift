@@ -119,7 +119,13 @@ struct FolioAppShell: View {
             OnboardingFlow(preferences: onboardingPreferences, reportedLanguages: languages, onFinish: {
                 guard preferences === onboardingPreferences else { return }
                 showOnboarding = false; personalized = !onboardingPreferences.interests.isEmpty
-            }, onSignIn: { account.isPresented = true })
+            }, onSignIn: { account.isPresented = true }, onOpenExample: { address in
+                guard preferences === onboardingPreferences else { return }
+                // Reading the example never initiates a new capture.
+                let route = RepositoryRoute(intent: walkthrough.restoreProject(address))
+                navigation.paths[.discover, default: []].append(route)
+                navigation.tab = .discover
+            })
         }
         .sheet(item: $profileEditor) { editor in
             OnboardingFlow(preferences: editor.preferences, reportedLanguages: languages, editing: true,

@@ -7,11 +7,13 @@ struct OnboardingFlow: View {
     let reportedLanguages: [String]
     let onFinish: () -> Void
     let onSignIn: () -> Void
+    let onOpenExample: ((RepoAddress) -> Void)?
     @State private var draft: OnboardingDraft
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(AccountSession.self) private var account
-    init(preferences: DiscoveryPreferences, reportedLanguages: [String] = [], editing: Bool = false, onFinish: @escaping () -> Void, onSignIn: @escaping () -> Void) {
+    init(preferences: DiscoveryPreferences, reportedLanguages: [String] = [], editing: Bool = false, onFinish: @escaping () -> Void, onSignIn: @escaping () -> Void, onOpenExample: ((RepoAddress) -> Void)? = nil) {
+        self.onOpenExample = onOpenExample
         self.preferences = preferences; self.reportedLanguages = reportedLanguages; self.editing = editing; self.onFinish = onFinish; self.onSignIn = onSignIn
         _draft = State(initialValue: preferences.onboardingDraft ?? OnboardingDraft(profile: preferences.profile))
     }
@@ -22,13 +24,13 @@ struct OnboardingFlow: View {
                     BrandWordmark(size: 31).padding(.top, 16)
                     if draft.step == .welcome { welcome }
                     else {
-                        Text("\(draft.step.rawValue) OF 4 · YOUR DISCOVERY PROFILE").font(.caption2.weight(.medium)).tracking(1.5).foregroundStyle(Folio.accentText)
+                        Text("Interests · \(draft.step.rawValue) of 4").font(.subheadline.weight(.medium)).foregroundStyle(Folio.accentText)
                         Text(title).font(Folio.serif(36, relativeTo: .largeTitle)).accessibilityAddTraits(.isHeader)
                         Text(subtitle).font(.body).foregroundStyle(Folio.secondary)
                         if draft.step == .goals { goals }
                         else { choices }
                     }
-                    if dynamicTypeSize.isAccessibilitySize { editabilityNote }
+                    if dynamicTypeSize.isAccessibilitySize && draft.step != .welcome { editabilityNote }
                 }.padding(.horizontal, 24).padding(.bottom, 28).frame(maxWidth: 600).frame(maxWidth: .infinity)
             }.scrollDismissesKeyboard(.interactively)
                 .background(Folio.paper)
@@ -53,41 +55,61 @@ struct OnboardingFlow: View {
     }
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text("OPEN SOURCE.\nPERSONAL CURIOSITY.").font(.caption2.weight(.semibold)).tracking(2).foregroundStyle(Folio.accentText)
-            Text("Find the projects\nworth your time.").font(Folio.serif(44, relativeTo: .largeTitle)).tracking(-1.2).accessibilityAddTraits(.isHeader)
-            Text("Get the idea. Follow the evidence. Choose where you want to go deeper.").font(.title3).foregroundStyle(Folio.secondary)
-            VStack(alignment: .leading, spacing: 20) {
-                welcomeRow("sparkle.magnifyingglass", "Discover with direction", "Tell us what you know and what you want to learn.")
-                welcomeRow("play.rectangle", "Understand before you clone", "Short visual walkthroughs make unfamiliar projects easier to explore.")
-                welcomeRow("text.magnifyingglass", "Stay close to the source", "Check the evidence behind an explanation, then continue on GitHub.")
-            }.padding(20).background(Folio.surface, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Folio.rule))
-            if !account.signedIn {
-                Button("Already have an account? Sign in", action: onSignIn).font(.footnote.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("onboarding.sign-in")
+            Text(editing ? "Your interests" : "Learn from real code.")
+                .font(Folio.serif(44, relativeTo: .largeTitle)).tracking(-1.2)
+                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("onboarding.welcome")
+            Text(editing ? "Choose the languages and projects you want to see first." : "Explore a GitHub project and follow a function from one file to the next.")
+                .font(.body).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
+            if let onOpenExample, let example = try? RepoAddress("tartley/colorama") {
+                Button {
+                    finish(skipped: true)
+                    onOpenExample(example)
+                } label: {
+                    VStack(alignment: .leading, spacing: 18) {
+                        Label(example.slug, systemImage: "book.pages")
+                            .font(.subheadline.monospaced()).foregroundStyle(Folio.accentLight)
+                        Text("How does Colorama set up a Windows terminal?")
+                            .font(Folio.serif(26)).fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("main()")
+                            Label("just_fix_windows_console()", systemImage: "arrow.turn.down.right")
+                                .foregroundStyle(Folio.tint(for: "backend"))
+                        }.font(.footnote.monospaced()).fixedSize(horizontal: false, vertical: true)
+                        Divider().overlay(Folio.paper.opacity(0.35))
+                        HStack {
+                            Text("Open Python example")
+                            Spacer()
+                            Image(systemName: "arrow.right")
+                        }.font(.subheadline.weight(.semibold))
+                    }
+                    .multilineTextAlignment(.leading).foregroundStyle(Folio.paper)
+                    .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Folio.olive, in: RoundedRectangle(cornerRadius: 16))
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("onboarding.example")
             }
-        }.accessibilityIdentifier("onboarding.welcome")
-    }
-    private func welcomeRow(_ icon: String, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon).font(.title3).foregroundStyle(Folio.accentText).frame(width: 26)
-            VStack(alignment: .leading, spacing: 5) { Text(title).font(.subheadline.weight(.semibold)); Text(detail).font(.footnote).foregroundStyle(Folio.secondary) }
+            if !account.signedIn && account.clerk != nil {
+                Button("Sign in", action: onSignIn).font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("onboarding.sign-in")
+            }
         }
     }
     private var title: String {
         switch draft.step {
         case .welcome: "Welcome"
-        case .skills: "Start with what you know."
-        case .learning: "Make room for something new."
-        case .domains: "What catches your curiosity?"
-        case .goals: "What brings you here?"
+        case .skills: "Which languages do you use?"
+        case .learning: "What do you want to learn?"
+        case .domains: "Which projects interest you?"
+        case .goals: "What should come first?"
         }
     }
     private var subtitle: String {
         switch draft.step {
         case .welcome: ""
-        case .skills: "Which languages do you use?"
-        case .learning: "Which languages would you like to explore?"
-        case .domains: "Choose project types or phrases you’d like to see in descriptions."
-        case .goals: "Choose whether familiar languages or languages you want to learn come first."
+        case .skills: "Pick as many as you like."
+        case .learning: "Choose languages you’d like to try."
+        case .domains: "Select project types or words to look for in descriptions."
+        case .goals: "Set the order of projects in For you."
         }
     }
     private var selection: [String] {
@@ -160,11 +182,11 @@ struct OnboardingFlow: View {
             Button {
                 if draft.step == .goals { finish() }
                 else { draft.step = OnboardingStep(rawValue: draft.step.rawValue + 1) ?? .goals }
-            } label: { HStack { Text(draft.step == .welcome ? "Make it yours" : draft.step == .goals ? editing ? "Save profile" : "Explore projects" : "Continue"); Spacer(); Image(systemName: "arrow.right") } }
+            } label: { HStack { Text(draft.step == .welcome ? "Choose interests" : draft.step == .goals ? editing ? "Save profile" : "Explore projects" : "Continue"); Spacer(); Image(systemName: "arrow.right") } }
                 .buttonStyle(FolioButtonStyle()).accessibilityIdentifier("onboarding.continue")
-            if !dynamicTypeSize.isAccessibilitySize { editabilityNote }
+            if !dynamicTypeSize.isAccessibilitySize && draft.step != .welcome { editabilityNote }
         }.padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12).background(Folio.paper)
     }
-    private var editabilityNote: some View { Text("Your choices stay editable in You.").font(.caption).foregroundStyle(Folio.secondary) }
+    private var editabilityNote: some View { Text("Change these later in the You tab.").font(.caption).foregroundStyle(Folio.secondary) }
     private func finish(skipped: Bool = false) { preferences.completeOnboarding(draft.profile, skipped: skipped); onFinish() }
 }

@@ -41,7 +41,7 @@ import XCTest
         app.buttons["onboarding.choice.Rust"].tap()
         app.buttons["onboarding.continue"].tap()
         app.terminate(); app.launch()
-        XCTAssertTrue(app.staticTexts["Make room for something new."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["What do you want to learn?"].waitForExistence(timeout: 10))
         app.buttons["onboarding.back"].tap()
         XCTAssertEqual(app.buttons["onboarding.choice.Rust"].value as? String, "Selected")
         app.buttons["onboarding.skip"].tap()
@@ -51,11 +51,8 @@ import XCTest
         let app = app(); app.launch()
         XCTAssertTrue(app.buttons["onboarding.skip"].waitForExistence(timeout: 10)); app.buttons["onboarding.skip"].tap()
         app.tabBars.buttons["You"].tap()
-        let signIn = app.buttons["account.sign-in"]
-        for _ in 0..<5 { if signIn.isHittable { break }; app.swipeUp() }
-        XCTAssertTrue(signIn.isHittable); signIn.tap()
-        XCTAssertTrue(app.staticTexts["Sign-in is unavailable"].waitForExistence(timeout: 5))
-        app.buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts["account.guest"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["account.sign-in"].exists)
         app.tabBars.buttons["Discover"].tap()
         XCTAssertTrue(app.buttons["repo.cli/cli"].waitForExistence(timeout: 10))
     }
@@ -66,7 +63,7 @@ import XCTest
         let next = app.buttons["onboarding.continue"]
         XCTAssertTrue(next.waitForExistence(timeout: 10)); XCTAssertTrue(next.isHittable)
         next.tap()
-        let heading = app.staticTexts["Start with what you know."]
+        let heading = app.staticTexts["Which languages do you use?"]
         XCTAssertGreaterThan(heading.frame.height, 120, "The test must actually render an accessibility text size.")
         let swift = app.buttons["onboarding.choice.Swift"]
         for _ in 0..<10 {
@@ -98,13 +95,13 @@ import XCTest
         app.launch()
         let next = app.buttons["onboarding.continue"]
         XCTAssertTrue(next.waitForExistence(timeout: 10)); next.tap()
-        let skills = app.staticTexts["Start with what you know."]
+        let skills = app.staticTexts["Which languages do you use?"]
         XCTAssertTrue(skills.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(skills.frame.height, 120, "Render actual accessibility text before testing completion.")
         next.tap()
-        XCTAssertTrue(app.staticTexts["Make room for something new."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["What do you want to learn?"].waitForExistence(timeout: 5))
         next.tap()
-        XCTAssertTrue(app.staticTexts["What catches your curiosity?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Which projects interest you?"].waitForExistence(timeout: 5))
         if landscape { XCUIDevice.shared.orientation = .landscapeLeft }
         let oriented = expectation(for: NSPredicate { _, _ in
             (app.frame.width > app.frame.height) == landscape
@@ -116,7 +113,7 @@ import XCTest
         XCTAssertEqual(domain.value as? String, "Selected")
         captureCompletion("domains-AX5-" + orientation, app: app, choice: domain)
         next.tap()
-        XCTAssertTrue(app.staticTexts["What brings you here?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["What should come first?"].waitForExistence(timeout: 5))
         let goal = app.buttons["onboarding.goal.learnCodebase"]
         tapChoice(goal, in: app)
         XCTAssertEqual(goal.value as? String, "Selected")
