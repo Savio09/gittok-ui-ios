@@ -34,6 +34,39 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 final class NetworkingTests: XCTestCase {
+    func testTraceHighlightsAndTestCitationsUseOneRevision() throws {
+        let sha = String(repeating: "a", count: 40)
+        let json = #"""
+        {
+          "repo_id": 42, "slug": "o/r", "commit": "\#(sha)", "title": "Write", "tracked": 2,
+          "indexed": 2, "partial": false, "unresolved_or_external": 1,
+          "blocks": [
+            {"path":"lib.py","title":"Print","symbol":"write","explanation":"Write text",
+             "start":7,"end":8,"code":"    def write():\n        send()","focus_start":8,"focus_end":8,
+             "contribution":"Compare outputs.","test":{"path":"tests/t.py","symbol":"test_write","start":2,"end":5}},
+            {"path":"out.py","title":"Send","symbol":"send","explanation":"Send text",
+             "start":1,"end":1,"code":"def send(): pass"}
+          ]
+        }
+        """#
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let trace = try decoder.decode(SourceTrace.self, from: Data(json.utf8))
+        let block = trace.blocks[0]
+        XCTAssertEqual(block.displayLines, ["def write():", "    send()"])
+        XCTAssertEqual(block.highlightedLines, 8...8)
+        XCTAssertEqual(block.contribution, "Compare outputs.")
+        XCTAssertEqual(trace.testCitation(block)?.absoluteString, "https://github.com/o/r/blob/\(sha)/tests/t.py#L2-L5")
+        XCTAssertEqual(trace.citation(block)?.fragment, "L7-L8")
+        XCTAssertNil(trace.blocks[1].highlightedLines)
+        XCTAssertNil(trace.testCitation(trace.blocks[1]))
+        let invalid = json.replacingOccurrences(of: "tests/t.py", with: "../t.py")
+            .replacingOccurrences(of: #""focus_end":8"#, with: #""focus_end":9"#)
+        let bad = try decoder.decode(SourceTrace.self, from: Data(invalid.utf8))
+        XCTAssertNil(bad.testCitation(bad.blocks[0]))
+        XCTAssertNil(bad.blocks[0].highlightedLines)
+    }
+
     func testRecordingRecognizesOnlySupportedInteractions() {
         func recording(_ scenario: String) -> RuntimeRecording {
             RuntimeRecording(id: String(repeating: "1", count: 64), repoId: 199115298,
