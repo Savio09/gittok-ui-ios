@@ -75,8 +75,8 @@ import XCTest
     private func firstRepository(_ app: XCUIApplication) -> String {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "repo.profile/")).firstMatch.identifier
     }
-    private func capture(_ name: String, app: XCUIApplication, focus: XCUIElement? = nil, relativeTop: CGFloat = 0.4) {
-        if let focus {
+    private func capture(_ name: String, app: XCUIApplication, focus: XCUIElement, relativeTop: CGFloat? = nil) {
+        if let relativeTop {
             for _ in 0..<6 {
                 let offset = app.frame.height * relativeTop - focus.frame.minY
                 if abs(offset) < 35 { break }
@@ -84,18 +84,7 @@ import XCTest
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: max(-180, min(180, offset)))))
             }
         }
-        var previous: Data?
-        var unchangedSince = Date()
-        var stableScreenshot: XCUIScreenshot?
-        let settled = expectation(for: NSPredicate { _, _ in
-            let screenshot = XCUIScreen.main.screenshot(), bytes = screenshot.pngRepresentation
-            guard (screenshot.image.size.width > screenshot.image.size.height) == (app.frame.width > app.frame.height) else { return false }
-            if previous != bytes { previous = bytes; unchangedSince = Date(); return false }
-            guard Date().timeIntervalSince(unchangedSince) >= 0.4 else { return false }
-            stableScreenshot = screenshot; return true
-        }, evaluatedWith: app)
-        wait(for: [settled], timeout: 8)
-        let attachment = XCTAttachment(screenshot: stableScreenshot ?? XCUIScreen.main.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        captureSettledLayout(name, app: app, elements: [focus])
     }
     private func metrics() async throws -> [String: Int] {
         let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:18580/gittok/profile-policy/fixture/metrics")!)
@@ -134,7 +123,7 @@ import XCTest
         let detail = app.staticTexts["detail.profile-matches"]; reach(detail, in: app)
         XCTAssertTrue(detail.label.contains("Rust")); XCTAssertFalse(detail.label.contains("familiar-language goal"))
         let summary = app.staticTexts["detail.repository-summary"]; reach(summary, in: app)
-        XCTAssertTrue(summary.label.contains("generic repository summary")); capture("current-preview-separate-summary", app: app)
+        XCTAssertTrue(summary.label.contains("generic repository summary")); capture("current-preview-separate-summary", app: app, focus: summary)
         app.buttons["BackButton"].tap()
         reach(app.staticTexts["feed.reasons.profile/project-0"], in: app)
         XCTAssertTrue(app.staticTexts["feed.reasons.profile/project-0"].label.contains("Go"))
@@ -151,7 +140,7 @@ import XCTest
         XCTAssertEqual(firstRepository(app), "repo.profile/project-0")
         XCTAssertFalse(app.staticTexts["feed.reasons.profile/project-0"].exists)
         app.tabBars.buttons["Saved"].tap()
-        XCTAssertTrue(app.buttons["saved.profile/project-1"].waitForExistence(timeout: 5)); capture("reset-retains-saved", app: app)
+        XCTAssertTrue(app.buttons["saved.profile/project-1"].waitForExistence(timeout: 5)); capture("reset-retains-saved", app: app, focus: app.buttons["saved.profile/project-1"])
     }
     private func historicalApplication(_ fixture: String, validIsolation: Bool = true) -> XCUIApplication {
         let id = UUID().uuidString, app = application(suite: id)
@@ -169,7 +158,7 @@ import XCTest
         XCTAssertEqual(app.buttons["onboarding.choice.Go"].value as? String, "Selected")
         choose("SwiftUI", in: app); continueFlow(app); continueFlow(app)
         let remove = app.buttons["onboarding.goal.remove"]; reach(remove, in: app)
-        XCTAssertTrue(remove.exists); capture("inactive-historical-goal", app: app); remove.tap(); continueFlow(app)
+        XCTAssertTrue(remove.exists); capture("inactive-historical-goal", app: app, focus: remove); remove.tap(); continueFlow(app)
         app.terminate(); app.launch(); edit(app); continueFlow(app)
         XCTAssertEqual(app.buttons["onboarding.choice.Go"].value as? String, "Selected")
         reach(app.buttons["onboarding.choice.Zig"], in: app); XCTAssertFalse(app.buttons["onboarding.choice.React"].exists)
@@ -186,7 +175,7 @@ import XCTest
         let app = historicalApplication("draft"); app.launch()
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 10)); edit(app)
         XCTAssertTrue(app.staticTexts["What should come first?"].exists)
-        XCTAssertTrue(app.buttons["onboarding.goal.developSkills"].exists); capture("restored-goal-draft", app: app)
+        XCTAssertTrue(app.buttons["onboarding.goal.developSkills"].exists); capture("restored-goal-draft", app: app, focus: app.buttons["onboarding.goal.developSkills"])
         continueFlow(app)
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 5))
     }
@@ -197,7 +186,7 @@ import XCTest
         app.launch(); configureProfile(app)
         let reason = app.staticTexts["feed.reasons.profile/project-1"]; reach(reason, in: app)
         XCTAssertTrue(reason.isHittable); XCTAssertTrue(reason.label.contains("learning-language goal"))
-        capture("largest-text-ranked-reasons", app: app, focus: reason)
+        capture("largest-text-ranked-reasons", app: app, focus: reason, relativeTop: 0.4)
         edit(app); continueFlow(app)
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -214,7 +203,7 @@ import XCTest
         after.name = "landscape-editor-after-position"; after.lifetime = .keepAlways; add(after)
         XCTAssertTrue(app.buttons["onboarding.cancel"].isHittable)
         XCTAssertTrue(app.buttons["onboarding.continue"].isHittable)
-        capture("largest-text-editor-landscape", app: app, focus: swift)
+        capture("largest-text-editor-landscape", app: app, focus: swift, relativeTop: 0.4)
     }
     func testLargestTextLandscapeProfileTabAfterLayoutSettles() {
         let app = application()
@@ -228,11 +217,11 @@ import XCTest
         XCTAssertTrue(profileTab.isHittable)
         let frames = XCTAttachment(string: "app=\(app.frame)\nprofileTab=\(profileTab.frame)")
         frames.name = "settled-landscape-tab-frames"; frames.lifetime = .keepAlways; add(frames)
-        capture("settled-landscape-before-profile", app: app)
+        capture("settled-landscape-before-profile", app: app, focus: profileTab)
         profileTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let selected = expectation(for: NSPredicate { _, _ in profileTab.isSelected }, evaluatedWith: profileTab)
         wait(for: [selected], timeout: 5)
-        capture("settled-landscape-after-profile", app: app)
+        capture("settled-landscape-after-profile", app: app, focus: profileTab)
         let edit = app.buttons["profile.edit"]; reach(edit, in: app)
         XCTAssertTrue(edit.isHittable)
     }
@@ -257,7 +246,7 @@ import XCTest
         } else { XCTAssertGreaterThan(typeScript.frame.minX, swift.frame.minX) }
         let inactive = app.buttons["onboarding.choice.React"]; reach(inactive, in: app)
         XCTAssertTrue(inactive.isHittable); XCTAssertTrue(inactive.label.contains("not used for ordering"))
-        capture("inactive-language-editor-" + size, app: app)
+        capture("inactive-language-editor-" + size, app: app, focus: inactive)
         app.terminate()
     }
     func testGroupedProfileAndInactiveEditorAtNormalTextSize() { checkGroupedProfileAndInactiveEditor(large: false) }
@@ -282,7 +271,7 @@ import XCTest
         for _ in 0..<12 { if appended.isHittable { break }; app.swipeDown() }
         XCTAssertTrue(appended.isHittable)
         XCTAssertTrue(appended.label.contains("Rust")); XCTAssertTrue(appended.label.contains("learning-language goal"))
-        capture("appended-project-own-reason", app: app)
+        capture("appended-project-own-reason", app: app, focus: appended)
         let afterAppend = try await metrics()
         XCTAssertEqual(afterAppend["feeds"], before["feeds"].map { $0 + 1 })
         XCTAssertEqual(afterAppend["previews"], before["previews"])

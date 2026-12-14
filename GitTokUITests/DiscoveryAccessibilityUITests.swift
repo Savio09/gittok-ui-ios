@@ -43,19 +43,7 @@ import XCTest
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
     private func capture(_ name: String, app: XCUIApplication, elements: [XCUIElement]) {
-        var previous: Data?
-        var unchangedSince = Date()
-        var stable: XCUIScreenshot?
-        let settled = expectation(for: NSPredicate { _, _ in
-            let screenshot = XCUIScreen.main.screenshot(), bytes = screenshot.pngRepresentation
-            guard (screenshot.image.size.width > screenshot.image.size.height) == (app.frame.width > app.frame.height) else { return false }
-            if previous != bytes { previous = bytes; unchangedSince = Date(); return false }
-            guard Date().timeIntervalSince(unchangedSince) >= 0.4 else { return false }
-            stable = screenshot; return true
-        }, evaluatedWith: app)
-        wait(for: [settled], timeout: 8)
-        let picture = XCTAttachment(screenshot: stable ?? XCUIScreen.main.screenshot())
-        picture.name = name; picture.lifetime = .keepAlways; add(picture)
+        captureSettledLayout(name, app: app, elements: elements)
         let frames = XCTAttachment(string: elements.map { "\($0.identifier): \($0.label) frame=\($0.frame)" }.joined(separator: "\n"))
         frames.name = name + "-frames"; frames.lifetime = .keepAlways; add(frames)
     }

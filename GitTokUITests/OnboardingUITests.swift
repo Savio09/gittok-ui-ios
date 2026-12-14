@@ -173,19 +173,7 @@ import XCTest
         captureCompletion("goal-description-AX5-" + orientation, app: app, choice: description)
     }
     private func captureCompletion(_ name: String, app: XCUIApplication, choice: XCUIElement) {
-        var previous: Data?
-        var unchangedSince = Date()
-        var stable: XCUIScreenshot?
-        let settled = expectation(for: NSPredicate { _, _ in
-            let screenshot = XCUIScreen.main.screenshot(), bytes = screenshot.pngRepresentation
-            guard (screenshot.image.size.width > screenshot.image.size.height) == (app.frame.width > app.frame.height) else { return false }
-            if previous != bytes { previous = bytes; unchangedSince = Date(); return false }
-            guard Date().timeIntervalSince(unchangedSince) >= 0.4 else { return false }
-            stable = screenshot; return true
-        }, evaluatedWith: app)
-        wait(for: [settled], timeout: 8)
-        let picture = XCTAttachment(screenshot: stable ?? XCUIScreen.main.screenshot())
-        picture.name = name; picture.lifetime = .keepAlways; add(picture)
+        captureSettledLayout(name, app: app, elements: [choice])
         let geometry = XCTAttachment(string: "choice=\(choice.frame), label=\(choice.label), value=\(choice.value ?? "nil"), navigation=\(app.navigationBars.firstMatch.frame), footer=\(app.buttons["onboarding.continue"].frame), app=\(app.frame)")
         geometry.name = name + "-frames"; geometry.lifetime = .keepAlways; add(geometry)
     }

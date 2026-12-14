@@ -69,3 +69,35 @@ import XCTest
         launch()
     }
 }
+
+@MainActor extension XCTestCase {
+    /// Verify the layout we are documenting. The clock and other system pixels can change
+    /// independently of our content, even when every control has stopped moving.
+    func captureSettledLayout(_ name: String, app: XCUIApplication, elements: [XCUIElement],
+                              file: StaticString = #filePath, line: UInt = #line) {
+        var previous: [CGRect] = []
+        var stableSince = ContinuousClock.now
+        var screenshot: XCUIScreenshot?
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let viewport = app.frame
+            let frames = [viewport] + elements.map { $0.frame }
+            guard previous == frames else {
+                previous = frames
+                stableSince = .now
+                return false
+            }
+            guard stableSince.duration(to: .now) >= .milliseconds(400) else { return false }
+            let image = XCUIScreen.main.screenshot()
+            let size = image.image.size
+            guard (size.width > size.height) == (viewport.width > viewport.height) else { return false }
+            screenshot = image
+            return true
+        }, object: app)
+        let result = XCTWaiter.wait(for: [settled], timeout: 8)
+        let picture = XCTAttachment(screenshot: screenshot ?? XCUIScreen.main.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+        XCTAssertEqual(result, .completed, "Layout did not settle for \(name). Frames \(previous)", file: file, line: line)
+    }
+}
