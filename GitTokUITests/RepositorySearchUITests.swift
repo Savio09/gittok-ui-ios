@@ -41,7 +41,7 @@ import XCTest
         XCTAssertEqual(app.staticTexts["preview.attribution"].label, "01 / REPOSITORY DESCRIPTION")
         let qualification = app.staticTexts["preview.source-mode"]
         for _ in 0..<5 { if qualification.isHittable { break }; app.swipeUp() }
-        XCTAssertEqual(qualification.label, "Repository metadata does not verify implementation or runtime behavior.")
+        XCTAssertEqual(qualification.label, "Description only · Code and behavior unverified")
         XCTAssertTrue(qualification.isHittable)
         XCTAssertFalse(app.staticTexts["SOURCE OVERVIEW"].exists)
         XCTAssertEqual(app.staticTexts["preview.position"].label, "1 / 1")

@@ -187,7 +187,7 @@ import XCTest
             XCTAssertLessThanOrEqual(label.frame.maxY, title.frame.minY + 1)
             let sourceMode = app.staticTexts["preview.source-mode"]
             XCTAssertEqual(sourceMode.label, metadata
-                           ? "Repository metadata does not verify implementation or runtime behavior."
+                           ? "Description only · Code and behavior unverified"
                            : "Source context · Execution unknown")
             reach(sourceMode, in: app, discover: false, preview: true)
             capture("\(mode)-qualification-\(size)", app: app, elements: [sourceMode, app.buttons["preview.next"]])

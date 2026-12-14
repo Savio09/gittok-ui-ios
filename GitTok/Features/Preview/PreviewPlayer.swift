@@ -80,7 +80,7 @@ struct PreviewPlayer: View {
                         }
                     }
                     if page.media == nil || !page.body.isEmpty || !page.claims.isEmpty {
-                        Text(page.provenance.isMetadata ? "Repository metadata does not verify implementation or runtime behavior." : "Source context · \(ExecutionEvidence.label(for: page.evidenceMode))").font(.caption2).foregroundStyle(Folio.paper.opacity(0.75)).accessibilityIdentifier("preview.source-mode")
+                        Text(page.provenance.isMetadata ? "Description only · Code and behavior unverified" : "Source context · \(ExecutionEvidence.label(for: page.evidenceMode))").font(.caption2).foregroundStyle(Folio.paper.opacity(0.75)).accessibilityIdentifier("preview.source-mode")
                     }
                 }.padding(.horizontal, 3).padding(.vertical, 4)
                 HStack {

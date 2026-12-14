@@ -159,7 +159,7 @@ import XCTest
             XCTAssertGreaterThanOrEqual(topGap, 0, "The metadata header must follow the segment controls")
             XCTAssertGreaterThanOrEqual(bottomGap, 0, "The metadata footer must precede attribution and title")
             XCTAssertEqual(app.staticTexts["preview.source-mode"].label,
-                           "Repository metadata does not verify implementation or runtime behavior.")
+                           "Description only · Code and behavior unverified")
         }
     }
 }
