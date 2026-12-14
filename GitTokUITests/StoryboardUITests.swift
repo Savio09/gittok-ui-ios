@@ -244,7 +244,7 @@ import XCTest
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "folio-handoff-and-before-clone"; attachment.lifetime = .keepAlways; add(attachment)
     }
-    func testGoSourceContextRemainsAccessibleAlongsideNarration() {
+    func testGoSourceContextRemainsAccessibleAlongsideNarration() throws {
         let app = XCUIApplication()
         app.configureWalkthroughFixture("source-context")
         app.launchEnvironment["GITTOK_NARRATION_DRIVER"] = "manual"
@@ -258,8 +258,14 @@ import XCTest
         let setup = app.staticTexts["detail.before-clone"]
         reveal(setup, in: app); XCTAssertTrue(setup.isHittable)
         XCTAssertTrue(app.staticTexts["setup.summary"].exists)
-        let observed = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Repository information observed:")).firstMatch
-        XCTAssertTrue(observed.exists)
+        // Match the time in context-walkthrough-selected.json, independent of the label prefix.
+        let timestamp = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-01T11:59:59Z"))
+        let expected = timestamp.formatted(date: .abbreviated, time: .shortened)
+        let observed = app.staticTexts["detail.metadata-observed"]
+        XCTAssertTrue(observed.waitForExistence(timeout: 5))
+        let expectedWords = expected.split(whereSeparator: \.isWhitespace)
+        let observedWords = observed.label.split(whereSeparator: \.isWhitespace)
+        XCTAssertEqual(Array(observedWords.suffix(expectedWords.count)), expectedWords)
         let commands = app.buttons["Inspect setup sources →"]
         reveal(commands, in: app); XCTAssertTrue(commands.isHittable)
         let attachment = XCTAttachment(screenshot: app.screenshot())

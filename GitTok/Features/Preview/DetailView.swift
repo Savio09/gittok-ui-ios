@@ -332,6 +332,7 @@ struct DetailView: View {
                 if let observed = context.metadataObservedDate {
                     Text("Checked \(observed.formatted(date: .abbreviated, time: .shortened))")
                         .font(.caption2).foregroundStyle(Folio.secondary)
+                        .accessibilityIdentifier("detail.metadata-observed")
                 } else {
                     Text("Last check unknown")
                         .font(.caption2).foregroundStyle(Folio.secondary)
