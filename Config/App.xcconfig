@@ -3,6 +3,7 @@
 // A configured walkthrough deployment takes precedence for public browsing on a fresh install.
 // Editing the browsing address in Settings never changes the trusted deployment.
 // Enable locally with YES, a complete URL, and a stable deployment identifier.
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 GITTOK_WALKTHROUGH_ENABLED = NO
 GITTOK_PUBLIC_BASE_URL = https:/$()/gittok-api-staging.onrender.com
 GITTOK_WALKTHROUGH_BASE_URL =
