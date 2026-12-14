@@ -102,6 +102,8 @@ import XCTest
         let keyboardSettled = expectation(for: NSPredicate { _, _ in
             guard app.keyboards.firstMatch.exists else { return false }
             let frame = app.keyboards.firstMatch.frame
+            // Simulator can expose a hidden or unrotated keyboard in the hierarchy.
+            guard frame.intersects(app.frame), frame.width > frame.height else { return false }
             let screenshot = XCUIScreen.main.screenshot()
             guard (screenshot.image.size.width > screenshot.image.size.height) == landscape else { return false }
             if frame != previousKeyboardFrame {
