@@ -16,6 +16,15 @@ public struct SourceTrace: Codable, Sendable {
         public let path: String
         public let start: Int
         public let end: Int
+        public let callLine: Int?
+        public let code: String?
+
+        public var excerpt: Excerpt? {
+            guard let code, !code.isEmpty, code.utf8.count <= 2048, start > 0, end >= start,
+                  end - start <= 16, let callLine else { return nil }
+            let excerpt = Excerpt(path: path, start: start, end: end, code: code, focusStart: callLine, focusEnd: callLine)
+            return excerpt.highlightedLines == nil ? nil : excerpt
+        }
     }
 
     public struct Block: Codable, Sendable {
@@ -31,6 +40,19 @@ public struct SourceTrace: Codable, Sendable {
         public let contribution: String?
         public let test: TestReference?
 
+        public var excerpt: Excerpt {
+            Excerpt(path: path, start: start, end: end, code: code, focusStart: focusStart, focusEnd: focusEnd)
+        }
+    }
+
+    public struct Excerpt: Sendable {
+        public let path: String
+        public let start: Int
+        public let end: Int
+        public let code: String
+        let focusStart: Int?
+        let focusEnd: Int?
+
         public var highlightedLines: ClosedRange<Int>? {
             guard let lo = focusStart, let hi = focusEnd,
                   start > 0, start <= lo, lo <= hi, hi <= end,
@@ -38,7 +60,7 @@ public struct SourceTrace: Codable, Sendable {
             return lo...hi
         }
 
-        /// Trim only the common left margin. Keep the original for copying and accessibility.
+        /// Trim only the common left margin. Keep the original for accessibility.
         public var displayLines: [String] {
             let lines = code.components(separatedBy: "\n")
             let margin = lines.filter { !$0.isEmpty }.map { $0.prefix(while: { $0 == " " }).count }.min() ?? 0

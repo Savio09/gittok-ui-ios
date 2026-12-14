@@ -22,7 +22,8 @@ import XCTest
         let path = app.staticTexts["trace.path"]
         let signatures = ["def write(self, text)", "self.convert_ansi(*match.groups())",
                           "self.call_win32(command, params)", "if param in self.win32_calls"]
-        let test = app.descendants(matching: .any).matching(identifier: "trace.test").firstMatch
+        let test = app.buttons["trace.test"]
+        let assertions = ["assertFalse(stream.wrapped.write.called)", "('abc',), ('def',)", "", "[33, 11, 22]"]
         for (index, signature) in signatures.enumerated() {
             if index > 0 { app.buttons["trace.next"].tap() }
             XCTAssertTrue(path.waitForExistence(timeout: 8))
@@ -34,6 +35,25 @@ import XCTest
             XCTAssertEqual(test.exists, index != 2)
             assertSourceCitation(in: app)
             attachScreen(app, name: "Code step \(index + 1)")
+            if index != 2 {
+                for _ in 0..<3 {
+                    if test.isHittable { break }
+                    app.swipeUp()
+                }
+                XCTAssertTrue(test.isHittable)
+                test.tap()
+                let title = app.staticTexts["trace.test.name"]
+                XCTAssertTrue(title.waitForExistence(timeout: 5))
+                XCTAssertTrue(title.label.hasPrefix("test"))
+                let snippet = app.staticTexts["trace.test.code"]
+                XCTAssertTrue(snippet.waitForExistence(timeout: 5))
+                XCTAssertTrue(snippet.label.contains(assertions[index]), snippet.label)
+                assertSourceCitation(in: app, scope: "trace.test")
+                attachScreen(app, name: "Test step \(index + 1)")
+                app.buttons["trace.test.close"].tap()
+                XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(code.label.contains(signature))
+            }
         }
         XCTAssertFalse(app.buttons["trace.next"].exists)
         app.buttons["trace.previous"].tap()
@@ -152,8 +172,8 @@ import XCTest
         XCTAssertEqual(path.label, first)
     }
 
-    private func assertSourceCitation(in app: XCUIApplication) {
-        let citation = app.descendants(matching: .any).matching(identifier: "trace.citation").firstMatch
+    private func assertSourceCitation(in app: XCUIApplication, scope: String = "trace") {
+        let citation = app.descendants(matching: .any).matching(identifier: scope + ".citation").firstMatch
         XCTAssertTrue(citation.waitForExistence(timeout: 5))
         XCTAssertTrue([XCUIElement.ElementType.link, .button].contains(citation.elementType))
         XCTAssertEqual(citation.label, "Open these lines on GitHub")

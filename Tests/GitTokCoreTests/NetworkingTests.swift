@@ -43,7 +43,8 @@ final class NetworkingTests: XCTestCase {
           "blocks": [
             {"path":"lib.py","title":"Print","symbol":"write","explanation":"Write text",
              "start":7,"end":8,"code":"    def write():\n        send()","focus_start":8,"focus_end":8,
-             "contribution":"Compare outputs.","test":{"path":"tests/t.py","symbol":"test_write","start":2,"end":5}},
+             "contribution":"Compare outputs.","test":{"path":"tests/t.py","symbol":"test_write","start":2,"end":5,
+              "code":"def test_write():\n    send()\n    write()\n    assert sent","call_line":4}},
             {"path":"out.py","title":"Send","symbol":"send","explanation":"Send text",
              "start":1,"end":1,"code":"def send(): pass"}
           ]
@@ -53,18 +54,22 @@ final class NetworkingTests: XCTestCase {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let trace = try decoder.decode(SourceTrace.self, from: Data(json.utf8))
         let block = trace.blocks[0]
-        XCTAssertEqual(block.displayLines, ["def write():", "    send()"])
-        XCTAssertEqual(block.highlightedLines, 8...8)
+        XCTAssertEqual(block.excerpt.displayLines, ["def write():", "    send()"])
+        XCTAssertEqual(block.excerpt.highlightedLines, 8...8)
+        XCTAssertEqual(block.test?.excerpt?.highlightedLines, 4...4)
+        XCTAssertEqual(block.test?.excerpt?.displayLines[2], "    write()")
         XCTAssertEqual(block.contribution, "Compare outputs.")
         XCTAssertEqual(trace.testCitation(block)?.absoluteString, "https://github.com/o/r/blob/\(sha)/tests/t.py#L2-L5")
         XCTAssertEqual(trace.citation(block)?.fragment, "L7-L8")
-        XCTAssertNil(trace.blocks[1].highlightedLines)
+        XCTAssertNil(trace.blocks[1].excerpt.highlightedLines)
         XCTAssertNil(trace.testCitation(trace.blocks[1]))
         let invalid = json.replacingOccurrences(of: "tests/t.py", with: "../t.py")
             .replacingOccurrences(of: #""focus_end":8"#, with: #""focus_end":9"#)
+            .replacingOccurrences(of: #""call_line":4"#, with: #""call_line":6"#)
         let bad = try decoder.decode(SourceTrace.self, from: Data(invalid.utf8))
         XCTAssertNil(bad.testCitation(bad.blocks[0]))
-        XCTAssertNil(bad.blocks[0].highlightedLines)
+        XCTAssertNil(bad.blocks[0].excerpt.highlightedLines)
+        XCTAssertNil(bad.blocks[0].test?.excerpt)
     }
 
     func testRecordingRecognizesOnlySupportedInteractions() {
