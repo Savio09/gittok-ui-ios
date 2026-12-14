@@ -2,7 +2,7 @@ import SwiftUI
 import GitTokCore
 
 struct SettingsView: View {
-    @AppStorage("backendURL") private var savedURL: String?
+    @AppStorage("backendURL", store: AppConnection.preferences) private var savedURL: String?
     @State private var address = ""
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss

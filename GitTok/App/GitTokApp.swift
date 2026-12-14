@@ -2,6 +2,16 @@ import SwiftUI
 import GitTokCore
 
 enum AppConnection {
+    static var preferences: UserDefaults {
+        #if DEBUG && targetEnvironment(simulator)
+        // A fresh UI-test profile must not inherit a developer's saved server.
+        if let suite = ProcessInfo.processInfo.environment["GITTOK_PREFERENCES_SUITE"],
+           suite.hasPrefix("dev.gittok."), let defaults = UserDefaults(suiteName: suite) {
+            return defaults
+        }
+        #endif
+        return .standard
+    }
     static let defaultAddress: String = {
         #if DEBUG && targetEnvironment(simulator)
         let localSimulator = true
@@ -21,7 +31,7 @@ enum AppConnection {
     @State private var navigation = FolioNavigation()
     @State private var backgrounded = false
     @State private var foregroundReturn: UInt64 = 0
-    @AppStorage("backendURL") private var storedURL: String?
+    @AppStorage("backendURL", store: AppConnection.preferences) private var storedURL: String?
     @Environment(\.scenePhase) private var scenePhase
     private var baseURL: String { ProcessInfo.processInfo.environment["GITTOK_BASE_URL"] ?? storedURL ?? AppConnection.defaultAddress }
     init() {
