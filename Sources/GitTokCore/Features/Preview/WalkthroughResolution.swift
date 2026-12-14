@@ -62,6 +62,7 @@ struct WalkthroughResolverEnvironment: Sendable {
     var afterDispatchGate: @Sendable () async throws -> Void = {}
     var afterReceiptEOF: @Sendable () -> Void = {}
     var afterReceiptCompletion: @Sendable () -> Void = {}
+    var beforeResumeRetirement: (@Sendable () async -> Void)?
     var afterAdviceCompletion: @Sendable () -> Void = {}
     #if DEBUG && targetEnvironment(simulator)
     var adviceCaptureFailure: OfflineAdviceCaptureFailure?

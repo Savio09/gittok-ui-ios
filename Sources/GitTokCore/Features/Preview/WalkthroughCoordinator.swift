@@ -466,7 +466,9 @@ import Foundation
         guard let sub = subscriptions[subscriptionID], let route = routes[sub.routeID]?.route,
               (canRequest(route) || ownsCreatedDemand(command, route: route)), route.id == command.route.id, route.generation == command.route.generation,
               command.isCurrent(), command.source.isCurrent(), environment.monotonic() < command.deadline,
-              operations[route.selection]?.resume == nil || (ownsCreatedDemand(command, route: route) && operations[route.selection]?.retiring == true),
+              // Publishing a pause makes Resume available before the worker releases its slot.
+              // Allow one fresh command to wait for that slot, never a duplicate in flight.
+              operations[route.selection]?.resume == nil || operations[route.selection]?.retiring == true,
               !subscriptions.values.contains(where: { $0.resume != nil && routes[$0.routeID]?.route.selection == route.selection }) else { return }
         if let creation = creations[route.selection], ownsCreatedDemand(command, route: route) {
             subscriptions[subscriptionID]?.selected = creation.child?.selection.action
@@ -567,6 +569,7 @@ import Foundation
         armWatchdog(operation, deadline: operation.deadline)
         Task {
             await operation.task?.value // Actual worker completion includes receipt capture.
+            if operation.resume != nil, let before = self.environment.beforeResumeRetirement { await before() }
             operation.resume?.cancelled = true
             operation.watchdog?.cancel()
             guard self.operations[selection]?.id == operation.id else { return }

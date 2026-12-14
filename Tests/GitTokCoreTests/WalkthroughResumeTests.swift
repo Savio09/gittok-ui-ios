@@ -117,6 +117,39 @@ extension WalkthroughSuccessorTests {
             }
         }
     }
+    func testResumeAfterPausedPublicationQueuesOneReceiptReadWhileWorkerRetires() async throws {
+        let f = try await seed(), child = try await resumeChild(f)
+        let calls = CoordinatorBox<[String]>([])
+        let gate = CoordinatorGate(), retiring = CoordinatorBox(false)
+        CheckHTTP.handler.change { $0 = { request in
+            calls.change { $0.append(request.httpMethod ?? "GET") }
+            return Data(#"{"id":"00000000000000000000000000000008","state":"failed","github_id":43}"#.utf8)
+        } }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CheckHTTP.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        var env = WalkthroughResolverEnvironment(wall: { f.wall.read() }, monotonic: { f.monotonic.read() }, urlSession: session)
+        env.beforeResumeRetirement = {
+            retiring.change { $0 = true }
+            await gate.wait()
+        }
+        let c = try await composeCheck(f, env: env)
+        try await waitForResume { c.detail.preparationPaused }
+        c.detail.resumeWalkthrough()
+        try await waitForResume { retiring.read() }
+        XCTAssertEqual(c.detail.walkthroughMessage, "Receipt saved. Resume to check it again.")
+        c.detail.resumeWalkthrough()
+        c.detail.resumeWalkthrough()
+        XCTAssertEqual(calls.read(), ["POST"], "The previous worker still owns its slot")
+        await gate.release()
+        try await waitForResume { calls.read().count == 2 }
+        try await c.owner.close()
+        XCTAssertEqual(calls.read(), ["POST", "GET"])
+        XCTAssertEqual(try snapshot(f).records.last?.key, child.key.rawValue)
+        XCTAssertEqual(f.keys.read(), 2)
+    }
+
     func testWaitingKnownChildChangedBeforeResumeReadCannotClearRecoveryLatch() async throws {
         let f = try await seed(), child = try await resumeChild(f), calls = CoordinatorBox<[String]>([])
         let source = CoordinatorBox(try checkSource(43)), failure = CoordinatorBox<APIError?>(nil), hold = CoordinatorBox(false)
