@@ -18,20 +18,30 @@ import XCTest
         attachScreen(app, name: "Colorama")
         let bookmark = app.buttons["save.tartley/colorama"]
         XCTAssertEqual(bookmark.value as? String, "Not saved")
-        bookmark.tap()
-        XCTAssertEqual(bookmark.value as? String, "Saved")
         trace.tap()
         let path = app.staticTexts["trace.path"]
-        for (index, file) in ["demos/demo06.py", "colorama/initialise.py", "colorama/ansitowin32.py"].enumerated() {
+        let signatures = ["def write(self, text)", "self.convert_ansi(*match.groups())",
+                          "self.call_win32(command, params)", "if param in self.win32_calls"]
+        let test = app.descendants(matching: .any).matching(identifier: "trace.test").firstMatch
+        for (index, signature) in signatures.enumerated() {
             if index > 0 { app.buttons["trace.next"].tap() }
             XCTAssertTrue(path.waitForExistence(timeout: 8))
-            XCTAssertEqual(path.label, file)
+            XCTAssertEqual(path.label, "colorama/ansitowin32.py")
+            let code = app.staticTexts["trace.code"]
+            XCTAssertTrue(code.waitForExistence(timeout: 5))
+            XCTAssertTrue(code.label.contains(signature))
+            XCTAssertTrue(app.staticTexts["trace.contribution"].exists)
+            XCTAssertEqual(test.exists, index != 2)
             assertSourceCitation(in: app)
             attachScreen(app, name: "Code step \(index + 1)")
         }
         XCTAssertFalse(app.buttons["trace.next"].exists)
         app.buttons["trace.previous"].tap()
-        XCTAssertEqual(path.label, "colorama/initialise.py")
+        XCTAssertTrue(app.staticTexts["trace.code"].label.contains(signatures[2]))
+        let save = app.buttons["trace.save"]
+        XCTAssertEqual(save.value as? String, "Not saved")
+        save.tap()
+        XCTAssertEqual(save.value as? String, "Saved")
         app.terminate()
         app.launch()
         let saved = app.tabBars.buttons["Saved"]
@@ -44,7 +54,8 @@ import XCTest
         XCTAssertTrue(trace.waitForExistence(timeout: 90))
         trace.tap()
         XCTAssertTrue(path.waitForExistence(timeout: 8))
-        XCTAssertEqual(path.label, "demos/demo06.py")
+        XCTAssertTrue(app.staticTexts["trace.code"].label.contains(signatures[0]))
+        XCTAssertEqual(save.value as? String, "Saved")
     }
 
     func testOpenRepositoryAndFollowIndexedCalls() throws {

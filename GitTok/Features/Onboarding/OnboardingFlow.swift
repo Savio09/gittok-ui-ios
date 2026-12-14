@@ -59,7 +59,7 @@ struct OnboardingFlow: View {
                 .font(Folio.serif(44, relativeTo: .largeTitle)).tracking(-1.2)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("onboarding.welcome")
-            Text(editing ? "Choose the languages and projects you want to see first." : "Explore a GitHub project and follow a function from one file to the next.")
+            Text(editing ? "Choose the languages and projects you want to see first." : "Trace a feature, read its tests, and save a project you’d like to work on.")
                 .font(.body).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
             if let onOpenExample, let example = try? RepoAddress("tartley/colorama") {
                 Button {
@@ -69,11 +69,11 @@ struct OnboardingFlow: View {
                     VStack(alignment: .leading, spacing: 18) {
                         Label(example.slug, systemImage: "book.pages")
                             .font(.subheadline.monospaced()).foregroundStyle(Folio.accentLight)
-                        Text("How does Colorama set up a Windows terminal?")
+                        Text("How does Colorama turn codes into color?")
                             .font(Folio.serif(26)).fixedSize(horizontal: false, vertical: true)
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("main()")
-                            Label("just_fix_windows_console()", systemImage: "arrow.turn.down.right")
+                            Text("write(text)")
+                            Label("write_and_convert(text)", systemImage: "arrow.turn.down.right")
                                 .foregroundStyle(Folio.tint(for: "backend"))
                         }.font(.footnote.monospaced()).fixedSize(horizontal: false, vertical: true)
                         Divider().overlay(Folio.paper.opacity(0.35))

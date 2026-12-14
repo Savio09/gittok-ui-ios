@@ -127,7 +127,9 @@ struct DetailView: View {
                                 .id(recording.id)
                         }
                         if let trace = store.visibleSourceTrace {
-                            SourceTraceCard(trace: trace, canOpen: { store.mayPresentEvidence(repo, admission: admission) })
+                            SourceTraceCard(trace: trace, repo: repo, canOpen: {
+                                store.mayPresentEvidence(repo, admission: admission)
+                            })
                                 .id(trace.slug + trace.commit)
                         } else if selection != nil, let state = store.indexFeedback {
                             switch state {
