@@ -57,7 +57,11 @@ python3 - <<'PY'
 import socket
 with socket.socket() as sock:
     try:
+        # Allow a just-finished fixture run to leave connections in TIME_WAIT.
+        # Listen as well as binding so an active server still blocks this run.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(('127.0.0.1', 18580))
+        sock.listen()
     except OSError as error:
         raise SystemExit(f'Port 18580 is occupied. Stop your own listener or wait for the other test run: {error}')
 PY
