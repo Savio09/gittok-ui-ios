@@ -1,139 +1,118 @@
 import SwiftUI
-import UIKit
 import GitTokCore
+
+struct GuidePress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.84 : 1)
+            .scaleEffect(configuration.isPressed && !reduced ? 0.975 : 1)
+            .animation(.easeOut(duration: 0.13), value: configuration.isPressed)
+    }
+}
 
 struct SourceTraceCard: View {
     let trace: SourceTrace
+    let guide: CodeGuide?
     let repo: RepoPreview
     let canOpen: () -> Bool
     @State private var opened = false
-    private var detail: String {
-        let tests = trace.blocks.filter { trace.testCitation($0) != nil }.count
-        let count = "\(trace.blocks.count) steps"
-        return tests > 0 ? "\(count) · \(tests) linked \(tests == 1 ? "test" : "tests")" : "\(count) · \(trace.slug)"
-    }
 
     var body: some View {
         Button {
             if canOpen() { opened = true }
         } label: {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Follow the code", systemImage: "point.3.connected.trianglepath.dotted")
-                        .font(.caption.weight(.semibold)).foregroundStyle(Folio.accentText)
-                    Text(trace.title).font(Folio.serif(24)).foregroundStyle(Folio.ink)
-                    Text(detail).font(.subheadline).foregroundStyle(Folio.secondary)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Label(trace.slug, systemImage: "chevron.left.forwardslash.chevron.right")
+                        .font(.footnote.monospaced()).foregroundStyle(Folio.tint(for: "backend"))
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.right").foregroundStyle(Folio.accentText)
+                Text(trace.title).font(Folio.serif(29)).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Text("Walk through code").font(.subheadline.bold())
+                    Spacer()
+                    Text("\(trace.blocks.count) steps").font(.caption).foregroundStyle(Folio.paper.opacity(0.84))
+                    Image(systemName: "arrow.right").font(.footnote.bold())
+                }.padding(.top, 4)
             }
-            .multilineTextAlignment(.leading).padding(18).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Folio.surface, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Folio.rule))
+            .multilineTextAlignment(.leading).foregroundStyle(Folio.paper)
+            .padding(20).background(Folio.olive, in: RoundedRectangle(cornerRadius: 20))
         }
-        .buttonStyle(.plain).accessibilityHint("Open the first code block")
+        .buttonStyle(GuidePress()).accessibilityHint("Open the first code block")
         .accessibilityIdentifier("trace.open")
-        .sheet(isPresented: $opened) { SourceTraceReader(trace: trace, repo: repo, canSave: canOpen) }
+        .sheet(isPresented: $opened) {
+            SourceTraceReader(trace: trace, guide: guide, destination: .live(repo, canOpen))
+        }
     }
 }
 
-private struct SourceTraceReader: View {
+struct SourceTraceReader: View {
+    enum Destination {
+        case live(RepoPreview, () -> Bool)
+        case library(open: () -> Void, close: () -> Void)
+    }
     let trace: SourceTrace
-    let repo: RepoPreview
-    let canSave: () -> Bool
+    let guide: CodeGuide?
+    let destination: Destination
     @Environment(DiscoveryPreferences.self) private var preferences
-    @State private var index = 0
-    @State private var showingTest = false
-    private let highlight = Color(red: 1, green: 0.8, blue: 0.54)
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.layoutDirection) private var direction
+    @State private var index = 0
+    @State private var forward = true
+    @State private var showingTest = false
+    @State private var answer: Int?
+    private var block: SourceTrace.Block { trace.blocks[index] }
+    private var question: CodeGuide.Question? { guide?.question.step == index ? guide?.question : nil }
+    private var last: Bool { index == trace.blocks.count - 1 }
 
     var body: some View {
-        let block = trace.blocks[index]
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Label(trace.slug, systemImage: "book.pages")
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Folio.secondary)
-                Spacer()
-                let saved = preferences.isSaved(repo)
-                Button {
-                    if !preferences.isSaved(repo), canSave() { preferences.toggleSaved(repo) }
-                } label: {
-                    Label(saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText)
-                        .frame(minHeight: 44).fixedSize(horizontal: true, vertical: false)
+        VStack(spacing: 0) {
+            header
+            HStack(spacing: 5) {
+                ForEach(trace.blocks.indices, id: \.self) { step in
+                    Capsule().fill(step <= index ? Folio.accent : Folio.rule).frame(height: 4)
                 }
-                .disabled(saved)
-                .accessibilityIdentifier("trace.save")
-                .accessibilityValue(saved ? "Saved" : "Not saved")
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.subheadline.weight(.semibold))
-                        .frame(width: 32, height: 32).background(Folio.surface, in: Circle())
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Close dialog")
-            }.padding(.horizontal, 22)
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 5) {
-                                ForEach(trace.blocks.indices, id: \.self) { step in
-                                    Capsule().fill(step <= index ? Folio.accent : Folio.rule).frame(height: 4)
-                                }
-                            }.accessibilityHidden(true)
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text("Step \(index + 1) of \(trace.blocks.count)")
-                                    .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText)
-                                if block.title != block.symbol {
-                                    Spacer(minLength: 0)
-                                    Text(verbatim: block.symbol).font(.footnote.monospaced())
-                                        .foregroundStyle(Folio.secondary)
-                                        .accessibilityIdentifier("trace.symbol")
-                                }
-                            }
-                        }.id("block-top")
-                        Text(verbatim: block.title).font(block.title == block.symbol ? .title2.monospaced().weight(.semibold) : Folio.serif(30))
-                            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("trace.title")
-                        Text(block.explanation).font(.body).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("trace.explanation")
-                        codePanel(block.excerpt, url: trace.citation(block)).id(index)
-                        if let prompt = block.contribution, !prompt.isEmpty {
-                            contributorNote(prompt, block: block)
-                        }
-                        if index == trace.blocks.count - 1 {
-                            Divider()
-                            DisclosureGroup("What the index covers") {
-                                Text("\(trace.indexed) Python files indexed across \(trace.tracked) tracked files.")
-                                if trace.partial { Text("Some files could only be inventoried.") }
-                                Text("\(trace.unresolvedOrExternal) calls were external or unresolved.")
-                            }.font(.footnote).foregroundStyle(Folio.secondary)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.vertical, 12)
-                }
-                .onChange(of: index) { _, _ in scroll.scrollTo("block-top", anchor: .top) }
-            }
-            HStack {
-                if index > 0 {
-                    Button { index -= 1 } label: { Label("Back", systemImage: "chevron.left") }
-                        .buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("trace.previous")
-                }
-                Spacer(minLength: 4)
-                if index + 1 < trace.blocks.count {
-                    Button { index += 1 } label: {
-                        HStack(spacing: 8) {
-                            Text("Follow call")
-                            Image(systemName: "arrow.right")
+            }.padding(.horizontal, 20).accessibilityHidden(true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Step \(index + 1) of \(trace.blocks.count)").font(.footnote.bold())
+                            .foregroundStyle(Folio.accentText).fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 4)
+                        if block.title != block.symbol {
+                            Text(verbatim: block.symbol).font(.footnote.monospaced())
+                                .foregroundStyle(Folio.secondary).accessibilityIdentifier("trace.symbol")
                         }
                     }
-                        .buttonStyle(FolioButtonStyle()).accessibilityLabel("Follow call to " + trace.blocks[index + 1].symbol)
-                        .accessibilityIdentifier("trace.next")
-                } else {
-                    Button("Done") { dismiss() }.buttonStyle(FolioButtonStyle())
+                    Text(verbatim: block.title)
+                        .font(block.title == block.symbol ? .title2.monospaced().bold() : Folio.serif(31))
+                        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("trace.title")
+                    Text(block.explanation).font(.body).lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("trace.explanation")
+                    SourceCodePanel(excerpt: block.excerpt, url: trace.citation(block), commit: trace.commit)
+                    testLink
+                    if let prompt = block.contribution, !prompt.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Try a change", systemImage: "pencil.and.outline")
+                                .font(.subheadline.bold()).foregroundStyle(Folio.accentText)
+                            Text(prompt).font(.subheadline).lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("trace.contribution")
+                        }.padding(.top, 4)
+                    }
+                    if last { attribution }
                 }
-            }.padding(.horizontal, 22).padding(.vertical, 10)
-                .overlay(alignment: .top) { Divider() }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            }
+            .id(index)
+            .transition(stepTransition)
+            .clipped()
+            footer
         }
-        .padding(.top, 12).background(Folio.paper).foregroundStyle(Folio.ink)
+        .foregroundStyle(Folio.ink).background(Folio.paper)
         .presentationDragIndicator(.visible).presentationDetents([.large])
         .sheet(isPresented: $showingTest) {
             if let test = block.test, let excerpt = test.excerpt, let url = trace.testCitation(block) {
@@ -142,139 +121,161 @@ private struct SourceTraceReader: View {
         }
     }
 
-    private func contributorNote(_ prompt: String, block: SourceTrace.Block) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label("Before you contribute", systemImage: "pencil.and.list.clipboard")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText)
-            Text(prompt).font(.subheadline).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("trace.contribution")
-            if block.test?.excerpt != nil, trace.testCitation(block) != nil {
+    private var stepTransition: AnyTransition {
+        if reduced { return .opacity }
+        let distance: CGFloat = (forward == (direction == .leftToRight)) ? 18 : -18
+        return .asymmetric(insertion: .offset(x: distance).combined(with: .opacity),
+                           removal: .offset(x: -distance).combined(with: .opacity))
+    }
+
+    private func move(_ delta: Int) {
+        guard trace.blocks.indices.contains(index + delta) else { return }
+        forward = delta > 0
+        withAnimation(reduced ? .linear(duration: 0.1) : .smooth(duration: 0.24, extraBounce: 0)) { index += delta }
+    }
+
+    private func close() {
+        if case .library(_, let close) = destination { close() } else { dismiss() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text(verbatim: trace.slug).font(.subheadline.weight(.medium))
+                .foregroundStyle(Folio.secondary).lineLimit(2).minimumScaleFactor(0.85)
+            Spacer(minLength: 0)
+            switch destination {
+            case .live(let repo, let canSave):
+                let saved = preferences.isSaved(repo)
+                Button {
+                    if !preferences.isSaved(repo), canSave() { preferences.toggleSaved(repo) }
+                } label: {
+                    Label(saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark")
+                        .frame(minHeight: 44).fixedSize(horizontal: true, vertical: false)
+                }
+                .disabled(saved).accessibilityIdentifier("trace.save")
+                .accessibilityValue(saved ? "Saved" : "Not saved")
+                .sensoryFeedback(.selection, trigger: saved)
+            case .library(let open, _):
+                Button(action: open) {
+                    Text("Project").frame(minHeight: 44)
+                }.accessibilityLabel("Open current project").accessibilityIdentifier("guide.project")
+            }
+            Button(action: close) {
+                Image(systemName: "xmark").foregroundStyle(Folio.ink)
+                    .frame(width: 32, height: 32).background(Folio.rule.opacity(0.65), in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Close dialog").accessibilityIdentifier("trace.close")
+        }
+        .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText).buttonStyle(GuidePress())
+        .padding(.leading, 20).padding(.trailing, 12).padding(.top, 14).padding(.bottom, 10)
+    }
+
+    @ViewBuilder private var testLink: some View {
+        if let url = trace.testCitation(block) {
+            if block.test?.excerpt != nil {
                 Button { showingTest = true } label: {
-                    Label("Read the test", systemImage: "chevron.right.circle")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText)
-                        .frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("trace.test")
-            } else if let url = trace.testCitation(block) {
+                    HStack {
+                        Label(question == nil ? "Read the test" : "Predict the result", systemImage: "testtube.2")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.bold())
+                    }
+                    .padding(.horizontal, 15).frame(minHeight: 48).font(.subheadline.weight(.semibold))
+                    .background(Folio.tint(for: "backend"), in: RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(GuidePress()).accessibilityIdentifier("trace.test")
+            } else {
                 Link(destination: url) {
-                    Label("Read the test on GitHub", systemImage: "arrow.up.right")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText)
-                        .frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityHint(block.test?.symbol ?? "").accessibilityIdentifier("trace.test")
+                    Label("Read the test on GitHub", systemImage: "arrow.up.right").frame(minHeight: 44)
+                }.accessibilityIdentifier("trace.test")
             }
         }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            Button { move(-1) } label: {
+                Image(systemName: "arrow.backward").frame(width: 50, height: 50)
+                    .background(Folio.surface, in: Circle()).overlay(Circle().strokeBorder(Folio.rule))
+            }
+            .accessibilityLabel("Back").accessibilityIdentifier("trace.previous")
+            .disabled(index == 0).opacity(index == 0 ? 0.4 : 1)
+            if last {
+                Button(action: close) {
+                    Text("Done").frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(.white).background(Folio.accentText, in: Capsule())
+                }
+            } else {
+                let next = trace.blocks[index + 1].symbol
+                Button { move(1) } label: {
+                    HStack {
+                        Text(verbatim: next + "()").font(.subheadline.monospaced().weight(.medium))
+                            .lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "arrow.forward")
+                    }
+                    .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(.white).background(Folio.accentText, in: Capsule())
+                }
+                .accessibilityLabel("Follow call to " + next).accessibilityIdentifier("trace.next")
+            }
+        }
+        .buttonStyle(GuidePress()).font(.subheadline.bold()).padding(.horizontal, 20)
+        .padding(.vertical, 12).background(Folio.paper).overlay(alignment: .top) { Divider() }
+    }
+
+    private var attribution: some View {
+        DisclosureGroup("Source and license") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(trace.indexed) Python files indexed across \(trace.tracked) tracked files.")
+                if trace.partial { Text("Some files could only be inventoried.") }
+                Text("\(trace.unresolvedOrExternal) external or unresolved calls.")
+                if let guide { Text(verbatim: guide.license).textSelection(.enabled) }
+            }
+        }.font(.footnote).foregroundStyle(Folio.secondary).padding(.top, 6)
     }
 
     private func testReader(_ test: SourceTrace.TestReference, excerpt: SourceTrace.Excerpt, url: URL) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 0) {
             HStack {
-                Label("Test source · Not run", systemImage: "checkmark.diamond")
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Folio.secondary)
+                Label("Test source · Not run", systemImage: "testtube.2").foregroundStyle(Folio.secondary)
                 Spacer()
                 Button("Done") { showingTest = false }
-                    .font(.body.weight(.semibold)).foregroundStyle(Folio.accentText)
-                    .frame(minHeight: 44).accessibilityIdentifier("trace.test.close")
-            }
+                    .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("trace.test.close")
+            }.font(.subheadline.weight(.medium)).padding(.horizontal, 20).padding(.top, 12)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    SourceLine(value: test.symbol, color: Folio.ink, heading: true)
-                        .accessibilityElement(children: .ignore).accessibilityLabel(test.symbol)
-                        .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 16) {
+                    if let question { prediction(question) }
+                    Text(verbatim: test.symbol).font(.subheadline.monospaced().weight(.medium))
                         .accessibilityIdentifier("trace.test.name")
-                    codePanel(excerpt, url: url, scope: "trace.test")
-                    if let prompt = trace.blocks[index].contribution {
-                        Text(prompt).font(.body).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    SourceCodePanel(excerpt: excerpt, url: url, commit: trace.commit, scope: "trace.test")
+                }.padding(20)
+            }
+        }.background(Folio.paper).foregroundStyle(Folio.ink).presentationDragIndicator(.visible)
+    }
+
+    private func prediction(_ question: CodeGuide.Question) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(question.prompt).font(Folio.serif(25)).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
+            ForEach(question.options.indices, id: \.self) { option in
+                let correct = answer != nil && option == question.answer
+                let wrong = answer == option && !correct
+                Button { answer = option } label: {
+                    HStack {
+                        Text(verbatim: question.options[option]).font(.subheadline.monospaced().weight(.medium))
+                        Spacer()
+                        Image(systemName: correct ? "checkmark.circle.fill" : wrong ? "xmark.circle" : "circle")
                     }
+                    .padding(.horizontal, 14).frame(minHeight: 48)
+                    .background(correct ? Folio.tint(for: "backend") : wrong ? Folio.accentLight : Folio.surface,
+                                in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Folio.rule))
                 }
+                .buttonStyle(GuidePress()).accessibilityIdentifier("trace.choice.\(option)")
+                .accessibilityValue(correct ? "Correct" : wrong ? "Incorrect" : "")
+            }
+            if let answer {
+                Text((answer == question.answer ? "Correct. " : "Look again. ") + question.why)
+                    .font(.subheadline).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("trace.result")
             }
         }
-        .padding(.horizontal, 22).padding(.top, 16)
-        .background(Folio.paper).foregroundStyle(Folio.ink)
-        .presentationDragIndicator(.visible).presentationDetents([.large])
-    }
-
-    private func codePanel(_ block: SourceTrace.Excerpt, url: URL?, scope: String = "trace") -> some View {
-        let lines = block.displayLines
-        let focus = block.highlightedLines
-        let numbered = block.start > 0 && block.end >= block.start && block.end - block.start == lines.count - 1
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(block.path).font(.caption.monospaced().weight(.medium))
-                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier(scope + ".path")
-                Spacer(minLength: 0)
-                if let url {
-                    Link(destination: url) {
-                        Image(systemName: "arrow.up.right").font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Folio.accentLight).frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Open these lines on GitHub")
-                    .accessibilityAddTraits(.isLink).accessibilityIdentifier(scope + ".citation")
-                }
-            }.padding(.leading, 14)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(lines.indices, id: \.self) { offset in
-                    let number = numbered ? block.start + offset : 0
-                    let emphasized = focus?.contains(number) == true
-                    HStack(alignment: .top, spacing: 10) {
-                        if numbered {
-                            Text(String(block.end)).hidden()
-                                .overlay(alignment: .trailing) { Text(String(number)) }
-                                .foregroundStyle(emphasized ? highlight : Folio.paper.opacity(0.65))
-                        }
-                        SourceLine(value: lines[offset], color: emphasized ? highlight : Folio.paper)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14).padding(.vertical, 2.5)
-                    .background { if emphasized { Rectangle().fill(highlight.opacity(0.09)) } }
-                    .overlay(alignment: .leading) {
-                        if emphasized { Rectangle().fill(highlight).frame(width: 3) }
-                    }
-                }
-            }
-            .font(.caption.monospaced())
-            .contextMenu {
-                Button("Copy code", systemImage: "doc.on.doc") { UIPasteboard.general.string = block.code }
-            }
-            .accessibilityRepresentation {
-                Text(verbatim: block.code).accessibilityIdentifier(scope + ".code")
-                    .accessibilityHint(focus.map { "Highlighted lines \($0.lowerBound) to \($0.upperBound)" } ?? "")
-            }
-            Text("Lines \(block.start)–\(block.end) · \(trace.commit.prefix(7))")
-                .font(.caption.monospaced()).foregroundStyle(Folio.paper.opacity(0.8))
-                .padding(.horizontal, 14).padding(.vertical, 6).accessibilityIdentifier(scope + ".lines")
-        }
-        .padding(.bottom, 6).foregroundStyle(Folio.paper).background(Folio.olive, in: RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-/// A prose line break can insert a visible hyphen inside a Python identifier.
-private struct SourceLine: UIViewRepresentable {
-    let value: String
-    let color: Color
-    var heading = false
-    @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 12
-    @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 17
-
-    func makeUIView(context: Context) -> UILabel {
-        let label = UILabel()
-        label.numberOfLines = 0
-        label.lineBreakMode = .byCharWrapping
-        label.lineBreakStrategy = []
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return label
-    }
-
-    func updateUIView(_ label: UILabel, context: Context) {
-        label.font = .monospacedSystemFont(ofSize: heading ? titleSize : captionSize, weight: heading ? .semibold : .regular)
-        label.textColor = UIColor(color)
-        label.text = value.isEmpty ? " " : value
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
-        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
-        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: ceil(size.height))
     }
 }

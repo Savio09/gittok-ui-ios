@@ -46,6 +46,8 @@ struct DetailView: View {
                         StateMessage(title: "Preview unavailable", message: error, symbol: "doc.text.magnifyingglass")
                         Button("Try again") { Task { await store.load(address) } }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("detail.retry")
                     } else if let repo = store.preview {
+                        let guide = store.visibleCodeGuide
+                        let studying = guide != nil && !repo.isWalkthrough && repo.media == nil
                         if let progress = store.walkthroughProgress {
                             HStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
@@ -109,7 +111,7 @@ struct DetailView: View {
                             Text(refreshError).font(.caption).foregroundStyle(Folio.secondary)
                                 .accessibilityIdentifier("detail.refresh-error")
                         }
-                        if store.refreshError == nil, let message = store.sourceCheckMessage {
+                        if store.refreshError == nil, let message = store.sourceCheckMessage, !studying || store.sourceCheck != .succeeded {
                             Text(message).font(.caption).foregroundStyle(Folio.secondary)
                                 .accessibilityIdentifier("detail.source-check")
                         }
@@ -126,8 +128,14 @@ struct DetailView: View {
                                 load: { try await store.recordingData(recording, admission: admission) })
                                 .id(recording.id)
                         }
-                        if let trace = store.visibleSourceTrace {
-                            SourceTraceCard(trace: trace, repo: repo, canOpen: {
+                        if studying {
+                            identity(repo)
+                            if !repo.isRepositoryDescriptionMissing {
+                                Text(repo.description).font(.body).lineSpacing(2).foregroundStyle(Folio.secondary)
+                            }
+                        }
+                        if let trace = guide?.trace ?? store.visibleSourceTrace {
+                            SourceTraceCard(trace: trace, guide: guide, repo: repo, canOpen: {
                                 store.mayPresentEvidence(repo, admission: admission)
                             })
                                 .id(trace.slug + trace.commit)
@@ -145,12 +153,22 @@ struct DetailView: View {
                             case .ready: EmptyView()
                             }
                         }
-                        PreviewPlayer(repo: repo, onEvidence: { presentEvidence(repo: repo, admission: admission, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
+                        let player = PreviewPlayer(repo: repo, onEvidence: { presentEvidence(repo: repo, admission: admission, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
                             // Explicit reading navigation starts the next source page below the fixed header.
                             // https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)
                             scroll.scrollTo("detail.preview-player", anchor: .top)
                         }, evidenceIdentity: store.previewIdentity).id("detail.preview-player")
-                        identity(repo)
+                        if studying {
+                            DisclosureGroup {
+                                player
+                            } label: {
+                                Label("Project overview", systemImage: "rectangle.stack")
+                                    .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                            }
+                        } else {
+                            player
+                            identity(repo)
+                        }
                         interestContext(repo)
                         sourceContext(repo)
                         if let handoff = repo.sections?.first(where: { $0.kind == "handoff" }) {
