@@ -82,6 +82,9 @@ import XCTest
         XCTAssertEqual(after["keys"] as? [String], before["keys"] as? [String])
     }
     func testCaptureFailureUsesActualRetryWithoutReissuingAdviceOrWakingReceipt() async throws {
+        // First launch on a fresh hosted simulator took 77s before the first UI query.
+        // Allow for that startup without extending any individual interaction deadline.
+        executionTimeAllowance = 180
         let (app, url) = try app(failCapture: true); openChangedSource(app); check(app)
         let retry = app.buttons["walkthrough.storage-retry"]
         guard retry.waitForExistence(timeout: 8) else {

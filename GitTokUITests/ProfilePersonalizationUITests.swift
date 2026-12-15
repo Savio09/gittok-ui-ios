@@ -255,6 +255,9 @@ import XCTest
         checkGroupedProfileAndInactiveEditor(large: true)
     }
     func testFilterThenAppendKeepsEachDisplayedReasonWithItsRepository() async throws {
+        // First launch on a fresh hosted simulator took 98s before the first UI query.
+        // Allow for that startup without extending any individual interaction deadline.
+        executionTimeAllowance = 180
         let app = application(); app.launch(); configureProfile(app)
         let before = try await metrics()
         let go = app.buttons["filter.Go"]
