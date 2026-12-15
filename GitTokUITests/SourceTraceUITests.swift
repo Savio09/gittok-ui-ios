@@ -354,6 +354,9 @@ import XCTest
         let heading = app.staticTexts["trace.predict.kind"]
         XCTAssertTrue(heading.waitForExistence(timeout: 6))
         XCTAssertTrue(heading.label.contains(kind == "test" ? "Test source" : "Documented example"))
+        if kind == "doc" {
+            XCTAssertFalse(app.staticTexts["trace.predict.expression"].label.isEmpty)
+        }
         let proof = app.staticTexts["trace.proof.code"]
         XCTAssertFalse(proof.exists)
         attachScreen(app, name: "Prediction")

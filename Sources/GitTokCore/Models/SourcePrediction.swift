@@ -12,6 +12,7 @@ extension SourceTrace {
 
     public struct Prediction: Sendable {
         public let question: CodeGuide.Question
+        public let expression: String?
         public let isAssertion: Bool
         public let source: Excerpt
         public let citation: URL
@@ -53,7 +54,7 @@ extension SourceTrace {
                                   code: lines.prefix(e.line - test.start).joined(separator: "\n"),
                                   focusStart: highlight, focusEnd: highlight)
             }
-            prompt = "What value does line \(e.line) expect for \(e.expression)?"
+            prompt = e.expression.count > 18 ? "What does the test expect?" : "What should \(e.expression) be?"
             why = "The assertion on line \(e.line) checks for \(e.expected)."
         case "doc":
             guard let code = e.code, code.utf8.count <= 1024, e.expression.hasPrefix(block.symbol + "("),
@@ -61,7 +62,7 @@ extension SourceTrace {
                     == [">>> " + e.expression, e.expected] else { return nil }
             proof = Excerpt(path: block.path, start: e.line, end: e.line + 1, code: code,
                             focusStart: e.line + 1, focusEnd: e.line + 1)
-            prompt = "What does \(e.expression) produce?"
+            prompt = "What does this call return?"
             why = "The example in \(block.symbol) shows \(e.expected)."
         default:
             return nil
@@ -70,6 +71,8 @@ extension SourceTrace {
         let correct = e.line % 2
         let options = correct == 0 ? [e.expected, e.alternative] : [e.alternative, e.expected]
         let question = CodeGuide.Question(step: index, prompt: prompt, options: options, answer: correct, why: why)
-        return Prediction(question: question, isAssertion: e.kind == "test", source: proof, citation: url, context: context)
+        let expression = e.kind == "doc" || e.expression.count > 18 ? e.expression : nil
+        return Prediction(question: question, expression: expression, isAssertion: e.kind == "test",
+                          source: proof, citation: url, context: context)
     }
 }

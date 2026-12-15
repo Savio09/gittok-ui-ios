@@ -23,6 +23,8 @@ final class SourcePredictionTests: XCTestCase {
 
     func testPredictionHidesExpectedValueAndRevealsTheExactTest() throws {
         let prediction = try XCTUnwrap(trace().prediction(at: 0))
+        XCTAssertNil(prediction.expression)
+        XCTAssertTrue(prediction.question.prompt.contains("value"))
         XCTAssertEqual(prediction.context?.code, "value = next_value(41)")
         XCTAssertEqual(prediction.question.options[prediction.question.answer], "42")
         XCTAssertEqual(prediction.source.highlightedLines, 9...9)
@@ -45,6 +47,7 @@ final class SourcePredictionTests: XCTestCase {
         }
         let prediction = try XCTUnwrap(t.prediction(at: 0))
         XCTAssertFalse(prediction.isAssertion)
+        XCTAssertEqual(prediction.expression, "next_value(41)")
         XCTAssertNil(prediction.context)
         XCTAssertEqual(prediction.source.path, "lib.py")
         XCTAssertEqual(prediction.citation.fragment, "L9-L10")

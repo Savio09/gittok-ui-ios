@@ -207,7 +207,9 @@ struct SourceTraceReader: View {
                     HStack(spacing: 10) {
                         Image(systemName: "flask")
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: test.symbol).font(.footnote.monospaced().weight(.medium))
+                            Text(verbatim: test.symbol.replacingOccurrences(of: "_", with: "_\u{200B}"))
+                                .font(.footnote.monospaced().weight(.medium))
+                                .accessibilityLabel(Text(verbatim: test.symbol))
                             Text(verbatim: test.path).font(.caption.monospaced()).foregroundStyle(Folio.secondary)
                         }
                         .fixedSize(horizontal: false, vertical: true)
@@ -316,10 +318,19 @@ struct SourceTraceReader: View {
 private struct PredictionChoices: View {
     let question: CodeGuide.Question
     @Binding var answer: Int?
+    var expression: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(question.prompt).font(Folio.serif(25)).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
+            if let expression {
+                // Let chained calls wrap at a member boundary. Keep the cited source unchanged.
+                Text(verbatim: expression.replacingOccurrences(of: ").", with: ")\u{200B}."))
+                    .font(.subheadline.monospaced().weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                    .accessibilityLabel(Text(verbatim: expression))
+                    .accessibilityIdentifier("trace.predict.expression")
+            }
             ForEach(question.options.indices, id: \.self) { option in
                 let correct = answer != nil && option == question.answer
                 let wrong = answer == option && !correct
@@ -365,7 +376,7 @@ private struct PredictionSheet: View {
             }.font(.subheadline.weight(.medium)).padding(.horizontal, 20).padding(.top, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    PredictionChoices(question: check.question, answer: $answer)
+                    PredictionChoices(question: check.question, answer: $answer, expression: check.expression)
                     if answer != nil || revealed {
                         SourceCodePanel(excerpt: check.source, url: check.citation, commit: commit, scope: "trace.proof")
                     } else {
