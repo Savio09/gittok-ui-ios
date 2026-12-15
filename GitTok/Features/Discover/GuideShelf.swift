@@ -3,6 +3,7 @@ import GitTokCore
 
 struct GuideShelf: View {
     let openProject: (RepoAddress) -> Void
+    let onLookup: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var selected: CodeGuide?
 
@@ -25,6 +26,24 @@ struct GuideShelf: View {
                         }
                         Text("Python · Available offline").font(.subheadline).foregroundStyle(Folio.secondary)
                         GuideList { selected = $0 }
+                        Divider()
+                        Button {
+                            onLookup()
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                    .font(.headline).frame(width: 44, height: 44)
+                                    .background(Folio.accentText.opacity(0.09), in: Circle())
+                                Text("Open a GitHub repository")
+                                    .font(.body.weight(.medium)).multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                Image(systemName: "arrow.right").font(.subheadline.weight(.medium))
+                            }.contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressFeedbackStyle()).foregroundStyle(Folio.accentText)
+                        .accessibilityIdentifier("guides.lookup")
                     }.padding(22).frame(maxWidth: 600).frame(maxWidth: .infinity)
                 }
             }

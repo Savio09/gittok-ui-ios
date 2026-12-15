@@ -260,7 +260,20 @@ import XCTest
         app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.index." + UUID().uuidString
         app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
         app.launch()
-        openRepository(in: app, slug: slug)
+        let learn = app.buttons["guides.open"]
+        XCTAssertTrue(learn.waitForExistence(timeout: 15))
+        learn.tap()
+        let lookup = app.buttons["guides.lookup"]
+        XCTAssertTrue(lookup.waitForExistence(timeout: 8))
+        if !lookup.isHittable { app.swipeUp() }
+        attachScreen(app, name: "Learn")
+        lookup.tap()
+        let input = app.textFields["lookup.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText(slug)
+        attachScreen(app, name: "Lookup")
+        app.buttons["lookup.submit"].tap()
         if env["GITTOK_INDEX_EXPECT_COLD"] == "1" {
             XCTAssertTrue(app.descendants(matching: .any)["trace.preparing"].firstMatch.waitForExistence(timeout: 60))
             attachScreen(app, name: "Indexing")

@@ -113,6 +113,8 @@ struct FolioAppShell: View {
             case .guides:
                 GuideShelf { address in
                     navigation.stage(RepositoryRoute(intent: walkthrough.restoreProject(address)), owner: walkthrough)
+                } onLookup: {
+                    navigation.pendingLookup = true
                 }.environment(preferences)
             case .settings:
                 NavigationStack { SettingsView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { navigation.sheet = nil } } } }

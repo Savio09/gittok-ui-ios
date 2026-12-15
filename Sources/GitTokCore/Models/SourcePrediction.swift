@@ -46,10 +46,12 @@ extension SourceTrace {
             guard assertion.contains(e.expression), assertion.contains(e.expected) else { return nil }
             proof = Excerpt(path: test.path, start: test.start, end: test.end, code: excerpt.code,
                             focusStart: e.line, focusEnd: e.line)
-            if callLine < e.line {
+            if test.start < e.line {
+                // Inline assertions can still rely on a setup block (for example, a test clock).
+                let highlight = callLine < e.line ? callLine : nil
                 context = Excerpt(path: test.path, start: test.start, end: e.line - 1,
                                   code: lines.prefix(e.line - test.start).joined(separator: "\n"),
-                                  focusStart: callLine, focusEnd: callLine)
+                                  focusStart: highlight, focusEnd: highlight)
             }
             prompt = "What value does line \(e.line) expect for \(e.expression)?"
             why = "The assertion on line \(e.line) checks for \(e.expected)."

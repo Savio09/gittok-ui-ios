@@ -2,14 +2,14 @@ import XCTest
 @testable import GitTokCore
 
 final class SourcePredictionTests: XCTestCase {
-    private func trace(changing transform: (inout [String: Any]) -> Void = { _ in }) throws -> SourceTrace {
+    private func trace(inline: Bool = false, changing transform: (inout [String: Any]) -> Void = { _ in }) throws -> SourceTrace {
         var example: [String: Any] = ["kind": "test", "line": 9, "expression": "value", "expected": "42", "alternative": "43"]
         transform(&example)
         let block: [String: Any] = [
             "title": "Add", "explanation": "Increment a number", "symbol": "next_value", "caller_count": 2,
             "path": "lib.py", "start": 2, "end": 2, "code": "return inc(n)", "example": example,
-            "test": ["path": "test_lib.py", "symbol": "test_next", "start": 8, "end": 9, "call_line": 8,
-                     "code": "value = next_value(41)\nassert value == 42"] as [String: Any]
+            "test": ["path": "test_lib.py", "symbol": "test_next", "start": 8, "end": 9, "call_line": inline ? 9 : 8,
+                     "code": inline ? "n = 41\nassert next_value(n) == 42" : "value = next_value(41)\nassert value == 42"] as [String: Any]
         ]
         let data = try JSONSerialization.data(withJSONObject: [
             "repo_id": 1, "slug": "org/lib", "commit": String(repeating: "b", count: 40), "origin": "local_static",
@@ -28,6 +28,13 @@ final class SourcePredictionTests: XCTestCase {
         XCTAssertEqual(prediction.source.highlightedLines, 9...9)
         XCTAssertEqual(prediction.citation.fragment, "L8-L9")
         XCTAssertTrue(prediction.isAssertion)
+    }
+
+    func testInlineAssertionShowsSetupWithoutGivingAwayTheAnswer() throws {
+        let prediction = try XCTUnwrap(trace(inline: true) { $0["expression"] = "next_value(n)" }.prediction(at: 0))
+        XCTAssertEqual(prediction.context?.code, "n = 41")
+        XCTAssertNil(prediction.context?.highlightedLines)
+        XCTAssertEqual(prediction.source.highlightedLines, 9...9)
     }
 
     func testDocumentationAndTestsStayDistinct() throws {
