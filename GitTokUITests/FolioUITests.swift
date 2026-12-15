@@ -315,6 +315,9 @@ import XCTest
     }
 
     func testConcreteWithdrawalClosesCopiedPaidEvidenceAndPersistsSourceSaved() async throws {
+        // Includes the initial cold launch and a second launch to verify persistence.
+        executionTimeAllowance = 180
+        continueAfterFailure = false
         let (app, endpoint) = try application("paid-withdrawal")
         app.launchForReturningUser(); openProject(app)
         let story = app.staticTexts["preview.story"]
@@ -324,6 +327,11 @@ import XCTest
         XCTAssertEqual(bookmark.value as? String, "Saved")
         let before = try await metrics(endpoint)
         XCTAssertEqual(before["posts"] as? Int, 1)
+        // The peer GET has a real 20-second network deadline. Finish scrolling
+        // before it starts and attach the captured image after releasing it.
+        let evidenceButton = app.buttons["preview.sources"]
+        reveal(evidenceButton, in: app)
+        XCTAssertTrue(evidenceButton.isHittable)
         _ = try await fixtureControl(endpoint, "arm-withdrawal")
         action("observe-paid-peer", app)
         let deadline = Date().addingTimeInterval(5)
@@ -332,15 +340,17 @@ import XCTest
             try await Task.sleep(for: .milliseconds(50)); pending = try await metrics(endpoint)
         }
         XCTAssertEqual(pending["gets"] as? Int, 1)
-        let evidenceButton = app.buttons["preview.sources"]
-        reveal(evidenceButton, in: app); evidenceButton.tap()
+        evidenceButton.tap()
         let sheet = app.otherElements["evidence.sheet"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Ordinary evidence opening must preserve its paid copy")
-        let opened = XCTAttachment(screenshot: app.screenshot()); opened.name = "paid-evidence-before-concrete-withdrawal"; opened.lifetime = .keepAlways; add(opened)
+        let snapshot = XCUIScreen.main.screenshot()
         let released = try await fixtureControl(endpoint, "release-withdrawal")
+        let opened = XCTAttachment(screenshot: snapshot)
+        opened.name = "paid-evidence-before-concrete-withdrawal"
+        opened.lifetime = .keepAlways
+        add(opened)
         XCTAssertEqual(released["released"] as? Int, 1)
-        let dismissed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)
-        await fulfillment(of: [dismissed], timeout: 10)
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 10), "Withdrawal must dismiss the copied evidence")
         XCTAssertFalse(story.exists, "The invalid paid story must not return after copied sheet dismissal")
         XCTAssertTrue(app.staticTexts["preview.title"].exists)
         let after = try await metrics(endpoint)

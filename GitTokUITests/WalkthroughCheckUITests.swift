@@ -40,6 +40,11 @@ import XCTest
         app.buttons["fixture.controls"].tap()
         let button = app.buttons["fixture." + name]; XCTAssertTrue(button.waitForExistence(timeout: 3)); button.tap()
     }
+    private func assertMinimumHeight(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        // Subtracting fractional screen coordinates can report 44 as
+        // 43.999999999999986. Allow only floating-point roundoff.
+        XCTAssertGreaterThanOrEqual(control.frame.height, 44 - 1e-9, file: file, line: line)
+    }
     private func check(_ app: XCUIApplication) {
         let button = app.buttons["walkthrough.check-new"]
         let ready = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
@@ -47,7 +52,7 @@ import XCTest
             XCTFail("Walkthrough availability check never became tappable")
             return
         }
-        XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+        assertMinimumHeight(button)
         button.tap()
     }
     private func available(_ app: XCUIApplication) {
@@ -92,7 +97,7 @@ import XCTest
             XCTFail("Storage retry control missing after \(counts["advice"] as? Int ?? 0) availability requests")
             return
         }
-        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        assertMinimumHeight(retry)
         retry.tap()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: retry)], timeout: 8), .completed)
         let recovered = try await metrics(url)
@@ -100,7 +105,7 @@ import XCTest
         XCTAssertFalse(app.staticTexts["walkthrough.availability"].exists)
         let access = app.buttons["walkthrough.resume-access"]
         XCTAssertTrue(access.waitForExistence(timeout: 5))
-        XCTAssertGreaterThanOrEqual(access.frame.height, 44)
+        assertMinimumHeight(access)
         access.tap()
         check(app); available(app)
         let after = try await metrics(url)
