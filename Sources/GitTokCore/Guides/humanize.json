@@ -1,0 +1,69 @@
+{
+  "trace": {
+    "repo_id": 466683324,
+    "slug": "python-humanize/humanize",
+    "commit": "14c36545fde4ae3798ea1a54010d14672e149f4c",
+    "title": "How timestamps become words",
+    "tracked": 90,
+    "indexed": 13,
+    "partial": false,
+    "unresolved_or_external": 737,
+    "blocks": [
+      {
+        "title": "Which way in time?",
+        "explanation": "To write “a minute ago”, Humanize needs both a direction and a distance. This call separates them.",
+        "symbol": "naturaltime",
+        "path": "src/humanize/time.py",
+        "start": 295,
+        "end": 303,
+        "code": "    date, delta = _date_and_delta(value, now=now)\n    if date is None:\n        return str(value)\n    # determine tense by value only if datetime/timedelta were passed\n    if isinstance(value, (dt.datetime, dt.timedelta)):\n        future = date > now\n\n    ago = _(\"%s from now\") if future else _(\"%s ago\")\n    delta = naturaldelta(delta, months, minimum_unit)",
+        "focus_start": 295,
+        "focus_end": 295,
+        "contribution": "Check a future date as well. A countdown should say “from now”.",
+        "test": {
+          "path": "tests/test_time.py",
+          "symbol": "test_naturaltime",
+          "start": 201,
+          "end": 213,
+          "call_line": 213,
+          "code": "        (22.5, \"22 seconds ago\"),\n        (23.5, \"24 seconds ago\"),\n        (23.9, \"24 seconds ago\"),\n        (30, \"30 seconds ago\"),\n        (NOW - dt.timedelta(days=365 * 2 + 65), \"2 years ago\"),\n        (NOW - dt.timedelta(days=365 + 4), \"1 year, 4 days ago\"),\n        (\"NaN\", \"NaN\"),\n    ],\n)\ndef test_naturaltime(\n    test_input: dt.datetime | dt.timedelta | float, expected: str\n) -> None:\n    assert humanize.naturaltime(test_input) == expected"
+        }
+      },
+      {
+        "title": "Round the seconds",
+        "explanation": "For a number, the default path rounds before building the time gap. Python sends a tie to the nearest even integer.",
+        "symbol": "_date_and_delta",
+        "path": "src/humanize/time.py",
+        "start": 84,
+        "end": 91,
+        "code": "    else:\n        try:\n            value = value if precise else round(value)\n            delta = dt.timedelta(seconds=value)\n            date = now - delta\n        except (ValueError, TypeError):\n            return None, value\n    return date, _abs_timedelta(delta)",
+        "focus_start": 86,
+        "focus_end": 91,
+        "contribution": "Test 22.5 alongside 23.5 before changing precision. They round in opposite directions."
+      },
+      {
+        "title": "Keep the distance",
+        "explanation": "The date carries the direction. Taking the absolute value lets past and future dates share the same duration formatter.",
+        "symbol": "_abs_timedelta",
+        "path": "src/humanize/time.py",
+        "start": 55,
+        "end": 64,
+        "code": "def _abs_timedelta(delta: dt.timedelta) -> dt.timedelta:\n    \"\"\"Return an \"absolute\" value for a timedelta, always representing a time distance.\n\n    Args:\n        delta (datetime.timedelta): Input timedelta.\n\n    Returns:\n        datetime.timedelta: Absolute timedelta.\n    \"\"\"\n    return abs(delta)",
+        "focus_start": 64,
+        "focus_end": 64,
+        "contribution": "Pair equal gaps on either side of now. Only the tense should change."
+      }
+    ]
+  },
+  "license": "Copyright (c) 2010-2020 Jason Moiron and Contributors\n\nPermission is hereby granted, free of charge, to any person obtaining\na copy of this software and associated documentation files (the\n\"Software\"), to deal in the Software without restriction, including\nwithout limitation the rights to use, copy, modify, merge, publish,\ndistribute, sublicense, and/or sell copies of the Software, and to\npermit persons to whom the Software is furnished to do so, subject to\nthe following conditions:\n\nThe above copyright notice and this permission notice shall be\nincluded in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND\nNONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE\nLIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION\nWITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n",
+  "question": {
+    "step": 0,
+    "prompt": "What will 23.5 seconds display?",
+    "options": [
+      "23 seconds ago",
+      "24 seconds ago"
+    ],
+    "answer": 1,
+    "why": "24 is even. At the halfway point, round() picks the even neighbor. Try 22.5 in the same test."
+  }
+}

@@ -160,6 +160,12 @@ import Observation
         guard current() else { throw CancellationError() }
         return bytes
     }
+    public var visibleCodeGuide: CodeGuide? {
+        guard !sourceDenied, !walkthroughIdentityMismatch, let sourcePreview, let preview else { return nil }
+        return CodeGuide.collection.first { guide in
+            guide.matchesRevision(of: sourcePreview) && guide.matchesRevision(of: preview)
+        }
+    }
     public var visibleSourceTrace: SourceTrace? {
         guard !sourceDenied, !walkthroughIdentityMismatch, let sourcePreview,
               let trace = sourcePreview.sourceTrace, trace.matches(sourcePreview),

@@ -1,0 +1,69 @@
+{
+  "trace": {
+    "repo_id": 6220331,
+    "slug": "un33k/python-slugify",
+    "commit": "1993bc32d58d5ef1d4dcd3aaf740369c9671cdb2",
+    "title": "Which words fit in a short URL?",
+    "tracked": 45,
+    "indexed": 18,
+    "partial": false,
+    "unresolved_or_external": 780,
+    "blocks": [
+      {
+        "title": "Pick the rulebook",
+        "explanation": "A slug is the part of a URL made from a title. By default, slugify uses the original rules to keep old links working.",
+        "symbol": "slugify",
+        "path": "slugify/slugify.py",
+        "start": 280,
+        "end": 287,
+        "code": "    if algorithm not in ('legacy', 'modern'):\n        raise ValueError(\"algorithm must be 'legacy' or 'modern'\")\n    if algorithm == 'legacy':\n        return _legacy_slugify(\n            text, entities, decimal, hexadecimal, max_length, word_boundary,\n            separator, save_order, stopwords, regex_pattern, lowercase,\n            replacements, allow_unicode,\n            replacement_stage=replacement_stage, backend=backend)",
+        "focus_start": 282,
+        "focus_end": 283,
+        "contribution": "Try new rules in the modern algorithm. The project keeps the legacy path frozen.",
+        "test": {
+          "path": "tests/test_legacy.py",
+          "symbol": "test_word_boundary",
+          "start": 76,
+          "end": 83,
+          "call_line": 78,
+          "code": "    def test_word_boundary(self):\n        txt = 'jaja---lol-méméméoo--a'\n        r = slugify(txt, max_length=15, word_boundary=True)\n        self.assertEqual(r, \"jaja-lol-a\")\n\n        txt = 'jaja---lol-méméméoo--a'\n        r = slugify(txt, max_length=17, word_boundary=True)\n        self.assertEqual(r, \"jaja-lol-mememeoo\")"
+        }
+      },
+      {
+        "title": "Set a length limit",
+        "explanation": "With a limit, cleaned words go to smart_truncate. The final separator is swapped in afterward.",
+        "symbol": "slugify",
+        "path": "slugify/_legacy.py",
+        "start": 157,
+        "end": 163,
+        "code": "    if replacements and replacement_stage in ('both', 'post'):\n        for old, new in replacements:\n            text = text.replace(old, new)\n\n    if max_length > 0:\n        text = smart_truncate(text, max_length, word_boundary, DEFAULT_SEPARATOR, save_order)\n    return text.replace(DEFAULT_SEPARATOR, separator) if separator != DEFAULT_SEPARATOR else text",
+        "focus_start": 161,
+        "focus_end": 162,
+        "contribution": "Compare a dash with a two-character separator. Count the characters in the final URL."
+      },
+      {
+        "title": "Skip a long word",
+        "explanation": "With whole words enabled, a word that won’t fit can be skipped. A shorter word later in the title can still make the cut.",
+        "symbol": "smart_truncate",
+        "path": "slugify/_legacy.py",
+        "start": 91,
+        "end": 104,
+        "code": "    truncated = ''\n    for word in string.split(separator):\n        if word:\n            next_len = len(truncated) + len(word)\n            if next_len < max_length:\n                truncated += '{}{}'.format(word, separator)\n            elif next_len == max_length:\n                truncated += '{}'.format(word)\n                break\n            elif save_order:\n                break\n    if not truncated:\n        truncated = string[:max_length]\n    return truncated.strip(separator)",
+        "focus_start": 94,
+        "focus_end": 101,
+        "contribution": "Add a case with save_order turned on. Check where the loop stops."
+      }
+    ]
+  },
+  "license": "The MIT License\n\nCopyright (c) Val Neekman @ Neekware Inc. http://neekware.com\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.\n",
+  "question": {
+    "step": 0,
+    "prompt": "Fit jaja-lol-mememeoo-a into 15 characters using whole words. What stays?",
+    "options": [
+      "jaja-lol-a",
+      "jaja-lol"
+    ],
+    "answer": 0,
+    "why": "The long word won’t fit. With save_order off, the loop can still include the final “a”."
+  }
+}
