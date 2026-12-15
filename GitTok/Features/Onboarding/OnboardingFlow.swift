@@ -54,40 +54,21 @@ struct OnboardingFlow: View {
             .sensoryFeedback(.selection, trigger: draft.profile)
     }
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(editing ? "Your interests" : "Learn from real code.")
-                .font(Folio.serif(44, relativeTo: .largeTitle)).tracking(-1.2)
+                .font(Folio.serif(42, relativeTo: .largeTitle)).tracking(-1.2)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("onboarding.welcome")
-            Text(editing ? "Choose the languages and projects you want to see first." : "Trace a feature, read its tests, and save a project you’d like to work on.")
-                .font(.body).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
-            if let onOpenExample, let example = try? RepoAddress("tartley/colorama") {
-                Button {
+            if editing {
+                Text("Choose the languages and projects you want to see first.")
+                    .font(.body).foregroundStyle(Folio.secondary)
+            } else if let onOpenExample {
+                Text("Choose a Python walkthrough.").font(.body).foregroundStyle(Folio.secondary)
+                GuideList(onboarding: true) { guide in
+                    guard let address = try? RepoAddress(guide.id) else { return }
                     finish(skipped: true)
-                    onOpenExample(example)
-                } label: {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Label(example.slug, systemImage: "book.pages")
-                            .font(.subheadline.monospaced()).foregroundStyle(Folio.accentLight)
-                        Text("How does Colorama turn codes into color?")
-                            .font(Folio.serif(26)).fixedSize(horizontal: false, vertical: true)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("write(text)")
-                            Label("write_and_convert(text)", systemImage: "arrow.turn.down.right")
-                                .foregroundStyle(Folio.tint(for: "backend"))
-                        }.font(.footnote.monospaced()).fixedSize(horizontal: false, vertical: true)
-                        Divider().overlay(Folio.paper.opacity(0.35))
-                        HStack {
-                            Text("Open Python example")
-                            Spacer()
-                            Image(systemName: "arrow.right")
-                        }.font(.subheadline.weight(.semibold))
-                    }
-                    .multilineTextAlignment(.leading).foregroundStyle(Folio.paper)
-                    .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Folio.olive, in: RoundedRectangle(cornerRadius: 16))
+                    onOpenExample(address)
                 }
-                .buttonStyle(.plain).accessibilityIdentifier("onboarding.example")
             }
             if !account.signedIn && account.clerk != nil {
                 Button("Sign in", action: onSignIn).font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("onboarding.sign-in")
@@ -183,7 +164,7 @@ struct OnboardingFlow: View {
                 if draft.step == .goals { finish() }
                 else { draft.step = OnboardingStep(rawValue: draft.step.rawValue + 1) ?? .goals }
             } label: { HStack { Text(draft.step == .welcome ? "Choose interests" : draft.step == .goals ? editing ? "Save profile" : "Explore projects" : "Continue"); Spacer(); Image(systemName: "arrow.right") } }
-                .buttonStyle(FolioButtonStyle()).accessibilityIdentifier("onboarding.continue")
+                .buttonStyle(FolioButtonStyle()).clipShape(RoundedRectangle(cornerRadius: 14)).accessibilityIdentifier("onboarding.continue")
             if !dynamicTypeSize.isAccessibilitySize && draft.step != .welcome { editabilityNote }
         }.padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12).background(Folio.paper)
     }

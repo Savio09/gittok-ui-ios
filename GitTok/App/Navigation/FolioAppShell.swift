@@ -9,7 +9,7 @@ struct RepositoryRoute: Hashable {
     var address: RepoAddress { intent.address }
 }
 enum AppTab: String, CaseIterable { case discover, saved, profile }
-enum AppSheet: String, Identifiable { case search, filters, lookup, settings, account; var id: String { rawValue } }
+enum AppSheet: String, Identifiable { case search, filters, lookup, settings, account, guides; var id: String { rawValue } }
 
 /// Retained outside source-client, current-account and session view identities.
 @MainActor @Observable final class FolioNavigation {
@@ -84,7 +84,7 @@ struct FolioAppShell: View {
         TabView(selection: $navigation.tab) {
             navigationStack(for: .discover) {
                 FolioDiscoverView(store: feed, results: results, personalized: $personalized, filter: $filter, languages: languages,
-                    onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onFilters: { present(.filters) }, onSettings: { present(.settings) }, onOpen: open)
+                    onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onFilters: { present(.filters) }, onSettings: { present(.settings) }, onGuides: { present(.guides) }, onOpen: open)
             }.tabItem { Label("Discover", systemImage: "safari").accessibilityIdentifier("nav.discover") }.tag(AppTab.discover)
             navigationStack(for: .saved) {
                 FolioSavedView(onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onExplore: { select(.discover, reset: true) }, onOpen: openSaved)
@@ -110,6 +110,10 @@ struct FolioAppShell: View {
                 FolioFilterSheet(selection: $filter, languages: languages, count: results.count)
             case .lookup: LookupView { address in navigation.stage(RepositoryRoute(intent: walkthrough.openProject(address)), owner: walkthrough) }
             case .account: AccountSheet()
+            case .guides:
+                GuideShelf { address in
+                    navigation.stage(RepositoryRoute(intent: walkthrough.restoreProject(address)), owner: walkthrough)
+                }.environment(preferences)
             case .settings:
                 NavigationStack { SettingsView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { navigation.sheet = nil } } } }
             }
