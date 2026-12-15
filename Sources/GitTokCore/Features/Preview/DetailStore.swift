@@ -107,7 +107,7 @@ import Observation
     public var indexSelection: SourceIndexSelection? {
         guard sourceCheck == .succeeded, !sourceDenied, !walkthroughIdentityMismatch,
               let repo = sourcePreview, preview?.isWalkthrough == false, let id = repo.githubId, id > 0,
-              repo.sourceTrace == nil, let commit = repo.indexRevision, commit.utf8.count == 40,
+              repo.sourceTrace == nil, visibleCodeGuide == nil, let commit = repo.indexRevision, commit.utf8.count == 40,
               commit.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
               let address = try? RepoAddress(repo.slug) else { return nil }
         return SourceIndexSelection(address: address, id: id, commit: commit)

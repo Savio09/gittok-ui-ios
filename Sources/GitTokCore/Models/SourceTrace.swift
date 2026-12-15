@@ -1,6 +1,7 @@
 import Foundation
 
 public struct SourceTrace: Codable, Sendable {
+    public let origin: String?
     public let repoId: Int64
     public let slug: String
     public let commit: String
@@ -28,6 +29,9 @@ public struct SourceTrace: Codable, Sendable {
     }
 
     public struct Block: Codable, Sendable {
+        public let callName: String?
+        public let callerCount: Int?
+        let example: Example?
         public let title: String
         public let explanation: String
         public let symbol: String
@@ -85,7 +89,7 @@ public struct SourceTrace: Codable, Sendable {
         return citation(path: test.path, start: test.start, end: test.end)
     }
 
-    private func citation(path: String, start: Int, end: Int) -> URL? {
+    func citation(path: String, start: Int, end: Int) -> URL? {
         let segments = path.split(separator: "/", omittingEmptySubsequences: false)
         guard validRevision, (try? RepoAddress(slug)) != nil, !segments.isEmpty,
               !path.contains("\\"), path.rangeOfCharacter(from: .controlCharacters) == nil,
