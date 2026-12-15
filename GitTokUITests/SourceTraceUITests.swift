@@ -257,45 +257,103 @@ import XCTest
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.index." + UUID().uuidString
         app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
         app.launch()
         openRepository(in: app, slug: slug)
         if env["GITTOK_INDEX_EXPECT_COLD"] == "1" {
             XCTAssertTrue(app.descendants(matching: .any)["trace.preparing"].firstMatch.waitForExistence(timeout: 60))
+            attachScreen(app, name: "Indexing")
         }
         let card = app.buttons["trace.open"]
-        XCTAssertTrue(card.waitForExistence(timeout: 420))
+        XCTAssertTrue(card.waitForExistence(timeout: 180))
+        attachScreen(app, name: "Project")
         card.tap()
         let path = app.staticTexts["trace.path"]
         XCTAssertTrue(path.waitForExistence(timeout: 8))
         let first = path.label
         var visited: [String] = []
+        var locations: [String] = []
         let next = app.buttons["trace.next"]
+        let lines = app.staticTexts["trace.lines"]
+        let expect = env["GITTOK_INDEX_EXPECT_EXAMPLE"]
         repeat {
             if !visited.isEmpty { next.tap() }
             XCTAssertTrue(path.label.hasSuffix(".py"))
-            XCTAssertNotEqual(path.label, visited.last)
-            XCTAssertTrue(app.staticTexts["trace.lines"].label.contains(revision.prefix(7)))
+            // Two connected functions may live in the same file.
+            let location = path.label + "#" + lines.label
+            XCTAssertFalse(locations.contains(location))
+            locations.append(location)
+            XCTAssertTrue(lines.label.contains(revision.prefix(7)))
             XCTAssertFalse(app.staticTexts["trace.code"].label.isEmpty)
+            XCTAssertFalse(app.staticTexts["trace.explanation"].label.isEmpty)
+            XCTAssertFalse(app.staticTexts["trace.contribution"].label.isEmpty)
             assertSourceCitation(in: app)
             visited.append(path.label)
-            attachScreen(app, name: "connected-block-\(visited.count)")
+            attachScreen(app, name: "Step \(visited.count)")
+            if visited.count == 1, let expect {
+                exercisePrediction(in: app, kind: expect)
+                let test = app.buttons["trace.test"]
+                for _ in 0..<4 where !test.isHittable { app.swipeUp() }
+                XCTAssertTrue(test.isHittable)
+                attachScreen(app, name: "Contribution")
+                test.tap()
+                XCTAssertTrue(app.staticTexts["trace.test.code"].waitForExistence(timeout: 5))
+                XCTAssertFalse(app.staticTexts["trace.test.code"].label.isEmpty)
+                assertSourceCitation(in: app, scope: "trace.test")
+                attachScreen(app, name: "Direct test")
+                app.buttons["trace.test.close"].tap()
+            }
         } while next.exists && visited.count < 10
         XCTAssertFalse(next.exists)
         XCTAssertGreaterThanOrEqual(visited.count, 2)
         if let paths = env["GITTOK_INDEX_PATHS"] {
             XCTAssertEqual(visited, paths.components(separatedBy: ","))
         }
-        for previous in visited.dropLast().reversed() {
+        for previous in locations.dropLast().reversed() {
             app.buttons["trace.previous"].tap()
-            XCTAssertEqual(path.label, previous)
+            XCTAssertEqual(path.label + "#" + lines.label, previous)
         }
+        let save = app.buttons["trace.save"]
+        save.tap()
+        XCTAssertEqual(save.value as? String, "Saved")
         app.terminate()
         app.launch()
-        openRepository(in: app, slug: slug)
+        let saved = app.tabBars.buttons["Saved"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 15))
+        saved.tap()
+        let row = app.buttons["saved." + slug]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
         XCTAssertTrue(card.waitForExistence(timeout: 45))
         card.tap()
+        XCTAssertTrue(path.waitForExistence(timeout: 6))
         XCTAssertEqual(path.label, first)
+        XCTAssertEqual(lines.label, String(locations[0].dropFirst(first.count + 1)))
+        XCTAssertEqual(save.value as? String, "Saved")
+    }
+
+    private func exercisePrediction(in app: XCUIApplication, kind: String) {
+        let button = app.buttons["trace.predict"]
+        for _ in 0..<4 where !button.isHittable { app.swipeUp() }
+        XCTAssertTrue(button.isHittable)
+        button.tap()
+        let heading = app.staticTexts["trace.predict.kind"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 6))
+        XCTAssertTrue(heading.label.contains(kind == "test" ? "Test source" : "Documented example"))
+        let proof = app.staticTexts["trace.proof.code"]
+        XCTAssertFalse(proof.exists)
+        attachScreen(app, name: "Prediction")
+        app.buttons["trace.choice.0"].tap()
+        XCTAssertTrue(proof.waitForExistence(timeout: 5))
+        if !app.staticTexts["trace.result"].label.hasPrefix("Correct") {
+            app.buttons["trace.choice.1"].tap()
+        }
+        XCTAssertTrue(app.staticTexts["trace.result"].label.hasPrefix("Correct"))
+        XCTAssertFalse(proof.label.isEmpty)
+        assertSourceCitation(in: app, scope: "trace.proof")
+        attachScreen(app, name: "Evidence")
+        app.buttons["trace.predict.close"].tap()
     }
 
     private func assertSourceCitation(in app: XCUIApplication, scope: String = "trace") {

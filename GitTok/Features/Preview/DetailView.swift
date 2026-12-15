@@ -47,7 +47,8 @@ struct DetailView: View {
                         Button("Try again") { Task { await store.load(address) } }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("detail.retry")
                     } else if let repo = store.preview {
                         let guide = store.visibleCodeGuide
-                        let studying = guide != nil && !repo.isWalkthrough && repo.media == nil
+                        let studying = (guide != nil || store.visibleSourceTrace?.indexedLesson == true || selection != nil)
+                            && !repo.isWalkthrough && repo.media == nil
                         if let progress = store.walkthroughProgress {
                             HStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
@@ -144,12 +145,12 @@ struct DetailView: View {
                             case .preparing:
                                 HStack(spacing: 12) {
                                     ProgressView()
-                                    Text("Tracing calls across source files…").font(.subheadline)
+                                    Text("Following calls and looking for tests…").font(.subheadline)
                                 }.accessibilityElement(children: .combine).accessibilityIdentifier("trace.preparing")
                             case .failed, .unavailable:
-                                Text("The code trace is currently unavailable.").font(.footnote).foregroundStyle(.secondary)
+                                Text("Couldn’t finish the walkthrough. You can still read the project sources.").font(.footnote).foregroundStyle(.secondary)
                             case .unsupported:
-                                Text("No supported code trace for this revision.").font(.footnote).foregroundStyle(.secondary)
+                                Text("No connected Python walkthrough for this version.").font(.footnote).foregroundStyle(.secondary)
                             case .ready: EmptyView()
                             }
                         }
