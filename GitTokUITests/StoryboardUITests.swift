@@ -8,7 +8,9 @@ import XCTest
         XCUIApplication().terminate()
         var restorationError: Error?
         do {
-            settings.activate()
+            // A suspended Settings process can disappear between finding the
+            // switch and reading its value. Restore in a fresh session.
+            settings.launch()
             let toggle = try reduceMotionSwitch()
             try setReduceMotion(toggle, value: original)
             motionCapture("reduce-motion-restored-\(original)", app: settings, elements: [toggle])
@@ -101,6 +103,7 @@ import XCTest
         motionCapture("reduce-motion-original-\(enabled)", app: settings, elements: [toggle])
         try setReduceMotion(toggle, value: enabled ? "1" : "0")
         motionCapture("reduce-motion-requested-\(enabled)", app: settings, elements: [toggle])
+        settings.terminate()
 
         let app = XCUIApplication()
         app.configureWalkthroughFixture("visual-walkthrough")
