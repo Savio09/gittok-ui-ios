@@ -20,12 +20,18 @@ import XCTest
         XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 10))
         app.buttons["onboarding.continue"].tap()
         let zig = app.buttons["onboarding.choice.Zig"]
-        reach(zig, in: app)
-        guard zig.exists else { XCTFail("The first editor must offer the loaded Zig language."); return }
-        XCTAssertTrue(zig.isHittable); zig.tap()
-        XCTAssertEqual(zig.value as? String, "Selected")
-        zig.tap(); XCTAssertTrue(zig.exists); XCTAssertEqual(zig.value as? String, "Not selected")
-        zig.tap(); XCTAssertEqual(zig.value as? String, "Selected")
+        continueAfterFailure = false
+        for expected in ["Selected", "Not selected", "Selected"] {
+            // A partly visible language can be hittable behind Continue. Keep its
+            // center in the editor and verify each tap before sending the next.
+            reachEditorControl(zig, in: app)
+            XCTAssertTrue(zig.isHittable)
+            zig.tap()
+            let selection = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND value == %@", expected), object: zig)
+            XCTAssertEqual(XCTWaiter.wait(for: [selection], timeout: 5), .completed,
+                           "Zig should remain in the editor and read \(expected) after one tap")
+        }
         let screenshot = XCTAttachment(screenshot: app.screenshot()); screenshot.name = "loaded-language-selection"; screenshot.lifetime = .keepAlways; add(screenshot)
     }
     private func continueFlow(_ app: XCUIApplication) { app.buttons["onboarding.continue"].tap() }
