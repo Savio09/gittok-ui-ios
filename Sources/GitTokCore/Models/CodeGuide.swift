@@ -13,6 +13,8 @@ public struct CodeGuide: Decodable, Sendable, Identifiable {
 
     public let trace: SourceTrace
     public let question: Question
+    /// A call may use a local import alias rather than the definition name.
+    public let callNames: [String]?
     public let license: String
     public var id: String { trace.slug }
 
@@ -22,6 +24,7 @@ public struct CodeGuide: Decodable, Sendable, Identifiable {
         guard let resource = Bundle.module.url(forResource: name, withExtension: "json"),
               let data = try? Data(contentsOf: resource),
               let guide = try? decoder.decode(Self.self, from: data),
+              guide.callNames == nil || guide.callNames?.count == guide.trace.blocks.count - 1,
               guide.trace.blocks.indices.contains(guide.question.step),
               guide.question.options.indices.contains(guide.question.answer),
               guide.trace.blocks[guide.question.step].test?.excerpt != nil else { return nil }

@@ -8,8 +8,14 @@ final class CodeGuideTests: XCTestCase {
         for guide in CodeGuide.collection {
             let trace = guide.trace
             XCTAssertTrue(guide.license.contains("Copyright"))
-            for block in trace.blocks {
-                XCTAssertNotNil(block.excerpt.highlightedLines)
+            for (i, block) in trace.blocks.enumerated() {
+                let focus = try XCTUnwrap(block.excerpt.highlightedLines)
+                if i + 1 < trace.blocks.count {
+                    let call = guide.callNames?[i] ?? trace.blocks[i + 1].symbol
+                    let lines = block.excerpt.displayLines
+                    XCTAssertTrue(focus.contains { lines[$0 - block.start].contains(call + "(") },
+                                  "\(trace.slug) needs to highlight the next call to \(call)")
+                }
                 XCTAssertTrue(try XCTUnwrap(trace.citation(block)).path.contains("/blob/\(trace.commit)/"))
                 XCTAssertFalse(try XCTUnwrap(block.contribution).isEmpty)
             }

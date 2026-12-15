@@ -31,19 +31,19 @@
       },
       {
         "title": "Round the seconds",
-        "explanation": "For a number, the default path rounds before building the time gap. Python sends a tie to the nearest even integer.",
+        "explanation": "Python rounds ties to the nearest even integer. Here 23.5 becomes 24 before the time gap is made positive.",
         "symbol": "_date_and_delta",
         "path": "src/humanize/time.py",
         "start": 84,
         "end": 91,
         "code": "    else:\n        try:\n            value = value if precise else round(value)\n            delta = dt.timedelta(seconds=value)\n            date = now - delta\n        except (ValueError, TypeError):\n            return None, value\n    return date, _abs_timedelta(delta)",
-        "focus_start": 86,
+        "focus_start": 91,
         "focus_end": 91,
         "contribution": "Test 22.5 alongside 23.5 before changing precision. They round in opposite directions."
       },
       {
         "title": "Keep the distance",
-        "explanation": "The date carries the direction. Taking the absolute value lets past and future dates share the same duration formatter.",
+        "explanation": "A reminder tomorrow and a post from yesterday can both be a day away. abs keeps that distance positive.",
         "symbol": "_abs_timedelta",
         "path": "src/humanize/time.py",
         "start": 55,

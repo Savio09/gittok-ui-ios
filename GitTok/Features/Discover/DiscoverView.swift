@@ -108,9 +108,9 @@ struct FolioDiscoverView: View {
     }
     private func chip(_ value: String) -> some View {
         Button { filter = value } label: {
-            Text(value == "All" ? "Popular" : value).font(.caption2.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 7)
-                .foregroundStyle(filter == value ? Folio.paper : Folio.ink).background(filter == value ? Folio.ink : .clear, in: RoundedRectangle(cornerRadius: 3))
-                .overlay(RoundedRectangle(cornerRadius: 3).stroke(filter == value ? Folio.ink : Folio.rule)).frame(minHeight: 44)
+            Text(value == "All" ? "Popular" : value).font(.caption.weight(.medium)).padding(.horizontal, 13).padding(.vertical, 7)
+                .foregroundStyle(filter == value ? Folio.paper : Folio.ink).background(filter == value ? Folio.ink : .clear, in: Capsule())
+                .overlay(Capsule().stroke(filter == value ? Folio.ink : Folio.rule)).frame(minHeight: 44)
         }.accessibilityAddTraits(filter == value ? .isSelected : []).accessibilityIdentifier("filter.\(value)")
     }
 }

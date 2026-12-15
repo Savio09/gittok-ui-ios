@@ -10,7 +10,7 @@
     "unresolved_or_external": 780,
     "blocks": [
       {
-        "title": "Pick the rulebook",
+        "title": "Choose the algorithm",
         "explanation": "A slug is the part of a URL made from a title. By default, slugify uses the original rules to keep old links working.",
         "symbol": "slugify",
         "path": "slugify/slugify.py",
@@ -31,7 +31,7 @@
       },
       {
         "title": "Set a length limit",
-        "explanation": "With a limit, cleaned words go to smart_truncate. The final separator is swapped in afterward.",
+        "explanation": "This second slugify lives in _legacy.py. It shortens the text before swapping dashes for your separator.",
         "symbol": "slugify",
         "path": "slugify/_legacy.py",
         "start": 157,
@@ -43,13 +43,13 @@
       },
       {
         "title": "Skip a long word",
-        "explanation": "With whole words enabled, a word that won’t fit can be skipped. A shorter word later in the title can still make the cut.",
+        "explanation": "With whole words enabled, the loop skips words that won’t fit. A short word at the end can still make the cut.",
         "symbol": "smart_truncate",
         "path": "slugify/_legacy.py",
         "start": 91,
         "end": 104,
         "code": "    truncated = ''\n    for word in string.split(separator):\n        if word:\n            next_len = len(truncated) + len(word)\n            if next_len < max_length:\n                truncated += '{}{}'.format(word, separator)\n            elif next_len == max_length:\n                truncated += '{}'.format(word)\n                break\n            elif save_order:\n                break\n    if not truncated:\n        truncated = string[:max_length]\n    return truncated.strip(separator)",
-        "focus_start": 94,
+        "focus_start": 97,
         "focus_end": 101,
         "contribution": "Add a case with save_order turned on. Check where the loop stops."
       }
@@ -65,5 +65,9 @@
     ],
     "answer": 0,
     "why": "The long word won’t fit. With save_order off, the loop can still include the final “a”."
-  }
+  },
+  "call_names": [
+    "_legacy_slugify",
+    "smart_truncate"
+  ]
 }

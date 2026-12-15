@@ -1,17 +1,6 @@
 import SwiftUI
 import GitTokCore
 
-struct GuidePress: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.84 : 1)
-            .scaleEffect(configuration.isPressed && !reduced ? 0.975 : 1)
-            .animation(.easeOut(duration: 0.13), value: configuration.isPressed)
-    }
-}
-
 struct SourceTraceCard: View {
     let trace: SourceTrace
     let guide: CodeGuide?
@@ -40,7 +29,7 @@ struct SourceTraceCard: View {
             .multilineTextAlignment(.leading).foregroundStyle(Folio.paper)
             .padding(20).background(Folio.olive, in: RoundedRectangle(cornerRadius: 20))
         }
-        .buttonStyle(GuidePress()).accessibilityHint("Open the first code block")
+        .buttonStyle(PressFeedbackStyle()).accessibilityHint("Open the first code block")
         .accessibilityIdentifier("trace.open")
         .sheet(isPresented: $opened) {
             SourceTraceReader(trace: trace, guide: guide, destination: .live(repo, canOpen))
@@ -59,6 +48,7 @@ struct SourceTraceReader: View {
     @Environment(DiscoveryPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var type
     @Environment(\.layoutDirection) private var direction
     @State private var index = 0
     @State private var forward = true
@@ -107,6 +97,7 @@ struct SourceTraceReader: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(20)
             }
+            .background(Folio.paper, in: Rectangle())
             .id(index)
             .transition(stepTransition)
             .clipped()
@@ -131,7 +122,7 @@ struct SourceTraceReader: View {
     private func move(_ delta: Int) {
         guard trace.blocks.indices.contains(index + delta) else { return }
         forward = delta > 0
-        withAnimation(reduced ? .linear(duration: 0.1) : .smooth(duration: 0.24, extraBounce: 0)) { index += delta }
+        withAnimation(reduced ? .linear(duration: 0.1) : .timingCurve(0.23, 1, 0.32, 1, duration: 0.20)) { index += delta }
     }
 
     private func close() {
@@ -140,7 +131,7 @@ struct SourceTraceReader: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Text(verbatim: trace.slug).font(.subheadline.weight(.medium))
+            Text(verbatim: trace.slug).font(.subheadline.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(Folio.secondary).lineLimit(2).minimumScaleFactor(0.85)
             Spacer(minLength: 0)
             switch destination {
@@ -166,7 +157,7 @@ struct SourceTraceReader: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel("Close dialog").accessibilityIdentifier("trace.close")
         }
-        .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText).buttonStyle(GuidePress())
+        .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText).buttonStyle(PressFeedbackStyle())
         .padding(.leading, 20).padding(.trailing, 12).padding(.top, 14).padding(.bottom, 10)
     }
 
@@ -175,13 +166,13 @@ struct SourceTraceReader: View {
             if block.test?.excerpt != nil {
                 Button { showingTest = true } label: {
                     HStack {
-                        Label(question == nil ? "Read the test" : "Predict the result", systemImage: "testtube.2")
+                        Label(question == nil ? "Read the test" : "Predict the result", systemImage: "flask")
                         Spacer()
                         Image(systemName: "chevron.right").font(.footnote.bold())
                     }
                     .padding(.horizontal, 15).frame(minHeight: 48).font(.subheadline.weight(.semibold))
                     .background(Folio.tint(for: "backend"), in: RoundedRectangle(cornerRadius: 14))
-                }.buttonStyle(GuidePress()).accessibilityIdentifier("trace.test")
+                }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("trace.test")
             } else {
                 Link(destination: url) {
                     Label("Read the test on GitHub", systemImage: "arrow.up.right").frame(minHeight: 44)
@@ -204,10 +195,10 @@ struct SourceTraceReader: View {
                         .foregroundStyle(.white).background(Folio.accentText, in: Capsule())
                 }
             } else {
-                let next = trace.blocks[index + 1].symbol
+                let next = guide?.callNames?[index] ?? trace.blocks[index + 1].symbol
                 Button { move(1) } label: {
                     HStack {
-                        Text(verbatim: next + "()").font(.subheadline.monospaced().weight(.medium))
+                        Text(verbatim: type.isAccessibilitySize ? "Next" : next + "()").font(.subheadline.monospaced().weight(.medium))
                             .lineLimit(1).truncationMode(.middle)
                         Image(systemName: "arrow.forward")
                     }
@@ -217,12 +208,12 @@ struct SourceTraceReader: View {
                 .accessibilityLabel("Follow call to " + next).accessibilityIdentifier("trace.next")
             }
         }
-        .buttonStyle(GuidePress()).font(.subheadline.bold()).padding(.horizontal, 20)
+        .buttonStyle(PressFeedbackStyle()).font(.subheadline.bold()).padding(.horizontal, 20)
         .padding(.vertical, 12).background(Folio.paper).overlay(alignment: .top) { Divider() }
     }
 
     private var attribution: some View {
-        DisclosureGroup("Source and license") {
+        DisclosureGroup(guide == nil ? "About this index" : "Source and license") {
             VStack(alignment: .leading, spacing: 8) {
                 Text("\(trace.indexed) Python files indexed across \(trace.tracked) tracked files.")
                 if trace.partial { Text("Some files could only be inventoried.") }
@@ -235,7 +226,7 @@ struct SourceTraceReader: View {
     private func testReader(_ test: SourceTrace.TestReference, excerpt: SourceTrace.Excerpt, url: URL) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Label("Test source · Not run", systemImage: "testtube.2").foregroundStyle(Folio.secondary)
+                Label("Test source · Not run", systemImage: "flask").foregroundStyle(Folio.secondary)
                 Spacer()
                 Button("Done") { showingTest = false }
                     .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("trace.test.close")
@@ -268,7 +259,7 @@ struct SourceTraceReader: View {
                                 in: RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Folio.rule))
                 }
-                .buttonStyle(GuidePress()).accessibilityIdentifier("trace.choice.\(option)")
+                .buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("trace.choice.\(option)")
                 .accessibilityValue(correct ? "Correct" : wrong ? "Incorrect" : "")
             }
             if let answer {

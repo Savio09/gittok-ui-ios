@@ -58,7 +58,7 @@ struct GuideList: View {
                     .background(style.paper, in: RoundedRectangle(cornerRadius: 20))
                     .foregroundStyle(style.ink).multilineTextAlignment(.leading)
                 }
-                .buttonStyle(GuidePress())
+                .buttonStyle(PressFeedbackStyle())
                 .accessibilityIdentifier(onboarding && style == .color ? "onboarding.example" : "guide.\(guide.id)")
             }
         }

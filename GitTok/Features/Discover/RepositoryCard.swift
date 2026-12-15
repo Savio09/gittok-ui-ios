@@ -16,7 +16,8 @@ struct FolioStoryCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center) {
+            HStack(alignment: .center, spacing: 11) {
+                if !dynamicTypeSize.isAccessibilitySize { RepositoryMark(repo: repo) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(repo.owner)
                         .font(.subheadline.weight(.medium))
@@ -30,7 +31,7 @@ struct FolioStoryCard: View {
                 Spacer(minLength: 8)
                 BookmarkButton(repo: repo)
             }
-            .padding(.vertical, 10)
+            .padding(.top, 16).padding(.bottom, 6)
 
             if hasArtwork {
                 Button(action: onOpen) { RepositoryArtwork(repo: repo) }
@@ -41,7 +42,7 @@ struct FolioStoryCard: View {
 
             Button(action: onOpen) {
                 Text(repo.name)
-                    .font(Folio.serif(34, relativeTo: .largeTitle))
+                    .font(Folio.serif(31, relativeTo: .largeTitle))
                     .tracking(-0.8)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -54,8 +55,9 @@ struct FolioStoryCard: View {
 
             if !repo.description.isEmpty {
                 Text(repo.description)
-                    .font(.body)
-                    .foregroundStyle(Folio.ink)
+                    .font(.callout).lineSpacing(2)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
+                    .foregroundStyle(Folio.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
             }
@@ -82,15 +84,20 @@ struct FolioStoryCard: View {
                 }
             }
         }
-        .padding(.bottom, 20)
+        .padding(.bottom, 18)
         .overlay(alignment: .top) { Rectangle().fill(Folio.rule).frame(height: 1) }
     }
 
     @ViewBuilder private var actions: some View {
         Button(action: onOpen) {
-            Label("Open preview", systemImage: "arrow.right")
+            HStack(spacing: 8) {
+                Text("Open preview")
+                Image(systemName: "arrow.forward")
+            }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.paper)
+            .padding(.horizontal, 18).frame(minHeight: 44).background(Folio.olive, in: Capsule())
         }
-        .buttonStyle(FolioButtonStyle())
+        .buttonStyle(PressFeedbackStyle())
         .accessibilityIdentifier("preview.open.\(repo.slug)")
 
         Button(action: onEvidence) {

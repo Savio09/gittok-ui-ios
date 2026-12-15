@@ -30,17 +30,17 @@ struct SourceCodePanel: View {
                     .accessibilityLabel("Open these lines on GitHub")
                     .accessibilityAddTraits(.isLink).accessibilityIdentifier(scope + ".citation")
                 }
-            }.padding(.leading, 14).background(.white.opacity(0.055))
+            }.padding(.leading, 14).background(.white.opacity(0.055), in: Rectangle())
             HStack(alignment: .top, spacing: 0) {
-                if lines.count == excerpt.end - excerpt.start + 1 {
+                if excerpt.start > 0, excerpt.end >= excerpt.start, excerpt.end - excerpt.start == lines.count - 1 {
                     VStack(alignment: .trailing, spacing: 0) {
                         ForEach(lines.indices, id: \.self) { offset in
                             let number = excerpt.start + offset
                             let selected = focus?.contains(number) == true
                             Text(verbatim: String(number)).foregroundStyle(selected ? gold : .white.opacity(0.61))
-                                .padding(.vertical, 3).padding(.horizontal, 10)
+                                .padding(.vertical, 3).padding(.horizontal, 8)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
-                                .background(selected ? gold.opacity(0.13) : .clear)
+                                .background(selected ? gold.opacity(0.13) : .clear, in: Rectangle())
                                 .overlay(alignment: .leading) {
                                     if selected { Rectangle().fill(gold).frame(width: 3) }
                                 }
@@ -54,7 +54,7 @@ struct SourceCodePanel: View {
                             Text(painted(lines[offset])).fixedSize()
                                 .padding(.vertical, 3).padding(.leading, 4).padding(.trailing, 16)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(selected ? gold.opacity(0.13) : .clear)
+                                .background(selected ? gold.opacity(0.13) : .clear, in: Rectangle())
                         }
                     }
                     .frame(minWidth: columnWidth, alignment: .leading)
