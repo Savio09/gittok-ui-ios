@@ -35,15 +35,36 @@ def selectors(group):
 
 def timing(log):
     durations = defaultdict(list)
-    pattern = re.compile(r"Test Case '-\[(\w+\.\w+) \w+\]' (?:passed|failed) \(([0-9.]+) seconds")
+    cases = []
+    pattern = re.compile(r"Test Case '-\[(\w+\.\w+) (\w+)\]' (?:passed|failed) \(([0-9.]+) seconds")
+    # Some hosted launches spend over a minute here before XCTest even
+    # attaches. Surface that delay separately from the full test duration.
+    launch = re.compile(r"^\s*t =\s*([0-9.]+)s\s+(Launch dev\.gittok\.ios|Setting up automation session)\s*$")
+    started = first_launch = None
     with Path(log).open(errors="replace") as lines:
         for line in lines:
             if match := pattern.search(line):
-                suite, seconds = match.groups()
+                suite, method, seconds = match.groups()
                 durations[suite].append(float(seconds))
+                cases.append((float(seconds), suite, method))
+            if first_launch is None:
+                if "Test Case '" in line:
+                    started = None
+                elif event := launch.match(line):
+                    when, label = event.groups()
+                    if label.startswith("Launch"):
+                        started = float(when)
+                    elif started is not None:
+                        first_launch = float(when) - started
     print("### Simulator test time\n\nSuite | Cases | Seconds\n---|---:|---:")
     for suite, times in sorted(durations.items(), key=lambda row: -sum(row[1])):
         print(f"{suite} | {len(times)} | {sum(times):.1f}")
+    if first_launch is not None:
+        print(f"\nFirst app launch to automation setup took {first_launch:.1f} seconds.")
+    if cases:
+        print("\nSlowest tests | Seconds\n---|---:")
+        for seconds, suite, method in sorted(cases, reverse=True)[:5]:
+            print(f"`{suite}.{method}` | {seconds:.1f}")
 
 
 if __name__ == "__main__":

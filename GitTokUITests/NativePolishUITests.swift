@@ -75,29 +75,33 @@ import XCTest
     /// independently of our content, even when every control has stopped moving.
     func captureSettledLayout(_ name: String, app: XCUIApplication, elements: [XCUIElement],
                               file: StaticString = #filePath, line: UInt = #line) {
-        var previous: [CGRect] = []
-        var stableSince = ContinuousClock.now
+        // XCTest can block on the accessibility service and on screenshot transfer.
+        // Keep those operations out of timed expectation callbacks. Compare actual
+        // samples across the stability interval, even on a busy simulator.
+        func frames() -> [CGRect] { [app.frame] + elements.map { $0.frame } }
+        var previous = frames()
+        let deadline = ContinuousClock.now + .seconds(8)
         var screenshot: XCUIScreenshot?
-        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let viewport = app.frame
-            let frames = [viewport] + elements.map { $0.frame }
-            guard previous == frames else {
-                previous = frames
-                stableSince = .now
-                return false
+        repeat {
+            let sampleAt = ContinuousClock.now + .milliseconds(400)
+            while ContinuousClock.now < sampleAt {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
             }
-            guard stableSince.duration(to: .now) >= .milliseconds(400) else { return false }
-            let image = XCUIScreen.main.screenshot()
-            let size = image.image.size
-            guard (size.width > size.height) == (viewport.width > viewport.height) else { return false }
-            screenshot = image
-            return true
-        }, object: app)
-        let result = XCTWaiter.wait(for: [settled], timeout: 8)
+            let current = frames()
+            if previous == current {
+                let image = XCUIScreen.main.screenshot()
+                let size = image.image.size
+                if (size.width > size.height) == (current[0].width > current[0].height) {
+                    screenshot = image
+                    break
+                }
+            }
+            previous = current
+        } while ContinuousClock.now < deadline
         let picture = XCTAttachment(screenshot: screenshot ?? XCUIScreen.main.screenshot())
         picture.name = name
         picture.lifetime = .keepAlways
         add(picture)
-        XCTAssertEqual(result, .completed, "Layout did not settle for \(name). Frames \(previous)", file: file, line: line)
+        XCTAssertNotNil(screenshot, "Layout did not settle for \(name). Frames \(previous)", file: file, line: line)
     }
 }
