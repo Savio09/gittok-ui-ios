@@ -68,10 +68,13 @@ struct SourceTraceReader: View {
             }.padding(.horizontal, 20).accessibilityHidden(true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .firstTextBaseline) {
+                    let stepLayout = type.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+                    stepLayout {
                         Text("Step \(index + 1) of \(trace.blocks.count)").font(.footnote.bold())
                             .foregroundStyle(Folio.accentText).fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 4)
+                        if !type.isAccessibilitySize { Spacer(minLength: 4) }
                         if block.title != block.symbol {
                             Text(verbatim: block.symbol).font(.footnote.monospaced())
                                 .foregroundStyle(Folio.secondary).accessibilityIdentifier("trace.symbol")
@@ -131,7 +134,7 @@ struct SourceTraceReader: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Text(verbatim: trace.slug).font(.subheadline.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            Text(verbatim: trace.slug).font(.subheadline.weight(.medium))
                 .foregroundStyle(Folio.secondary).lineLimit(2).minimumScaleFactor(0.85)
             Spacer(minLength: 0)
             switch destination {
@@ -140,24 +143,32 @@ struct SourceTraceReader: View {
                 Button {
                     if !preferences.isSaved(repo), canSave() { preferences.toggleSaved(repo) }
                 } label: {
-                    Label(saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark")
-                        .frame(minHeight: 44).fixedSize(horizontal: true, vertical: false)
+                    HStack(spacing: 6) {
+                        Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                        if !type.isAccessibilitySize { Text(saved ? "Saved" : "Save") }
+                    }
+                    .frame(minWidth: 44, minHeight: 44).fixedSize(horizontal: true, vertical: false)
                 }
-                .disabled(saved).accessibilityIdentifier("trace.save")
+                .disabled(saved).accessibilityLabel(saved ? "Saved" : "Save").accessibilityIdentifier("trace.save")
                 .accessibilityValue(saved ? "Saved" : "Not saved")
                 .sensoryFeedback(.selection, trigger: saved)
             case .library(let open, _):
                 Button(action: open) {
-                    Text("Project").frame(minHeight: 44)
+                    if type.isAccessibilitySize {
+                        Image(systemName: "folder").frame(width: 44, height: 44)
+                    } else {
+                        Text("Project").frame(minHeight: 44)
+                    }
                 }.accessibilityLabel("Open current project").accessibilityIdentifier("guide.project")
             }
             Button(action: close) {
-                Image(systemName: "xmark").foregroundStyle(Folio.ink)
+                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Folio.ink)
                     .frame(width: 32, height: 32).background(Folio.rule.opacity(0.65), in: Circle())
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel("Close dialog").accessibilityIdentifier("trace.close")
         }
-        .font(.subheadline.weight(.semibold)).foregroundStyle(Folio.accentText).buttonStyle(PressFeedbackStyle())
+        .font(.subheadline.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .foregroundStyle(Folio.accentText).buttonStyle(PressFeedbackStyle())
         .padding(.leading, 20).padding(.trailing, 12).padding(.top, 14).padding(.bottom, 10)
     }
 
@@ -184,7 +195,7 @@ struct SourceTraceReader: View {
     private var footer: some View {
         HStack(spacing: 12) {
             Button { move(-1) } label: {
-                Image(systemName: "arrow.backward").frame(width: 50, height: 50)
+                Image(systemName: "arrow.backward").font(.system(size: 19, weight: .semibold)).frame(width: 50, height: 50)
                     .background(Folio.surface, in: Circle()).overlay(Circle().strokeBorder(Folio.rule))
             }
             .accessibilityLabel("Back").accessibilityIdentifier("trace.previous")
