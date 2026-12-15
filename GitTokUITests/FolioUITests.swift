@@ -926,16 +926,31 @@ import XCTest
         let result = try await metrics(endpoint); XCTAssertEqual(result["posts"] as? Int, 0); XCTAssertEqual(result["gets"] as? Int, 0)
     }
     func testConnectionMismatchDuringNilDiscardsCommandBeforeEndpointReturns() async throws {
-        for mismatch in ["connection-other", "connection-invalid"] {
-            let (app, endpoint) = try application(); app.launchForReturningUser()
-            action("hold-token", app); openProject(app); waitState("token-wait", app)
-            action("nil", app); action(mismatch, app)
-            XCTAssertTrue(app.buttons["repo.cli/cli"].waitForExistence(timeout: 5)); XCTAssertFalse(app.staticTexts["preview.title"].exists)
-            action("connection-original", app); action("renew", app); action("release-token", app)
-            XCTAssertFalse(app.staticTexts["preview.title"].exists)
-            let result = try await metrics(endpoint); XCTAssertEqual(result["posts"] as? Int, 0); XCTAssertEqual(result["gets"] as? Int, 0)
-            app.terminate()
-        }
+        try await checkEndpointChangeDuringNil("connection-other")
+    }
+
+    func testInvalidConnectionDuringNilDiscardsCommandBeforeEndpointReturns() async throws {
+        try await checkEndpointChangeDuringNil("connection-invalid")
+    }
+
+    private func checkEndpointChangeDuringNil(_ mismatch: String) async throws {
+        let (app, endpoint) = try application()
+        app.launchForReturningUser()
+        defer { app.terminate() }
+        action("hold-token", app)
+        openProject(app)
+        waitState("token-wait", app)
+        action("nil", app)
+        action(mismatch, app)
+        XCTAssertTrue(app.buttons["repo.cli/cli"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        action("connection-original", app)
+        action("renew", app)
+        action("release-token", app)
+        XCTAssertFalse(app.staticTexts["preview.title"].exists)
+        let result = try await metrics(endpoint)
+        XCTAssertEqual(result["posts"] as? Int, 0)
+        XCTAssertEqual(result["gets"] as? Int, 0)
     }
     func testPaidAccountSheetUsesDisarmingSignOutAndExplicitResume() async throws {
         let (app, endpoint) = try application(); app.launchForReturningUser()
