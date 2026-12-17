@@ -22,9 +22,7 @@ import XCTest
         app.launchForReturningUser()
         let card = app.buttons["repo.cli/cli"]; XCTAssertTrue(card.waitForExistence(timeout: 15)); card.tap()
         XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
-        let refresh = app.buttons["detail.refresh"]
-        for _ in 0..<10 { if refresh.isHittable { break }; app.swipeUp() }
-        XCTAssertTrue(refresh.isHittable); refresh.tap()
+        app.tapRefreshSources()
         XCTAssertTrue(app.staticTexts["walkthrough.identity-mismatch"].waitForExistence(timeout: 5))
         let check = app.buttons["walkthrough.check-new"]
         for _ in 0..<7 {

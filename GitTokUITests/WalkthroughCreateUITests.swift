@@ -25,9 +25,6 @@ import XCTest
         let (_, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
     }
-    private func reveal(_ element: XCUIElement, _ app: XCUIApplication) {
-        for _ in 0..<10 { if element.isHittable { break }; app.swipeUp() }
-    }
     private func top(_ app: XCUIApplication) { for _ in 0..<7 { app.swipeDown() } }
     private func open(_ app: XCUIApplication) throws {
         try require(app.buttons["repo.cli/cli"], timeout: 15).tap()
@@ -36,7 +33,7 @@ import XCTest
     private func mismatchedSource(_ app: XCUIApplication) throws {
         app.launchForReturningUser(); try open(app)
         _ = try require(app.buttons["walkthrough.resume"])
-        let refresh = app.buttons["detail.refresh"]; reveal(refresh, app); try require(refresh).tap()
+        app.tapRefreshSources()
         _ = try require(app.staticTexts["walkthrough.identity-mismatch"]); top(app)
     }
     private func check(_ app: XCUIApplication) throws {
@@ -83,7 +80,7 @@ import XCTest
     func testSourceRecoveryStaysSourceOnlyThroughCheckAndDialogUntilCreateBindsChild() async throws {
         let (app, url) = try application(); try mismatchedSource(app)
         try await control("source-unavailable", url)
-        let refresh = app.buttons["detail.refresh"]; reveal(refresh, app); try require(refresh).tap()
+        app.tapRefreshSources()
         _ = try require(app.staticTexts["This repository preview is unavailable at this address."])
         try await control("recover-source", url); try require(app.buttons["detail.retry"]).tap()
         _ = try require(app.staticTexts["walkthrough.identity-mismatch"]); top(app)

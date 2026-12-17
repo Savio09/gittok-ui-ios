@@ -11,6 +11,7 @@ struct FolioDiscoverView: View {
     let onProfile: () -> Void
     let onFilters: () -> Void
     let onSettings: () -> Void
+    let onGuides: () -> Void
     let onOpen: (RepoPreview, Bool) -> Void
     @Environment(DiscoveryPreferences.self) private var preferences
     private var chips: [String] { Array((["All", "Frontend", "Backend"] + languages.prefix(3) + (filter == "All" ? [] : [filter])).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }) }
@@ -58,7 +59,7 @@ struct FolioDiscoverView: View {
         }.background(Folio.paper).refreshable { await store.refresh() }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
-                FolioHeader(onSearch: onSearch, onProfile: onProfile)
+                FolioHeader(onSearch: onSearch, onProfile: onProfile, onGuides: onGuides)
                 feedTabs
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) { ForEach(chips, id: \.self) { value in chip(value) } }.padding(.horizontal, 22)
@@ -107,9 +108,9 @@ struct FolioDiscoverView: View {
     }
     private func chip(_ value: String) -> some View {
         Button { filter = value } label: {
-            Text(value == "All" ? "Popular" : value).font(.caption2.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 7)
-                .foregroundStyle(filter == value ? Folio.paper : Folio.ink).background(filter == value ? Folio.ink : .clear, in: RoundedRectangle(cornerRadius: 3))
-                .overlay(RoundedRectangle(cornerRadius: 3).stroke(filter == value ? Folio.ink : Folio.rule)).frame(minHeight: 44)
+            Text(value == "All" ? "Popular" : value).font(.caption.weight(.medium)).padding(.horizontal, 13).padding(.vertical, 7)
+                .foregroundStyle(filter == value ? Folio.paper : Folio.ink).background(filter == value ? Folio.ink : .clear, in: Capsule())
+                .overlay(Capsule().stroke(filter == value ? Folio.ink : Folio.rule)).frame(minHeight: 44)
         }.accessibilityAddTraits(filter == value ? .isSelected : []).accessibilityIdentifier("filter.\(value)")
     }
 }

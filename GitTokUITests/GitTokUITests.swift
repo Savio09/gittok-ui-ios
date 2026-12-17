@@ -16,7 +16,7 @@ final class GitTokUITests: XCTestCase {
         input.tap(); input.typeText("invalid")
         app.buttons["lookup.submit"].tap()
         XCTAssertTrue(app.staticTexts["lookup.error"].exists)
-        XCTAssertTrue(app.staticTexts["Enter a public repository, such as tartley/colorama."].exists)
+        XCTAssertTrue(app.staticTexts["lookup.error"].label.contains("owner/repository"))
     }
     @MainActor func testBackendFailureHasRetryAndSettings() {
         let app = XCUIApplication()
