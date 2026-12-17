@@ -68,6 +68,29 @@ import XCTest
         launchEnvironment["GITTOK_AUTH_DISABLED"] = "1"
         launch()
     }
+
+    func tapRefreshSources(file: StaticString = #filePath, line: UInt = #line) {
+        let refresh = buttons["detail.refresh"]
+        let top = navigationBars.firstMatch.frame.maxY
+        let bottom = tabBars.firstMatch.frame.minY
+        // XCTest can report a button as hittable while the tab bar covers part of it.
+        for _ in 0..<10 {
+            let frame = refresh.exists ? refresh.frame : .zero
+            if !frame.isEmpty && frame.minY >= top && frame.maxY <= bottom {
+                XCTAssertGreaterThanOrEqual(frame.height, 44 - 1e-9, file: file, line: line)
+                let ready = NSPredicate(format: "hittable == true AND enabled == true")
+                let expectation = XCTNSPredicateExpectation(predicate: ready, object: refresh)
+                guard XCTWaiter.wait(for: [expectation], timeout: 5) == .completed else {
+                    XCTFail("Refresh sources did not become tappable", file: file, line: line)
+                    return
+                }
+                refresh.tap()
+                return
+            }
+            if !frame.isEmpty && frame.minY < top { swipeDown() } else { swipeUp() }
+        }
+        XCTFail("Could not bring Refresh sources fully into view", file: file, line: line)
+    }
 }
 
 @MainActor extension XCTestCase {

@@ -176,7 +176,7 @@ struct DetailView: View {
                             nextInvestigation(repo, section: handoff)
                         }
                         beforeYouClone(repo)
-                        Button("Refresh sources") { Task { await store.load(address) } }.font(.caption.weight(.semibold)).frame(minHeight: 44)
+                        walkthroughButton("Refresh sources") { Task { await store.load(address) } }
                             .disabled(store.isRefreshing).accessibilityIdentifier("detail.refresh")
                         decisionActions(repo)
                     }

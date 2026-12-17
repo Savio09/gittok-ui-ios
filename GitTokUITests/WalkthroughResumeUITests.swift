@@ -40,7 +40,7 @@ import XCTest
     private func prepareRestoredChild(_ app: XCUIApplication, _ url: URL) async throws {
         app.launchForReturningUser(); try open(app)
         _ = try require(app.buttons["walkthrough.resume"])
-        let refresh = app.buttons["detail.refresh"]; reveal(refresh, app); try require(refresh).tap()
+        app.tapRefreshSources()
         _ = try require(app.staticTexts["walkthrough.identity-mismatch"]); top(app)
         try action("prepare-existing-child", app)
         let prepared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "prepared"), object: app.staticTexts["fixture.child-seed"])
@@ -89,7 +89,7 @@ import XCTest
     func testSourceRecoveryRemainsSourceOnlyUntilExactChildResume() async throws {
         let (app, url) = try application(); try await prepareRestoredChild(app, url)
         try await control("source-unavailable", url)
-        let refresh = app.buttons["detail.refresh"]; reveal(refresh, app); try require(refresh).tap()
+        app.tapRefreshSources()
         _ = try require(app.staticTexts["This repository preview is unavailable at this address."])
         XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
         try await control("recover-source", url); try require(app.buttons["detail.retry"]).tap()

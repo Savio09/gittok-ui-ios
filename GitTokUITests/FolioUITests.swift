@@ -449,7 +449,7 @@ import XCTest
         let retry = app.buttons["detail.retry"]; XCTAssertTrue(retry.waitForExistence(timeout: 5)); retry.tap()
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
-        let refresh = app.buttons["detail.refresh"]; reveal(refresh, in: app); refresh.tap()
+        app.tapRefreshSources()
         XCTAssertTrue(app.staticTexts["detail.refresh-error"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["preview.title"].exists)
         let after = try await metrics(endpoint)
@@ -460,8 +460,7 @@ import XCTest
         let (app, endpoint) = try application("identity-mismatch"); app.launchForReturningUser(); openProject(app)
         XCTAssertTrue(app.buttons["walkthrough.resume"].waitForExistence(timeout: 10))
         let before = try await metrics(endpoint)
-        let refresh = app.buttons["detail.refresh"]
-        reveal(refresh, in: app); refresh.tap()
+        app.tapRefreshSources()
         let explanation = app.staticTexts["walkthrough.identity-mismatch"]
         XCTAssertTrue(explanation.waitForExistence(timeout: 5))
         XCTAssertEqual(explanation.label, "The saved walkthrough belongs to a different repository than this source preview. You can keep reading sources.")
@@ -470,7 +469,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["preview.title"].exists)
         action("fail-signout", app); waitState("disarmed", app)
         XCTAssertTrue(explanation.exists); XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
-        reveal(refresh, in: app); refresh.tap()
+        app.tapRefreshSources()
         XCTAssertTrue(app.staticTexts["detail.refresh-error"].waitForExistence(timeout: 5))
         XCTAssertTrue(explanation.exists); XCTAssertFalse(app.buttons["walkthrough.resume"].exists)
         let mismatch = try await metrics(endpoint)
@@ -479,7 +478,7 @@ import XCTest
         for _ in 0..<8 { if explanation.isHittable { break }; app.swipeDown() }
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "saved-identity-mismatch-source-retained"; screenshot.lifetime = .keepAlways; add(screenshot)
-        reveal(refresh, in: app); refresh.tap()
+        app.tapRefreshSources()
         let resume = app.buttons["walkthrough.resume"]
         XCTAssertTrue(resume.waitForExistence(timeout: 5)); XCTAssertFalse(explanation.exists)
         let cleared = try await metrics(endpoint); XCTAssertEqual(cleared["gets"] as? Int, 0)
