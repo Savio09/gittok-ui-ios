@@ -136,12 +136,22 @@ import XCTest
         let afterDetail = try await metrics(); XCTAssertEqual(afterDetail["posts"], before["posts"])
     }
     func testProfileResetThenCancelKeepsSavedAndNeutralOrdering() {
+        continueAfterFailure = false
         let app = application(); app.launch(); configureProfile(app)
         let save = app.buttons["save.profile/project-1"]; reach(save, in: app); save.tap()
         app.tabBars.buttons["You"].tap()
         let reset = app.buttons["profile.reset"]; reach(reset, in: app); reset.tap()
-        app.alerts.buttons["Reset profile"].tap()
-        XCTAssertTrue(app.buttons["onboarding.cancel"].waitForExistence(timeout: 5)); app.buttons["onboarding.cancel"].tap()
+        let alert = app.alerts["Reset discovery profile?"]
+        let confirm = alert.buttons["Reset profile"]
+        let ready = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
+        let confirmation = XCTNSPredicateExpectation(predicate: ready, object: confirm)
+        XCTAssertEqual(XCTWaiter.wait(for: [confirmation], timeout: 5), .completed,
+                       "Reset confirmation never became tappable")
+        confirm.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5), "Reset confirmation stayed open after one tap")
+        let cancel = app.buttons["onboarding.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
         forYou(app)
         XCTAssertEqual(firstRepository(app), "repo.profile/project-0")
         XCTAssertFalse(app.staticTexts["feed.reasons.profile/project-0"].exists)
