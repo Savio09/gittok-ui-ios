@@ -161,3 +161,89 @@ private struct RecordingSurface: UIViewRepresentable {
     func updateUIView(_ view: Surface, context: Context) { view.video.player = player }
     static func dismantleUIView(_ view: Surface, coordinator: ()) { view.video.player = nil }
 }
+
+/// Generalized sandbox status & commit-pinned container observation card.
+/// Shows real stdout/command/exit-code transcripts when observed in an isolated
+/// container, or an honest queued / static-only eligibility reason otherwise.
+struct SandboxObservationCard: View {
+    let sandbox: SandboxStatus
+
+    var body: some View {
+        if sandbox.isObservedRunning, let obs = sandbox.observation {
+            observedCard(obs)
+        } else {
+            statusPill
+        }
+    }
+
+    private func observedCard(_ obs: RuntimeObservation) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Label("Observed running", systemImage: "checkmark.seal.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Folio.paper)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Folio.olive, in: Capsule())
+                Spacer(minLength: 4)
+                Text("exit \(obs.exitCode) · \(obs.durationMs) ms")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(Folio.secondary)
+            }
+            Text(verbatim: "$ \(obs.command)")
+                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                .foregroundStyle(Folio.ink)
+                .textSelection(.enabled)
+            if let stdout = obs.stdout, !stdout.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(verbatim: stdout)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(Folio.paper)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(12)
+                .background(Folio.olive, in: RoundedRectangle(cornerRadius: 8))
+            }
+            HStack(spacing: 8) {
+                Text(obs.isolation)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(Folio.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(String(obs.commit.prefix(7)))
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(Folio.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Folio.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Folio.rule))
+        .accessibilityIdentifier("sandbox.observed")
+    }
+
+    private var statusPill: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: sandbox.isQueued ? "clock.arrow.circlepath" : "shield.lefthalf.filled")
+                .font(.subheadline)
+                .foregroundStyle(sandbox.isQueued ? Folio.accentText : Folio.secondary)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(sandbox.isQueued ? "Sandbox observation queued" : "Static only · Not executed")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Folio.ink)
+                Text(sandbox.isQueued
+                     ? "Static preview shown now. Isolated container probe (\(sandbox.recipe ?? "sandbox")) will cache results when the worker runs."
+                     : sandbox.reason)
+                    .font(.caption2)
+                    .foregroundStyle(Folio.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Folio.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Folio.rule))
+        .accessibilityIdentifier("sandbox.status")
+    }
+}

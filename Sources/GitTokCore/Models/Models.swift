@@ -197,6 +197,41 @@ public struct NarratedWalkthrough: Codable, Sendable {
     }
 }
 
+public struct RuntimeObservation: Codable, Equatable, Sendable {
+    public let observationId: String
+    public let repoId: Int64
+    public let slug: String
+    public let commit: String
+    public let recipe: String
+    public let command: String
+    public let exitCode: Int
+    public let stdout: String?
+    public let stderr: String?
+    public let durationMs: Int
+    public let isolation: String
+    public let observedAt: String
+    public let evidenceMode: String
+}
+
+public struct SandboxStatus: Codable, Equatable, Sendable {
+    public let eligibility: String
+    public let recipe: String?
+    public let reason: String
+    public let status: String
+    public let evidenceMode: String
+    public let observation: RuntimeObservation?
+
+    public var isObservedRunning: Bool {
+        status == "observed_running" && evidenceMode == "observed_running" && observation != nil
+    }
+    public var isQueued: Bool { status == "queued" }
+    public var statusBadgeTitle: String {
+        if isObservedRunning { return "Observed running" }
+        if isQueued { return "Sandbox queued" }
+        return "Static only"
+    }
+}
+
 public struct RepoPreview: Codable, Identifiable, Sendable {
     public var recording: RuntimeRecording? = nil
     public var indexRevision: String? = nil
@@ -212,6 +247,7 @@ public struct RepoPreview: Codable, Identifiable, Sendable {
     public var cardSetupSummary: SetupSummary? = nil
     public var architecture: CodeArchitecture? = nil
     public var narratedWalkthrough: NarratedWalkthrough? = nil
+    public var sandbox: SandboxStatus? = nil
     public let signals: [PreviewSignal]?
     public let id: String
     public let githubId: Int64?
@@ -253,7 +289,7 @@ public struct RepoPreview: Codable, Identifiable, Sendable {
         case recording, indexRevision, sourceTrace, setupGuide, repositoryNotes, readerPending
         case presentation, media, fit, readiness
         case cardSetupSummary = "setupSummary"
-        case architecture, narratedWalkthrough
+        case architecture, narratedWalkthrough, sandbox
         case signals, id, githubId, owner, name, slug, kind, language, headline, description
         case githubUrl, license, metrics, sections, sourceContext, kindEvidenceStatus, evidenceMode
     }
