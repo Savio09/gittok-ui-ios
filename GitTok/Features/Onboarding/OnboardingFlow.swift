@@ -66,29 +66,33 @@ struct OnboardingFlow: View {
                 Text("Choose the languages and projects you want to see first.")
                     .font(.body).foregroundStyle(Folio.secondary)
             } else if let onOpenExample {
-                Text("See what it does, follow the code and decide if you’d like to contribute.")
+                Text("Start with a project or choose your interests.")
                     .font(.body).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
-                if let example = CodeGuide.collection.first(where: { $0.id == "tartley/colorama" }),
-                   let address = try? RepoAddress(example.id) {
-                    Button {
-                        finish(skipped: true)
-                        onOpenExample(address)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 18) {
-                            Label("Colorama  ·  Python", systemImage: "terminal")
-                                .font(.subheadline.weight(.medium))
-                            Text("How does a terminal print in color?")
-                                .font(Folio.serif(28)).fixedSize(horizontal: false, vertical: true)
-                            HStack {
-                                Text("See an example").font(.subheadline.bold())
-                                Spacer()
-                                Image(systemName: "arrow.right")
-                            }.foregroundStyle(Folio.tint(for: "backend"))
+                VStack(spacing: 0) {
+                    ForEach(WelcomeProject.examples) { project in
+                        if project.id != WelcomeProject.examples.first?.id {
+                            Divider().overlay(Folio.paper.opacity(0.18))
                         }
-                        .multilineTextAlignment(.leading).foregroundStyle(Folio.paper)
-                        .padding(22).background(Folio.olive, in: RoundedRectangle(cornerRadius: 22))
-                    }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("onboarding.example")
-                }
+                        if let address = try? RepoAddress(project.slug) {
+                            Button {
+                                finish(skipped: true)
+                                onOpenExample(address)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Label(project.name, systemImage: project.icon)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(Folio.tint(for: "backend"))
+                                        Text(project.question).font(Folio.serif(22, relativeTo: .title3))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                    Image(systemName: "arrow.up.right").font(.subheadline.weight(.medium))
+                                }.multilineTextAlignment(.leading).padding(.vertical, 16)
+                                    .foregroundStyle(Folio.paper).contentShape(Rectangle())
+                            }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("onboarding.\(project.id)")
+                        }
+                    }
+                }.padding(.horizontal, 20).background(Folio.olive, in: RoundedRectangle(cornerRadius: 20))
             }
             if !account.signedIn && account.clerk != nil {
                 Button("Sign in", action: onSignIn).font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("onboarding.sign-in")
@@ -239,4 +243,21 @@ struct OnboardingFlow: View {
     }
     private var editabilityNote: some View { Text("Change these later in the You tab.").font(.caption).foregroundStyle(Folio.secondary) }
     private func finish(skipped: Bool = false) { preferences.completeOnboarding(draft.profile, skipped: skipped); onFinish() }
+}
+
+private struct WelcomeProject: Identifiable {
+    let id: String
+    let slug: String
+    let name: String
+    let icon: String
+    let question: String
+
+    static let examples: [Self] = [
+        .init(id: "example", slug: "tartley/colorama", name: "Colorama  ·  Python",
+              icon: "terminal", question: "How does a terminal print in color?"),
+        .init(id: "slugify", slug: "sindresorhus/slugify", name: "Slugify  ·  JavaScript",
+              icon: "link", question: "How does “Hello World” become “hello-world”?"),
+        .init(id: "schedule", slug: "dbader/schedule", name: "Schedule  ·  Python",
+              icon: "clock", question: "What makes a task run every hour?")
+    ]
 }

@@ -256,6 +256,58 @@ import XCTest
         XCTAssertTrue(app.staticTexts["trace.lines"].label.contains("061663b"))
     }
 
+    func testLargeTextWelcomeReachesScheduleAndItsInstallSource() throws {
+        guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
+            throw XCTSkip("Requires the simulator review server.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.review." + UUID().uuidString
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        let schedule = app.buttons["onboarding.schedule"]
+        XCTAssertTrue(schedule.waitForExistence(timeout: 12))
+        for _ in 0..<8 where !schedule.isHittable { app.swipeUp() }
+        XCTAssertTrue(schedule.isHittable)
+        attachScreen(app, name: "Schedule at large type")
+        schedule.tap()
+        XCTAssertTrue(app.staticTexts["project.purpose"].waitForExistence(timeout: 45))
+        let install = app.descendants(matching: .any)["setup.install"]
+        XCTAssertTrue(install.waitForExistence(timeout: 8))
+        for _ in 0..<18 where !install.isHittable { app.swipeUp() }
+        XCTAssertTrue(install.isHittable)
+        XCTAssertTrue(install.label.contains("pip install schedule"))
+        XCTAssertTrue(install.label.contains("README.rst:27"))
+        attachScreen(app, name: "Accessible setup")
+    }
+
+    func testWelcomeOffersThreeProjectsAndOpensTheJavaScriptGuide() throws {
+        guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
+            throw XCTSkip("Requires the simulator review server.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.review." + UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["onboarding.example"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["onboarding.schedule"].exists)
+        let choice = app.buttons["onboarding.slugify"]
+        XCTAssertTrue(choice.exists)
+        attachScreen(app, name: "First launch")
+        openExample(choice, app: app)
+        XCTAssertTrue(app.staticTexts["project.purpose"].waitForExistence(timeout: 45))
+        let install = app.descendants(matching: .any)["setup.install"]
+        for _ in 0..<8 where !install.isHittable { app.swipeUp() }
+        XCTAssertTrue(install.isHittable)
+        XCTAssertTrue(install.label.contains("npm install @sindresorhus/slugify"))
+        XCTAssertTrue(install.label.contains("readme.md:12"))
+        XCTAssertTrue(app.descendants(matching: .any)["setup.ci"].label.contains("npm test"))
+        XCTAssertFalse(app.segmentedControls["setup.platform"].exists)
+        attachScreen(app, name: "JavaScript installation")
+    }
+
     func testCheckoutSeparatesPackageInstallFromLinuxAndWindowsDevelopment() throws {
         guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
             throw XCTSkip("Requires a local GitTok API with the public project index.")
