@@ -176,7 +176,13 @@ struct DetailView: View {
                         if let handoff = repo.sections?.first(where: { $0.kind == "handoff" }) {
                             nextInvestigation(repo, section: handoff)
                         }
-                        beforeYouClone(repo)
+                        if studying {
+                            DisclosureGroup("Setup and repository notes") {
+                                beforeYouClone(repo).padding(.top, 12)
+                            }.font(.subheadline.weight(.medium)).tint(Folio.accentText)
+                        } else {
+                            beforeYouClone(repo)
+                        }
                         walkthroughButton("Refresh sources") { Task { await store.load(address) } }
                             .disabled(store.isRefreshing).accessibilityIdentifier("detail.refresh")
                         decisionActions(repo)
@@ -288,7 +294,7 @@ struct DetailView: View {
         }
     }
     @ViewBuilder private func projectPurpose(_ brief: ProjectBrief, repo: RepoPreview, guide: CodeGuide?, admission: SourceEvidenceAdmission?) -> some View {
-        let summary = guide?.purpose ?? brief.purpose
+        let summary = guide?.purpose ?? store.visibleRecording?.observedScenario?.purpose ?? brief.purpose
         if let summary {
             VStack(alignment: .leading, spacing: 8) {
                 Text("What it does").font(Folio.serif(26)).accessibilityAddTraits(.isHeader)
@@ -317,11 +323,26 @@ struct DetailView: View {
                             Image(systemName: "arrow.turn.down.right").font(.footnote).accessibilityLabel("Result")
                         }.foregroundStyle(Folio.olive)
                     }
-                    Text("From the documentation · Not run").font(.caption).foregroundStyle(Folio.secondary)
+                    Text("Documented · Not run").font(.caption).foregroundStyle(Folio.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
                 .padding(16).background(Folio.surface, in: RoundedRectangle(cornerRadius: 16))
             }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("project.example")
+        } else if let proof = store.visibleSourceTrace?.prediction(at: 0), !proof.isAssertion {
+            let sample = DocumentedExample(proof.source.code)
+            Link(destination: proof.citation) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Example from the code", systemImage: "arrow.up.right")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(Folio.accentText)
+                    Text(verbatim: sample.operation).font(.footnote.monospaced()).foregroundStyle(Folio.ink)
+                    if let output = sample.output {
+                        Label(output, systemImage: "arrow.turn.down.right").font(.footnote.monospaced())
+                            .foregroundStyle(Folio.olive)
+                    }
+                    Text("Documented · Not run").font(.caption).foregroundStyle(Folio.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+                    .padding(16).background(Folio.surface, in: RoundedRectangle(cornerRadius: 16))
+            }.accessibilityIdentifier("project.documented-call")
         }
     }
 

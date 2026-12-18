@@ -122,7 +122,7 @@ struct EvidenceSheet: View {
                     Link(destination: url) {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text(verbatim: block.symbol).font(.subheadline.monospaced().weight(.semibold))
+                                Text(verbatim: trace.origin == "documented_example" ? block.title : block.symbol).font(.subheadline.weight(.semibold))
                                 Spacer()
                                 Image(systemName: "arrow.up.right").font(.caption)
                             }.foregroundStyle(Folio.accentText)

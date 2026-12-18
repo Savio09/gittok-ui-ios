@@ -1,6 +1,17 @@
 import SwiftUI
 import GitTokCore
 
+private extension SourceTrace {
+    var followsExample: Bool { origin == "documented_example" }
+
+    var cardTitle: String {
+        if indexedLesson, title.count > 55, let first = blocks.first, let next = first.callName {
+            return "How \(first.symbol) uses \(next)"
+        }
+        return title
+    }
+}
+
 struct SourceTraceCard: View {
     let trace: SourceTrace
     let guide: CodeGuide?
@@ -14,12 +25,12 @@ struct SourceTraceCard: View {
         } label: {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Label(trace.indexedLesson ? "From source · " + String(trace.commit.prefix(7)) : trace.slug,
+                    Label(guide == nil ? "From source · " + String(trace.commit.prefix(7)) : trace.slug,
                           systemImage: "chevron.left.forwardslash.chevron.right")
                         .font(.footnote.monospaced()).foregroundStyle(Folio.tint(for: "backend"))
                     Spacer(minLength: 0)
                 }
-                Text(trace.title).font(Folio.serif(29)).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: trace.cardTitle).font(Folio.serif(29)).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Text("Walk through code").font(.subheadline.bold())
                     Spacer()
@@ -96,7 +107,7 @@ struct SourceTraceReader: View {
                     }
                     if !trace.indexedLesson, let prompt = block.contribution, !prompt.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Label("Try a change", systemImage: "pencil.and.outline")
+                            Label("For practice", systemImage: "pencil.and.outline")
                                 .font(.subheadline.bold()).foregroundStyle(Folio.accentText)
                             Text(prompt).font(.subheadline).lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("trace.contribution")
@@ -264,16 +275,17 @@ struct SourceTraceReader: View {
                 }
             } else {
                 let next = guide?.callNames?[index] ?? block.callName ?? trace.blocks[index + 1].symbol
+                let destination = trace.followsExample ? (index == 0 ? "See implementation" : "Read the test") : next + "()"
                 Button { move(1) } label: {
                     HStack {
-                        Text(verbatim: type.isAccessibilitySize ? "Next" : next + "()").font(.subheadline.monospaced().weight(.medium))
+                        Text(verbatim: type.isAccessibilitySize ? "Next" : destination).font(.subheadline.monospaced().weight(.medium))
                             .lineLimit(1).truncationMode(.middle)
                         Image(systemName: "arrow.forward")
                     }
                     .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 50)
                     .foregroundStyle(.white).background(Folio.accentText, in: Capsule())
                 }
-                .accessibilityLabel("Follow call to " + next).accessibilityIdentifier("trace.next")
+                .accessibilityLabel(trace.followsExample ? destination : "Follow call to " + next).accessibilityIdentifier("trace.next")
             }
         }
         .buttonStyle(PressFeedbackStyle()).font(.subheadline.bold()).padding(.horizontal, 20)
@@ -281,14 +293,18 @@ struct SourceTraceReader: View {
     }
 
     private var attribution: some View {
-        DisclosureGroup(guide == nil ? "About this index" : "Source and license") {
+        DisclosureGroup(trace.followsExample ? "About these sources" : (guide == nil ? "About this index" : "Source and license")) {
             VStack(alignment: .leading, spacing: 8) {
                 if trace.indexedLesson {
                     Text("This path follows calls found in the source. The app didn’t run the project or its tests.")
                 }
-                Text("\(trace.indexed) Python files indexed across \(trace.tracked) tracked files.")
-                if trace.partial { Text("Some files could only be inventoried.") }
-                Text("\(trace.unresolvedOrExternal) external or unresolved calls.")
+                if trace.followsExample {
+                    Text("The README import matches the package entry and exported name at this commit. GitTok compared the files without running the code.")
+                } else {
+                    Text("\(trace.indexed) Python files indexed across \(trace.tracked) tracked files.")
+                    if trace.partial { Text("Some files could only be inventoried.") }
+                    Text("\(trace.unresolvedOrExternal) external or unresolved calls.")
+                }
                 if let guide { Text(verbatim: guide.license).textSelection(.enabled) }
             }
         }.font(.footnote).foregroundStyle(Folio.secondary).padding(.top, 6)

@@ -298,6 +298,46 @@ import XCTest
         attachScreen(app, name: "Inside Colorama")
     }
 
+    func testDocumentedJavaScriptExampleReachesExportAndTest() throws {
+        guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
+            throw XCTSkip("Requires the local API and a readable public ES module.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.example." + UUID().uuidString
+        app.launchForReturningUser()
+        openRepository(in: app, slug: "sindresorhus/slugify")
+        let sample = app.buttons["project.example"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 40))
+        XCTAssertTrue(sample.label.contains("I ♥ Dogs"))
+        XCTAssertTrue(sample.label.contains("i-love-dogs"))
+        let card = app.buttons["trace.open"]
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        attachScreen(app, name: "JavaScript project")
+        for _ in 0..<4 where !card.isHittable { app.swipeUp() }
+        card.tap()
+        let files = ["readme.md", "index.js", "test.js"]
+        let snippets = ["i-love-dogs", "export default function slugify", "assert.equal(slugify("]
+        var revision: String?
+        for (i, file) in files.enumerated() {
+            if i > 0 { app.buttons["trace.next"].tap() }
+            let path = app.staticTexts["trace.path"]
+            XCTAssertTrue(path.waitForExistence(timeout: 5))
+            XCTAssertEqual(path.label.lowercased(), file)
+            XCTAssertTrue(app.staticTexts["trace.code"].label.contains(snippets[i]))
+            let current = String(app.staticTexts["trace.lines"].label.suffix(7))
+            if let revision { XCTAssertEqual(revision, current) }
+            revision = current
+            assertSourceCitation(in: app)
+            attachScreen(app, name: "JavaScript step \(i + 1)")
+        }
+        XCTAssertFalse(app.buttons["trace.next"].exists)
+        XCTAssertTrue(app.staticTexts["trace.contribution"].exists)
+        app.buttons["About these sources"].tap()
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Python files")).firstMatch.exists)
+    }
+
     func testSelectedPythonRepositoryPublishesConnectedBlocks() throws {
         let env = ProcessInfo.processInfo.environment
         guard let base = env["GITTOK_INDEX_BASE_URL"], let slug = env["GITTOK_INDEX_REPO"],
