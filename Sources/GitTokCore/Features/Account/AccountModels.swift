@@ -66,3 +66,35 @@ public struct AccountIdentity: Codable, Equatable, Sendable {
         self.savedCount = savedCount
     }
 }
+
+/// Optional read-only GitHub identity connection reported by GET /v1/github/connection.
+public struct GitHubConnection: Codable, Equatable, Sendable {
+    public let connected: Bool
+    public let githubLogin: String?
+    public let profileUrl: String?
+    public let scope: String?
+    public let connectedAt: String?
+
+    public var safeProfileURL: URL? { SafeURL.link(profileUrl) }
+
+    public init(connected: Bool, githubLogin: String? = nil, profileUrl: String? = nil, scope: String? = nil, connectedAt: String? = nil) {
+        self.connected = connected
+        self.githubLogin = githubLogin
+        self.profileUrl = profileUrl
+        self.scope = scope
+        self.connectedAt = connectedAt
+    }
+}
+
+/// Authorization URL and single-use state returned by POST /v1/github/oauth/start.
+public struct GitHubOAuthStartResponse: Codable, Equatable, Sendable {
+    public let authorizeUrl: String
+    public let state: String
+
+    public var safeAuthorizeURL: URL? { SafeURL.link(authorizeUrl) }
+
+    public init(authorizeUrl: String, state: String) {
+        self.authorizeUrl = authorizeUrl
+        self.state = state
+    }
+}

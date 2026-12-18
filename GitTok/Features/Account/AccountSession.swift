@@ -20,6 +20,9 @@ import GitTokCore
     private(set) var foreground = false
     private(set) var walkthroughDisarmed = false
     private(set) var capabilities: ServerCapabilities?
+    private(set) var githubConnection: GitHubConnection?
+    private(set) var isUpdatingGitHub = false
+    var githubError: String?
     private(set) var verificationState: SessionVerificationState = .guest
     private var verificationTask: Task<Void, Never>?
     private weak var walkthrough: WalkthroughOwner?
@@ -179,6 +182,7 @@ import GitTokCore
             guard !Task.isCancelled, let self, self.owner == expectedOwner, self.sessionID == expectedSession else { return }
             if let caps { self.capabilities = caps }
             guard expectedOwner != .guest else {
+                self.githubConnection = nil
                 self.verificationState = .guest
                 return
             }
@@ -186,6 +190,10 @@ import GitTokCore
                 let identity = try await api.me()
                 guard !Task.isCancelled, self.owner == expectedOwner, self.sessionID == expectedSession else { return }
                 self.verificationState = .verified(identity)
+                if let gh = try? await api.githubConnection(),
+                   !Task.isCancelled, self.owner == expectedOwner, self.sessionID == expectedSession {
+                    self.githubConnection = gh
+                }
             } catch is CancellationError {
                 return
             } catch APIError.authenticationRequired {
@@ -356,10 +364,62 @@ import GitTokCore
     private func revokeRetainedBinding() {
         verificationTask?.cancel(); verificationTask = nil
         verificationState = .guest; capabilities = nil
+        githubConnection = nil; githubError = nil; isUpdatingGitHub = false
+        URLCache.shared.removeAllCachedResponses()
         walkthrough?.revokeBinding(); retainedOwner = nil; retainedSession = nil
         signOutOperation = nil; signingOut = false; walkthroughDisarmed = false
+        if let url = browsingURL {
+            scheduleSessionRefresh(at: url)
+        }
+    }
+    func startGitHubConnect() async -> URL? {
+        guard signedIn, let url = browsingURL else { return nil }
+        isUpdatingGitHub = true; githubError = nil
+        defer { isUpdatingGitHub = false }
+        do {
+            let resp = try await browsingAPI(at: url).startGitHubOAuth()
+            guard let authorizeURL = resp.safeAuthorizeURL else {
+                githubError = "Server returned an invalid GitHub authorization address."
+                return nil
+            }
+            return authorizeURL
+        } catch {
+            githubError = error.localizedDescription
+            return nil
+        }
+    }
+    func disconnectGitHub() async {
+        guard signedIn, let url = browsingURL else { return }
+        isUpdatingGitHub = true; githubError = nil
+        defer { isUpdatingGitHub = false }
+        do {
+            try await browsingAPI(at: url).disconnectGitHub()
+            githubConnection = GitHubConnection(connected: false)
+        } catch {
+            githubError = error.localizedDescription
+        }
+    }
+    func refreshGitHubConnection() async {
+        guard signedIn, let url = browsingURL else { githubConnection = nil; return }
+        if let gh = try? await browsingAPI(at: url).githubConnection() {
+            githubConnection = gh
+        }
     }
     func handle(_ url: URL) async {
+        if url.scheme?.lowercased() == "dev.gittok.ios", url.host?.lowercased() == "github-oauth" {
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let status = items.first(where: { $0.name == "status" })?.value
+            if status == "connected" {
+                githubError = nil
+                await refreshGitHubConnection()
+            } else {
+                let reason = items.first(where: { $0.name == "reason" })?.value ?? "cancelled"
+                githubError = reason == "access_denied"
+                    ? "GitHub linking was cancelled."
+                    : "Couldn’t link your GitHub account. Please try again."
+            }
+            return
+        }
         do { _ = try await clerk?.handle(url) }
         catch { self.error = "Sign-in couldn’t be completed. Please try again." }
     }

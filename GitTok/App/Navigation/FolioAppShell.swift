@@ -131,7 +131,13 @@ struct FolioAppShell: View {
             case .lookup: LookupView { address in navigation.stage(RepositoryRoute(intent: walkthrough.openProject(address)), owner: walkthrough) }
             case .account: AccountSheet()
             case .settings:
-                NavigationStack { SettingsView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { navigation.sheet = nil } } } }
+                NavigationStack {
+                    SettingsView(onEditProfile: {
+                        navigation.sheet = nil
+                        profileEditor = ProfileEditorSession(preferences: preferences)
+                    })
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { navigation.sheet = nil } } }
+                }
             }
         }
         .fullScreenCover(isPresented: $showOnboarding) {
@@ -168,9 +174,19 @@ struct FolioAppShell: View {
             retireInvalidSavedRoutes()
             personalized = false; filter = "All"; profileEditor = nil
             showOnboarding = false
-            if navigation.sheet == .account { navigation.sheet = nil }
+            if navigation.sheet == .account || (oldOwner != .guest && current == .guest && navigation.sheet == .settings) {
+                navigation.sheet = nil
+            }
             if oldOwner == .guest, current != .guest {
                 Task { await syncAccountState(guestProfile: previousPreferences.profile, guestSaved: previousPreferences.saved) }
+            } else if oldOwner != .guest, current == .guest {
+                for tab in AppTab.allCases { navigation.replacePath([], for: tab, owner: walkthrough) }
+                navigation.tab = .discover
+                pendingSkip = nil; pendingSkipReason = nil
+                search.query = ""; search.cancel()
+                feed.reset()
+                toast = "Signed out · Browsing as guest"
+                Task { await feed.refresh(mode: nil) }
             }
         }
         .onChange(of: account.isPresented) { _, presented in
