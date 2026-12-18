@@ -131,11 +131,11 @@ final class GitTokUITests: XCTestCase {
         let cases: [(mode: String, slug: String, missingDescription: Bool, pages: [[String]], citations: [(Int, String)?], setup: String, coverage: [String])] = [
             ("p2-backend", "example/backend", true,
              [["package.json", "package.json declares express as a dependency.", "does not verify installation"]], [(0, "Express declaration")],
-             "No setup information was found in the inspected sources.", ["contains only a project heading"]),
+             "No setup steps in the files checked.", ["contains only a project heading"]),
             ("p2-library", "example/library", true,
              [["report.go", "The API comment describes Summarize as turning rows into a report.", "behavior was not executed"],
               ["go.mod", "go.mod declares the example/report module."]], [(0, "Report API"), (0, "Go module")],
-             "No setup information was found in the inspected sources.", ["No README was included"]),
+             "No setup steps in the files checked.", ["No README was included"]),
             ("p2-frontend", "owner/project", false,
              [["A source description", "Description only · Code and behavior unverified"],
               ["README.md", "Transforms input in a browser.", "its described behavior was not verified"],
@@ -198,7 +198,11 @@ final class GitTokUITests: XCTestCase {
             reveal(setup, in: app)
             XCTAssertTrue(setup.isHittable, "The declared setup summary must contain its own command, independent of duplicate reader text.")
             capture(app, row.mode + "-setup-summary")
-            for text in (row.missingDescription ? ["No setup file was cited."] : []) + row.coverage + ["Code inspection does not confirm that the project runs successfully."] {
+            if row.missingDescription {
+                XCTAssertFalse(app.staticTexts["No setup file was cited."].exists)
+                XCTAssertTrue(app.descendants(matching: .any)["setup.readme"].exists)
+            }
+            for text in row.coverage + (row.missingDescription ? [] : ["No commands were run."]) {
                 let fact = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
                 reveal(fact, in: app)
                 guard fact.isHittable else { XCTFail("Unreadable setup/limit \(row.mode): \(text)"); return }

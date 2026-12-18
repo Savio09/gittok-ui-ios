@@ -179,13 +179,7 @@ struct DetailView: View {
                         if let handoff = repo.sections?.first(where: { $0.kind == "handoff" }) {
                             nextInvestigation(repo, section: handoff)
                         }
-                        if studying {
-                            DisclosureGroup("Setup and repository notes") {
-                                beforeYouClone(repo).padding(.top, 12)
-                            }.font(.subheadline.weight(.medium)).tint(Folio.accentText)
-                        } else {
-                            beforeYouClone(repo)
-                        }
+                        beforeYouClone(repo)
                         walkthroughButton("Refresh sources") { Task { await store.load(address) } }
                             .disabled(store.isRefreshing).accessibilityIdentifier("detail.refresh")
                         decisionActions(repo)
@@ -196,6 +190,8 @@ struct DetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
             .toolbarBackground(Folio.paper, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { if let repo = store.preview { BookmarkButton(repo: repo) } } }
             .onChange(of: sourceContext, initial: true) { _, _ in updateSourceBinding() }
             .onChange(of: sourceCopies.map(ObjectIdentifier.init), initial: true) { _, _ in updateSourceBinding() }
@@ -424,9 +420,11 @@ struct DetailView: View {
     private func beforeYouClone(_ repo: RepoPreview) -> some View {
         let admission = store.evidenceAdmission
         let setupEntry = repo.setupEvidenceEntry
-        let notes = repo.coverageNotes
+        let steps = repo.setupSteps
+        let notes = repo.evidenceSections.filter { $0.kind == "decision" && $0.title != "Contribution documents" }.compactMap(\.body)
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Before you clone").font(.subheadline.weight(.semibold)).accessibilityIdentifier("detail.before-clone")
+            Text("Before you clone").font(Folio.serif(26)).accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("detail.before-clone")
             if let context = repo.sourceContext {
                 Text(context.scopeLabel).font(.caption).foregroundStyle(Folio.secondary)
                 if let observed = context.metadataObservedDate {
@@ -438,12 +436,25 @@ struct DetailView: View {
                         .font(.caption2).foregroundStyle(Folio.secondary)
                 }
             }
-            VStack(alignment: .leading, spacing: 10) {
-                setupFact("Declared setup", repo.setupSummary ?? "No setup information was found in the inspected sources.")
+            if !steps.isEmpty {
+                CheckoutGuide(steps: steps).id(steps.first?.link)
+            } else if let summary = repo.setupSummary {
+                setupFact("Declared setup", summary)
                     .accessibilityIdentifier("setup.summary")
-                setupFact("Setup source", repo.setupSource?.ref ?? "No setup file was cited.")
+                if let ref = repo.setupSource?.ref {
+                    Text(ref).font(.system(.footnote, design: .monospaced))
+                }
+            } else {
+                Text("No setup steps in the files checked.")
+                    .font(.subheadline).foregroundStyle(Folio.secondary).accessibilityIdentifier("setup.summary")
+                if let address = try? RepoAddress(repo.slug), let readme = URL(string: "https://github.com/\(address.slug)#readme") {
+                    Link(destination: readme) {
+                        Label("Check the project README", systemImage: "arrow.up.right")
+                            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                    }.foregroundStyle(Folio.accentText).accessibilityIdentifier("setup.readme")
+                }
             }
-            if let setupEntry {
+            if let setupEntry, !steps.contains(where: { $0.kind == .test || $0.kind == .ci }) {
                 Button("Inspect setup sources →") {
                     presentEvidence(repo: repo, admission: admission, selectedID: setupEntry.id)
                 }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44)
@@ -451,12 +462,22 @@ struct DetailView: View {
             ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
                 Label { Text(note).font(.caption).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "info.circle") }.foregroundStyle(Folio.secondary).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Folio.surface, in: RoundedRectangle(cornerRadius: 8))
             }
-            Label("Code inspection does not confirm that the project runs successfully. Check the current repository and its setup instructions.", systemImage: "info.circle").font(.caption2).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
+            if steps.isEmpty, repo.setupSummary != nil {
+                Text("Declared in the project. No commands were run.")
+                    .font(.caption).foregroundStyle(Folio.secondary)
+            }
             if !(repo.metrics ?? []).isEmpty {
-                DisclosureGroup("Repository notes") {
+                DisclosureGroup("Repository activity and license") {
                     ForEach(Array((repo.metrics ?? []).enumerated()), id: \.offset) { index, metric in
                         Button { presentEvidence(repo: repo, admission: admission, metric: metric, metricIndex: index) } label: {
-                            HStack { Text(metric.label); Spacer(); Text(metric.value); Image(systemName: "info.circle") }.font(.caption).padding(.vertical, 9)
+                            HStack {
+                                Text(metric.label == "last push reported by GitHub" ? "Last push" : metric.label.capitalized)
+                                Spacer()
+                                if let date = ISO8601DateFormatter().date(from: metric.value) {
+                                    Text(date.formatted(date: .abbreviated, time: .omitted))
+                                } else { Text(metric.value) }
+                                Image(systemName: "info.circle")
+                            }.font(.subheadline).frame(minHeight: 44)
                         }.buttonStyle(.plain)
                     }
                 }.font(.footnote).tint(Folio.accentText)
@@ -485,5 +506,68 @@ struct DetailView: View {
                     .contentShape(Rectangle())
             }.font(.caption).foregroundStyle(Folio.accentText).accessibilityIdentifier("detail.skip")
         }
+    }
+}
+
+/// A project install and a development checkout serve different readers.
+/// Keep each command next to the source that actually describes it.
+private struct CheckoutGuide: View {
+    let steps: [SetupInstruction]
+    @State private var windows = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            let environment = steps.filter { $0.kind == .runtime || $0.kind == .prepare || $0.kind == .test || $0.kind == .ci }
+            if !environment.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    if steps.contains(where: { $0.windows != nil }) {
+                        Picker("Development platform", selection: $windows) {
+                            Text("Linux").tag(false)
+                            Text("Windows").tag(true)
+                        }.pickerStyle(.segmented).padding(.bottom, 10)
+                            .accessibilityIdentifier("setup.platform")
+                    }
+                    ForEach(environment) { step in
+                        if step.id != environment.first?.id { Divider() }
+                        row(step)
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(Folio.surface, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Folio.rule))
+            }
+            ForEach(steps.filter { $0.kind == .install || $0.kind == .guide }) { row($0) }
+            if steps.contains(where: { [.prepare, .test, .install, .ci].contains($0.kind) }) {
+                Text("Commands from the project. GitTok hasn’t run them.")
+                    .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("setup.scope")
+            }
+            ForEach(steps.filter { $0.kind == .contribution }) { row($0) }
+        }
+    }
+
+    private func row(_ step: SetupInstruction) -> some View {
+        let text = windows ? step.windows ?? step.text : step.text
+        let prose = step.kind == .guide || step.kind == .contribution
+        return Link(destination: step.link) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(step.kind.title)
+                    .font(step.kind == .contribution ? Folio.serif(23) : .subheadline.weight(.medium))
+                    .foregroundStyle(step.kind == .contribution ? Folio.ink : Folio.secondary)
+                Text(verbatim: text)
+                    .font(prose ? .body : .system(.body, design: .monospaced).weight(.medium))
+                    .foregroundStyle(Folio.ink)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(step.citationLabel).font(.caption.weight(.medium))
+                    Image(systemName: "arrow.up.right").font(.caption2.bold())
+                }.foregroundStyle(Folio.accentText)
+            }.padding(.vertical, 9).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .multilineTextAlignment(.leading).contentShape(Rectangle())
+        }
+        .buttonStyle(PressFeedbackStyle())
+        .accessibilityLabel("\(step.kind.title), \(text), \(step.citationLabel)")
+        .accessibilityHint("Opens the cited lines on GitHub")
+        .accessibilityIdentifier("setup.\(step.id)")
     }
 }

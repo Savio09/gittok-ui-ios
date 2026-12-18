@@ -256,6 +256,46 @@ import XCTest
         XCTAssertTrue(app.staticTexts["trace.lines"].label.contains("061663b"))
     }
 
+    func testCheckoutSeparatesPackageInstallFromLinuxAndWindowsDevelopment() throws {
+        guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
+            throw XCTSkip("Requires a local GitTok API with the public project index.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.review." + UUID().uuidString
+        app.launch()
+        let sample = app.buttons["onboarding.example"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 12))
+        attachScreen(app, name: "Welcome")
+        sample.tap()
+        XCTAssertTrue(app.staticTexts["project.purpose"].waitForExistence(timeout: 45))
+        func revealStep(_ kind: String, _ value: String, _ source: String) {
+            let step = app.descendants(matching: .any)["setup." + kind]
+            for _ in 0..<9 where !step.isHittable { app.swipeUp() }
+            XCTAssertTrue(step.isHittable, kind)
+            XCTAssertTrue(step.label.contains(value), step.label)
+            XCTAssertTrue(step.label.contains(source), step.label)
+        }
+        revealStep("runtime", "Python >=3.9", "pyproject.toml:12")
+        revealStep("prepare", "make bootstrap", "README-hacking.md:57")
+        revealStep("test", "make test", "README-hacking.md:58")
+        attachScreen(app, name: "Linux checkout")
+        let windows = app.buttons["Windows"]
+        for _ in 0..<3 where !windows.isHittable { app.swipeDown() }
+        XCTAssertTrue(windows.isHittable)
+        windows.tap()
+        revealStep("prepare", #".\bootstrap.ps1"#, "README-hacking.md:57")
+        revealStep("test", #".\test.ps1"#, "README-hacking.md:58")
+        attachScreen(app, name: "Windows checkout")
+        revealStep("install", "pip install colorama", "README.rst:38")
+        revealStep("contribution", "compatibility", "README-hacking.md:46")
+        XCTAssertTrue(app.staticTexts["setup.scope"].exists)
+        XCTAssertFalse(app.staticTexts["No setup file was cited."].exists)
+        XCTAssertFalse(app.staticTexts["No setup steps in the files checked."].exists)
+        attachScreen(app, name: "Package and contributions")
+    }
+
     func testDecisionPreviewConnectsPurposeToRealUsageAndCode() throws {
         guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
             throw XCTSkip("Requires a local GitTok API with the public project index.")
