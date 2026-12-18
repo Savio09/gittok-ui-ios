@@ -58,7 +58,7 @@ struct FolioDiscoverView: View {
         }.background(Folio.paper).refreshable { await store.refresh() }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
-                FolioHeader(onSearch: onSearch, onProfile: onProfile)
+                FolioHeader(onSearch: onSearch)
                 feedTabs
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) { ForEach(chips, id: \.self) { value in chip(value) } }.padding(.horizontal, 22)

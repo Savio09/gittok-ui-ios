@@ -47,7 +47,7 @@ struct FolioProfileView: View {
                 Button("Reset profile", role: .destructive) { preferences.resetProfile(); onEdit() }
             } message: { Text("Your saved projects will be kept. You can choose new interests in the profile setup.") }
             .safeAreaInset(edge: .top, spacing: 0) {
-                FolioHeader(onSearch: onSearch, onProfile: {}, showProfile: false).background(Folio.paper).overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
+                FolioHeader(onSearch: onSearch).background(Folio.paper).overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
             }
     }
     private func profileGroup(_ title: String, values: [String], domains: Bool, identifier: String) -> some View {

@@ -73,7 +73,7 @@ struct FolioSavedView: View {
             }.frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.background(Folio.paper)
             .safeAreaInset(edge: .top, spacing: 0) {
-                FolioHeader(onSearch: onSearch, onProfile: onProfile).background(Folio.paper).overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
+                FolioHeader(onSearch: onSearch).background(Folio.paper).overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
             }
     }
 }
