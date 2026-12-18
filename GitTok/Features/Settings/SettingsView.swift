@@ -8,6 +8,14 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         Form {
+            if let override = ProcessInfo.processInfo.environment["GITTOK_BASE_URL"] {
+                Section {
+                    Text(verbatim: override).textSelection(.enabled)
+                        .accessibilityIdentifier("settings.active")
+                } header: { Text("Active simulator server") } footer: {
+                    Text("This launch uses the server set by Xcode. Changes below apply on a normal launch.")
+                }
+            }
             Section {
                 TextField("Server address", text: $address).keyboardType(.URL).textContentType(.URL)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("settings.url")
@@ -23,10 +31,7 @@ struct SettingsView: View {
                         .frame(minHeight: 44).accessibilityIdentifier("settings.use-default")
                 }
             } header: { Text("Backend connection") } footer: {
-                Text("Use an HTTPS address for a hosted server. For local development, connect your iPhone and computer to the same network.")
-            }
-            Section("About this collection") {
-                Text("GitTok shows sources from public repositories. When available, a preview also includes connected code blocks or a recording from a sandbox run.")
+                Text("Use an HTTPS address for a hosted server.")
             }
         }
         .scrollContentBackground(.hidden).background(Folio.paper).foregroundStyle(Folio.ink)

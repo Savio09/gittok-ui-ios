@@ -5,6 +5,9 @@ struct FolioSearchSheet: View {
     @Bindable var store: RepositorySearchStore
     let onOpen: (RepoPreview) -> Void
     let onLookup: () -> Void
+    let onExample: (RepoAddress) -> Void
+    @State private var sample: CodeGuide?
+    @State private var openAfterReading: RepoAddress?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -21,6 +24,18 @@ struct FolioSearchSheet: View {
         .task { searching = true }
         .task(id: store.requestID) { await store.performRequest() }
         .onDisappear { store.cancel() }
+        .sheet(item: $sample, onDismiss: {
+            if let address = openAfterReading {
+                onExample(address)
+                dismiss()
+            }
+        }) { guide in
+            SourceTraceReader(trace: guide.trace, guide: guide, destination: .library(open: {
+                openAfterReading = try? RepoAddress(guide.id)
+                sample = nil
+            }, close: { sample = nil }))
+            .background(Folio.paper).foregroundStyle(Folio.ink)
+        }
     }
 
     private var results: some View {
@@ -31,6 +46,13 @@ struct FolioSearchSheet: View {
                 Button { onLookup(); dismiss() } label: {
                     HStack { Text("Open a repository by name"); Spacer(); Image(systemName: "arrow.up.right") }
                 }.buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("lookup.open")
+                if store.query.isEmpty {
+                    Text("Example projects · Offline").font(.subheadline.weight(.medium)).foregroundStyle(Folio.secondary)
+                    GuideList { guide in
+                        searching = false
+                        sample = guide
+                    }
+                }
                 if store.isLoading {
                     BrowsingProgress(label: "Searching GitHub…").id(store.requestID).frame(maxWidth: .infinity).padding(.vertical, 18).accessibilityIdentifier("search.loading")
                 }

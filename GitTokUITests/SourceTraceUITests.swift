@@ -1,6 +1,18 @@
 import XCTest
 
 @MainActor final class SourceTraceUITests: XCTestCase {
+    private func openSearch(_ app: XCUIApplication) {
+        let search = app.buttons["search.open"]
+        XCTAssertTrue(search.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["guides.open"].exists)
+        search.tap()
+    }
+    private func openExample(_ button: XCUIElement, app: XCUIApplication) {
+        for _ in 0..<5 where !button.isHittable { app.swipeUp() }
+        XCTAssertTrue(button.isHittable)
+        button.tap()
+    }
+
     func testOfflineGuidesConnectCallsPredictionsAndTests() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -8,9 +20,7 @@ import XCTest
         app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.guides." + UUID().uuidString
         app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
         app.launch()
-        let shelf = app.buttons["guides.open"]
-        XCTAssertTrue(shelf.waitForExistence(timeout: 15))
-        shelf.tap()
+        openSearch(app)
         let examples = [
             ("python-humanize/humanize", ["_date_and_delta(value", "round(value)", "return abs(delta)"], "24 seconds ago", 1),
             ("un33k/python-slugify", ["_legacy_slugify(", "smart_truncate(", "elif save_order:"], "jaja-lol-a", 0)
@@ -20,7 +30,7 @@ import XCTest
             let item = app.buttons["guide." + slug]
             XCTAssertTrue(item.waitForExistence(timeout: 8))
             if name == "humanize" { attachScreen(app, name: "Library") }
-            item.tap()
+            openExample(item, app: app)
             let code = app.staticTexts["trace.code"]
             XCTAssertTrue(code.waitForExistence(timeout: 6))
             XCTAssertTrue(code.label.contains(calls[0]))
@@ -58,12 +68,10 @@ import XCTest
         app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
-        let learn = app.buttons["guides.open"]
-        XCTAssertTrue(learn.waitForExistence(timeout: 12))
-        learn.tap()
+        openSearch(app)
         let first = app.buttons["guide.tartley/colorama"]
         XCTAssertTrue(first.waitForExistence(timeout: 6))
-        first.tap()
+        openExample(first, app: app)
         let next = app.buttons["trace.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 6))
         XCTAssertTrue(next.isHittable)
@@ -84,11 +92,13 @@ import XCTest
         let app = XCUIApplication()
         for (slug, call) in [("python-humanize/humanize", "_date_and_delta(value"), ("un33k/python-slugify", "_legacy_slugify(")] {
             app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.newguide." + UUID().uuidString
+            app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
             app.launch()
+            openSearch(app)
             let button = app.buttons["guide." + slug]
             XCTAssertTrue(button.waitForExistence(timeout: 12))
-            if !button.isHittable { app.swipeUp() }
-            button.tap()
+            openExample(button, app: app)
+            app.buttons["guide.project"].tap()
             let card = app.buttons["trace.open"]
             XCTAssertTrue(card.waitForExistence(timeout: 90))
             XCTAssertTrue(app.buttons["save." + slug].exists)
@@ -113,12 +123,10 @@ import XCTest
         app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.handoff." + UUID().uuidString
         app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
         app.launch()
-        let learn = app.buttons["guides.open"]
-        XCTAssertTrue(learn.waitForExistence(timeout: 15))
-        learn.tap()
+        openSearch(app)
         let lesson = app.buttons["guide.python-humanize/humanize"]
         XCTAssertTrue(lesson.waitForExistence(timeout: 5))
-        lesson.tap()
+        openExample(lesson, app: app)
         let project = app.buttons["guide.project"]
         XCTAssertTrue(project.waitForExistence(timeout: 5))
         project.tap()
@@ -248,6 +256,48 @@ import XCTest
         XCTAssertTrue(app.staticTexts["trace.lines"].label.contains("061663b"))
     }
 
+    func testDecisionPreviewConnectsPurposeToRealUsageAndCode() throws {
+        guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
+            throw XCTSkip("Requires a local GitTok API with the public project index.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.review." + UUID().uuidString
+        app.launch()
+        let sample = app.buttons["onboarding.example"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 12))
+        attachScreen(app, name: "Welcome")
+        sample.tap()
+        let purpose = app.staticTexts["project.purpose"]
+        XCTAssertTrue(purpose.waitForExistence(timeout: 50))
+        XCTAssertTrue(purpose.label.contains("Windows"))
+        let example = app.buttons["project.example"]
+        XCTAssertTrue(example.waitForExistence(timeout: 6))
+        XCTAssertTrue(example.label.contains("Fore.RED"))
+        attachScreen(app, name: "Project purpose")
+        example.tap()
+        let excerpt = app.staticTexts["evidence.excerpt"]
+        XCTAssertTrue(excerpt.waitForExistence(timeout: 8))
+        XCTAssertTrue(excerpt.label.contains("print(Fore.RED"))
+        XCTAssertFalse(app.buttons["Claim 1"].exists)
+        attachScreen(app, name: "Usage proof")
+        let tab = app.buttons.matching(NSPredicate(format: "label == %@", "What it does")).firstMatch
+        XCTAssertTrue(tab.isHittable)
+        tab.tap()
+        XCTAssertTrue(app.staticTexts["evidence.purpose"].label.contains("terminal"))
+        XCTAssertFalse(app.staticTexts["GitHub primary language"].exists)
+        attachScreen(app, name: "What it does")
+        app.buttons["Close dialog"].tap()
+        let code = app.buttons["trace.open"]
+        for _ in 0..<3 where !code.isHittable { app.swipeUp() }
+        code.tap()
+        XCTAssertTrue(app.staticTexts["trace.code"].waitForExistence(timeout: 6))
+        app.buttons["trace.next"].tap()
+        XCTAssertTrue(app.staticTexts["trace.code"].label.contains("convert_ansi"))
+        attachScreen(app, name: "Inside Colorama")
+    }
+
     func testSelectedPythonRepositoryPublishesConnectedBlocks() throws {
         let env = ProcessInfo.processInfo.environment
         guard let base = env["GITTOK_INDEX_BASE_URL"], let slug = env["GITTOK_INDEX_REPO"],
@@ -260,13 +310,11 @@ import XCTest
         app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.index." + UUID().uuidString
         app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
         app.launch()
-        let learn = app.buttons["guides.open"]
-        XCTAssertTrue(learn.waitForExistence(timeout: 15))
-        learn.tap()
-        let lookup = app.buttons["guides.lookup"]
+        openSearch(app)
+        let lookup = app.buttons["lookup.open"]
         XCTAssertTrue(lookup.waitForExistence(timeout: 8))
         if !lookup.isHittable { app.swipeUp() }
-        attachScreen(app, name: "Learn")
+        attachScreen(app, name: "Search")
         lookup.tap()
         let input = app.textFields["lookup.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 8))

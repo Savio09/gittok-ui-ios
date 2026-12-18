@@ -1,59 +1,7 @@
 import SwiftUI
 import GitTokCore
 
-struct GuideShelf: View {
-    let openProject: (RepoAddress) -> Void
-    let onLookup: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var selected: CodeGuide?
-
-    var body: some View {
-        Group {
-            if let guide = selected, let address = try? RepoAddress(guide.id) {
-                SourceTraceReader(trace: guide.trace, guide: guide, destination: .library(open: {
-                    openProject(address)
-                    dismiss()
-                }, close: { selected = nil }))
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        HStack {
-                            Text("Walkthroughs").font(Folio.serif(34)).accessibilityAddTraits(.isHeader)
-                            Spacer()
-                            Button { dismiss() } label: {
-                                Image(systemName: "xmark").font(.subheadline.bold()).frame(width: 44, height: 44)
-                            }.accessibilityLabel("Close library").accessibilityIdentifier("guides.close")
-                        }
-                        Text("Python · Available offline").font(.subheadline).foregroundStyle(Folio.secondary)
-                        GuideList { selected = $0 }
-                        Divider()
-                        Button {
-                            onLookup()
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 14) {
-                                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                                    .font(.headline).frame(width: 44, height: 44)
-                                    .background(Folio.accentText.opacity(0.09), in: Circle())
-                                Text("Open a GitHub repository")
-                                    .font(.body.weight(.medium)).multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                                Image(systemName: "arrow.right").font(.subheadline.weight(.medium))
-                            }.contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressFeedbackStyle()).foregroundStyle(Folio.accentText)
-                        .accessibilityIdentifier("guides.lookup")
-                    }.padding(22).frame(maxWidth: 600).frame(maxWidth: .infinity)
-                }
-            }
-        }
-        .background(Folio.paper).foregroundStyle(Folio.ink).presentationDragIndicator(.visible)
-    }
-}
-
 struct GuideList: View {
-    var onboarding = false
     let open: (CodeGuide) -> Void
     @Environment(\.dynamicTypeSize) private var type
 
@@ -67,7 +15,7 @@ struct GuideList: View {
                         VStack(alignment: .leading, spacing: 7) {
                             Text(style.title).font(Folio.serif(22, relativeTo: .title3)).tracking(-0.45)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text("\(style.name) · \(guide.trace.blocks.count) steps")
+                            Text("\(guide.id) · Python")
                                 .font(.subheadline).opacity(0.84).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
@@ -78,7 +26,7 @@ struct GuideList: View {
                     .foregroundStyle(style.ink).multilineTextAlignment(.leading)
                 }
                 .buttonStyle(PressFeedbackStyle())
-                .accessibilityIdentifier(onboarding && style == .color ? "onboarding.example" : "guide.\(guide.id)")
+                .accessibilityIdentifier("guide.\(guide.id)")
             }
         }
     }
@@ -92,13 +40,6 @@ private enum Cover {
         case "tartley/colorama": self = .color
         case "python-humanize/humanize": self = .time
         default: self = .link
-        }
-    }
-    var name: String {
-        switch self {
-        case .color: "Colorama"
-        case .time: "Humanize"
-        case .link: "python-slugify"
         }
     }
     var title: String {

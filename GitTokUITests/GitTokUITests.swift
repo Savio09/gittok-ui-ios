@@ -27,6 +27,7 @@ final class GitTokUITests: XCTestCase {
         app.buttons["settings.open"].tap()
         XCTAssertTrue(app.textFields["settings.url"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["settings.save"].exists)
+        XCTAssertFalse(app.staticTexts["About this collection"].exists)
     }
 }
 
@@ -95,7 +96,10 @@ final class GitTokUITests: XCTestCase {
         XCTAssertFalse(second.isSelected)
         capture(app, "evidence-selection-first-claim")
         XCTAssertTrue(second.isHittable); second.tap()
-        XCTAssertTrue(app.staticTexts["README passage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["evidence.purpose"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["evidence.purpose"].label.contains("GitHub CLI"))
+        XCTAssertFalse(app.buttons["Claim 1"].exists)
+        app.buttons["Original passage"].tap()
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "evidence.path.0").firstMatch.label, "README.md")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "evidence.excerpt").firstMatch.label.contains("GitHub CLI, or the gh CLI, is GitHub on the command line."))
         XCTAssertFalse(first.isSelected, "The previous claim must lose its selected state.")
@@ -209,6 +213,9 @@ final class GitTokUITests: XCTestCase {
         XCTAssertTrue(repo.waitForExistence(timeout: 15)); reveal(repo, in: app); repo.tap()
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
         let next = app.buttons["preview.next"]
+        reveal(next, in: app); next.tap()
+        XCTAssertEqual(app.staticTexts["preview.title"].label, "Inspected source constructs")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "gh at verify")).firstMatch.exists)
         reveal(next, in: app); next.tap()
         XCTAssertEqual(app.staticTexts["preview.title"].label, "Declared stack")
         let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More source facts")).firstMatch
