@@ -196,7 +196,7 @@ struct SourceTraceReader: View {
             }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("trace.predict")
         }
         VStack(alignment: .leading, spacing: 8) {
-            Label("Where to contribute", systemImage: "pencil.and.outline")
+            Label("Try it yourself", systemImage: "pencil.and.outline")
                 .font(.subheadline.bold()).foregroundStyle(Folio.accentText)
             if let text = block.contribution {
                 Text(verbatim: text).font(.subheadline).lineSpacing(2)

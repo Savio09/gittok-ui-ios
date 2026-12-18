@@ -1,4 +1,5 @@
 {
+  "purpose": "Humanize turns numbers and dates into everyday language. A timestamp can become “24 seconds ago”.",
   "trace": {
     "repo_id": 466683324,
     "slug": "python-humanize/humanize",

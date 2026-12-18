@@ -4,7 +4,8 @@ extension Claim {
     /// Display supplied source interpretation without turning a quote into a new claim.
     /// Evidence status and execution qualification remain separate in the view.
     public var readableSourceSummary: String? {
-        nonblank(explanation) ?? nonblank(excerpt)
+        if label == "Usage example", let example = nonblank(excerpt) { return example }
+        return nonblank(explanation) ?? nonblank(excerpt)
     }
 }
 
@@ -96,5 +97,42 @@ extension EvidenceEntry {
             if claim.label.hasPrefix("Declares ") { return String(claim.label.dropFirst(9)) }
             return claim.label
         }
+    }
+}
+
+/// Format the small preview only. The full excerpt and its line range stay intact
+/// for inspection. Never infer a return value by evaluating code or comments.
+public struct DocumentedExample: Sendable {
+    public let operation: String
+    public let output: String?
+
+    public init(_ excerpt: String) {
+        let lines = excerpt.split(whereSeparator: \.isNewline).map(String.init)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let indent = lines.map { $0.prefix(while: { $0 == " " }).count }.min() ?? 0
+        var code = lines.map { String($0.dropFirst(indent)) }
+        var result: String?
+        if let first = code.first, first.hasPrefix(">>> ") {
+            let input = code.prefix { $0.hasPrefix(">>> ") || $0.hasPrefix("... ") || $0 == "..." }
+            let values = code.dropFirst(input.count)
+            if let value = values.first, !value.hasPrefix("Traceback"), !value.hasPrefix("<"),
+               !values.contains(where: { $0.hasPrefix(">>> ") }) {
+                code = input.filter { $0 != "..." }.map { String($0.dropFirst(4)) }
+                result = values.joined(separator: "\n")
+            }
+        } else if let i = code.firstIndex(where: { $0.hasPrefix("//=>") || $0.hasPrefix("# =>") }), i > 0 {
+            result = nonblank(String(code[i].dropFirst(4)).trimmingCharacters(in: .whitespaces))
+            code = Array(code.prefix(i))
+        } else if code.first?.hasPrefix("$ ") == true {
+            code = Array(code.prefix(1))
+        } else if let i = code.firstIndex(where: { $0.hasPrefix("print(") && $0.hasSuffix(")") }) {
+            code = Array(code.prefix(i + 1))
+        }
+        if result != nil || code.count > 4 {
+            let body = code.drop(while: { $0.hasPrefix("import ") || $0.hasPrefix("from ") })
+            if !body.isEmpty { code = Array(body) }
+        }
+        operation = code.joined(separator: "\n")
+        output = result
     }
 }

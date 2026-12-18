@@ -16,6 +16,7 @@ public struct CodeGuide: Decodable, Sendable, Identifiable {
     /// A call may use a local import alias rather than the definition name.
     public let callNames: [String]?
     public let license: String
+    public let purpose: String?
     public var id: String { trace.slug }
 
     public static let collection: [CodeGuide] = ["colorama", "humanize", "python-slugify"].compactMap { name in

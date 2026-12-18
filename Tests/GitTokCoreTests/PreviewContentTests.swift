@@ -26,6 +26,22 @@ final class PreviewContentTests: XCTestCase {
         XCTAssertEqual(brief.sources.first?.id, brief.purposeID)
         XCTAssertFalse(brief.sources.contains { $0.claim.source.ref == "language" })
     }
+    func testDocumentedExampleSeparatesOutputOnlyWhenTheSourceShowsIt() {
+        let slug = DocumentedExample("import slugify from 'slugify';\n\nslugify('I ♥ Dogs');\n//=> 'i-love-dogs'")
+        XCTAssertEqual(slug.operation, "slugify('I ♥ Dogs');")
+        XCTAssertEqual(slug.output, "'i-love-dogs'")
+        let interactive = DocumentedExample("    >>> items = [[1, 2]]\r\n    >>> list(flatten(items))\r\n    [1, 2]")
+        XCTAssertEqual(interactive.operation, "items = [[1, 2]]\nlist(flatten(items))")
+        XCTAssertEqual(interactive.output, "[1, 2]")
+        let color = DocumentedExample("    from colorama import Fore\n    print(Fore.RED + 'red')\n    print('next')")
+        XCTAssertEqual(color.operation, "from colorama import Fore\nprint(Fore.RED + 'red')")
+        XCTAssertNil(color.output)
+        XCTAssertNil(DocumentedExample("print(value)\n# expected: True").output)
+        XCTAssertNil(DocumentedExample("call()\n//=>").output)
+        XCTAssertNil(DocumentedExample(">>> missing()\nTraceback (most recent call last):").output)
+        XCTAssertEqual(DocumentedExample("    import schedule\n    import time\n\n    def job():\n        print('work')\n\n    schedule.every(10).seconds.do(job)").operation,
+                       "def job():\n    print('work')\nschedule.every(10).seconds.do(job)")
+    }
     func testBriefRejectsDecorationAndDoesNotInventMissingBehavior() throws {
         for badge in [".. image:: https://example.org/build.svg", "[![CI](badge.svg)](url)", "Project\n------", ""] {
             let p = try preview(["description": "Send events.", "sections": [["kind":"idea","title":"Project","claims":[

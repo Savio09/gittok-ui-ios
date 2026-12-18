@@ -47,8 +47,10 @@ struct DetailView: View {
                         Button("Try again") { Task { await store.load(address) } }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("detail.retry")
                     } else if let repo = store.preview {
                         let guide = store.visibleCodeGuide
-                        let studying = (guide != nil || store.visibleSourceTrace?.indexedLesson == true || selection != nil)
-                            && !repo.isWalkthrough && repo.media == nil
+                        let brief = repo.projectBrief
+                        let overview = !repo.isWalkthrough && repo.media == nil
+                        let studying = overview && (guide != nil || store.visibleSourceTrace != nil ||
+                            store.visibleRecording != nil || selection != nil)
                         if let progress = store.walkthroughProgress {
                             HStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
@@ -116,7 +118,11 @@ struct DetailView: View {
                             Text(message).font(.caption).foregroundStyle(Folio.secondary)
                                 .accessibilityIdentifier("detail.source-check")
                         }
-                        if repo.isRepositoryDescriptionMissing {
+                        if overview {
+                            identity(repo)
+                            projectPurpose(brief, repo: repo, guide: guide, admission: admission)
+                        }
+                        if repo.isRepositoryDescriptionMissing && brief.purpose == nil {
                             Text("No repository description was supplied in this preview. The available source facts may provide more context.")
                                 .font(.caption).foregroundStyle(Folio.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -128,12 +134,6 @@ struct DetailView: View {
                                 canOpen: { store.mayPresentEvidence(repo, admission: admission) },
                                 load: { try await store.recordingData(recording, admission: admission) })
                                 .id(recording.id)
-                        }
-                        if studying {
-                            identity(repo)
-                            if !repo.isRepositoryDescriptionMissing {
-                                Text(repo.description).font(.body).lineSpacing(2).foregroundStyle(Folio.secondary)
-                            }
                         }
                         if let trace = guide?.trace ?? store.visibleSourceTrace {
                             SourceTraceCard(trace: trace, guide: guide, repo: repo, canOpen: {
@@ -150,7 +150,7 @@ struct DetailView: View {
                             case .failed, .unavailable:
                                 Text("Couldn’t finish the walkthrough. You can still read the project sources.").font(.footnote).foregroundStyle(.secondary)
                             case .unsupported:
-                                Text("No connected Python walkthrough for this version.").font(.footnote).foregroundStyle(.secondary)
+                                Text("The indexer couldn’t follow a call in this version. Use the cited files below.").font(.footnote).foregroundStyle(.secondary)
                             case .ready: EmptyView()
                             }
                         }
@@ -159,19 +159,20 @@ struct DetailView: View {
                             // https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)
                             scroll.scrollTo("detail.preview-player", anchor: .top)
                         }, evidenceIdentity: store.previewIdentity).id("detail.preview-player")
+                        if !studying {
+                            player
+                            if !overview { identity(repo) }
+                        }
+                        interestContext(repo)
+                        sourceContext(repo, brief: brief)
                         if studying {
                             DisclosureGroup {
                                 player
                             } label: {
-                                Label("Project overview", systemImage: "rectangle.stack")
+                                Label("Technical details", systemImage: "rectangle.stack")
                                     .font(.subheadline.weight(.medium)).frame(minHeight: 44)
                             }
-                        } else {
-                            player
-                            identity(repo)
                         }
-                        interestContext(repo)
-                        sourceContext(repo)
                         if let handoff = repo.sections?.first(where: { $0.kind == "handoff" }) {
                             nextInvestigation(repo, section: handoff)
                         }
@@ -241,7 +242,7 @@ struct DetailView: View {
     }
     private func presentEvidence(repo: RepoPreview, admission: SourceEvidenceAdmission?, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0) {
         guard store.mayPresentEvidence(repo, admission: admission) else { return }
-        evidence = EvidencePresentation(repo: repo, selectedID: selectedID, metric: metric, metricIndex: metricIndex,
+        evidence = EvidencePresentation(repo: repo, trace: store.visibleCodeGuide?.trace ?? store.visibleSourceTrace, guidePurpose: store.visibleCodeGuide?.purpose, selectedID: selectedID, metric: metric, metricIndex: metricIndex,
                                         paidPresentationToken: repo.isWalkthrough ? store.walkthroughPresentationToken : nil, sourceAdmission: admission)
     }
     private func previewChanged(_ publication: PreviewPublication) {
@@ -286,34 +287,71 @@ struct DetailView: View {
             }
         }
     }
-    private func sourceContext(_ repo: RepoPreview) -> some View {
+    @ViewBuilder private func projectPurpose(_ brief: ProjectBrief, repo: RepoPreview, guide: CodeGuide?, admission: SourceEvidenceAdmission?) -> some View {
+        let summary = guide?.purpose ?? brief.purpose
+        if let summary {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("What it does").font(Folio.serif(26)).accessibilityAddTraits(.isHeader)
+                Text(verbatim: summary).font(.body).lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("project.purpose")
+            }
+        }
+        if let example = brief.example, let excerpt = example.claim.excerpt {
+            let sample = DocumentedExample(excerpt)
+            Button { presentEvidence(repo: repo, admission: admission, selectedID: example.id) } label: {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label("Example from the README", systemImage: "terminal")
+                            .font(.subheadline.weight(.medium))
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    }.foregroundStyle(Folio.accentText)
+                    Text(verbatim: sample.operation).font(.footnote.monospaced()).lineSpacing(3)
+                        .lineLimit(7).fixedSize(horizontal: false, vertical: true).foregroundStyle(Folio.ink)
+                    if let output = sample.output {
+                        Divider()
+                        Label {
+                            Text(verbatim: output).font(.footnote.monospaced().weight(.medium))
+                                .lineLimit(5).fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "arrow.turn.down.right").font(.footnote).accessibilityLabel("Result")
+                        }.foregroundStyle(Folio.olive)
+                    }
+                    Text("From the documentation · Not run").font(.caption).foregroundStyle(Folio.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+                .padding(16).background(Folio.surface, in: RoundedRectangle(cornerRadius: 16))
+            }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("project.example")
+        }
+    }
+
+    private func sourceContext(_ repo: RepoPreview, brief: ProjectBrief) -> some View {
         let admission = store.evidenceAdmission
-        return VStack(alignment: .leading, spacing: 14) {
+        let sources = repo.isWalkthrough ? repo.evidenceEntries : brief.sources
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Sources").font(Folio.serif(24))
                 Spacer(minLength: 4)
-                Button("View all") { presentEvidence(repo: repo, admission: admission) }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44).accessibilityIdentifier("detail.sources")
+                Button("View all") { presentEvidence(repo: repo, admission: admission) }
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Folio.accentText)
+                    .frame(minHeight: 44).accessibilityIdentifier("detail.sources")
             }
-            if repo.evidenceEntries.isEmpty {
+            if sources.isEmpty {
                 Text("Only GitHub metadata is available for this preview.").font(.footnote).foregroundStyle(Folio.secondary)
             } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(repo.evidenceEntries.prefix(4).enumerated()), id: \.element.id) { index, entry in
-                        Button { presentEvidence(repo: repo, admission: admission, selectedID: entry.id) } label: {
-                            HStack(alignment: .center, spacing: 10) {
-                                Image(systemName: "link").foregroundStyle(Folio.accentText).frame(width: 30, height: 30).background(Folio.accentLight, in: RoundedRectangle(cornerRadius: 8))
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(entry.claim.label).font(.caption.weight(.semibold)).foregroundStyle(Folio.ink)
-                                    Text(entry.claim.source.ref).font(.system(.caption2, design: .monospaced)).foregroundStyle(Folio.secondary)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: "arrow.right").font(.caption2).foregroundStyle(Folio.secondary)
-                            }.padding(12).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityIdentifier("claim.\(entry.claim.label)")
-                        if index < min(3, repo.evidenceEntries.count - 1) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
-                    }
-                }.background(Folio.surface, in: RoundedRectangle(cornerRadius: 4)).overlay(RoundedRectangle(cornerRadius: 4).stroke(Folio.rule))
-                if repo.evidenceEntries.count > 4 {
-                    Button("Explore all \(repo.evidenceEntries.count) source claims →") { presentEvidence(repo: repo, admission: admission) }.font(.caption).foregroundStyle(Folio.accentText).frame(minHeight: 44)
+                ForEach(sources.prefix(4)) { entry in
+                    Button { presentEvidence(repo: repo, admission: admission, selectedID: entry.id) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.text").foregroundStyle(Folio.secondary)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: entry.topic).font(.subheadline.weight(.medium)).foregroundStyle(Folio.ink)
+                                Text(verbatim: entry.claim.source.ref).font(.caption.monospaced()).foregroundStyle(Folio.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(Folio.accentText)
+                        }.multilineTextAlignment(.leading).padding(.vertical, 8)
+                            .frame(minHeight: 48).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("claim.\(entry.claim.label)")
+                    Divider()
                 }
             }
         }
