@@ -165,7 +165,11 @@ final class GitTokUITests: XCTestCase {
             } else { XCTAssertFalse(missing.exists) }
             for (index, texts) in row.pages.enumerated() {
                 for text in texts {
-                    let fact = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+                    // The overview can repeat the README excerpt. Verify the
+                    // cited facts on the current page even after it scrolls away.
+                    let fact = app.staticTexts.matching(NSPredicate(
+                        format: "label CONTAINS %@ AND identifier != %@ AND identifier != %@",
+                        text, "project.purpose", "setup.summary")).firstMatch
                     reveal(fact, in: app)
                     guard fact.isHittable else { XCTFail("Unreadable \(row.mode) page \(index): \(text)"); return }
                 }
