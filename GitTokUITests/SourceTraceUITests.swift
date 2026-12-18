@@ -311,6 +311,81 @@ import XCTest
         attachScreen(app, name: "JavaScript installation")
     }
 
+    func testAzureReaderDeliversNewProjectWithoutManualRefresh() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let base = env["GITTOK_READER_BASE_URL"], let slug = env["GITTOK_READER_NEW_SLUG"] else {
+            throw XCTSkip("Requires an active review bridge and a new public repository.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.reader." + UUID().uuidString
+        app.launchForReturningUser()
+        openRepository(in: app, slug: slug)
+        let pending = app.staticTexts["reader.pending"]
+        XCTAssertTrue(pending.waitForExistence(timeout: 50))
+        for _ in 0..<6 where !pending.isHittable { app.swipeUp(velocity: .slow) }
+        attachScreen(app, name: "Review in progress")
+        let heading = app.staticTexts["reader.heading"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 240))
+        XCTAssertFalse(pending.exists)
+        let citation = app.descendants(matching: .any)["reader.source"].firstMatch
+        for _ in 0..<7 where !citation.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(citation.isHittable)
+        XCTAssertTrue(citation.label.contains(":"))
+        attachScreen(app, name: "First public review")
+        let setup = app.buttons["reader.pick.setup"]
+        XCTAssertTrue(setup.isHittable)
+        setup.tap()
+        XCTAssertTrue(citation.label.contains("package.json"), citation.label)
+        attachScreen(app, name: "First public setup")
+    }
+
+    func testAzureReaderFollowsRealFilesAcrossWelcomeProjects() throws {
+        guard let base = ProcessInfo.processInfo.environment["GITTOK_READER_BASE_URL"] else {
+            throw XCTSkip("Requires Azure-generated, host-checked notes on the simulator API.")
+        }
+        continueAfterFailure = false
+        for (project, key, file) in [("Colorama", "example", "pyproject.toml:12"),
+                                     ("Schedule", "schedule", "pyproject.toml:12"),
+                                     ("Slugify", "slugify", "package.json:16")] {
+            let app = XCUIApplication()
+            app.launchEnvironment["GITTOK_BASE_URL"] = base
+            app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.reader." + UUID().uuidString
+            app.launch()
+            let sample = app.buttons["onboarding." + key]
+            XCTAssertTrue(sample.waitForExistence(timeout: 15), project)
+            openExample(sample, app: app)
+            XCTAssertTrue(app.staticTexts["project.purpose"].waitForExistence(timeout: 45), project)
+            let notes = app.staticTexts["reader.heading"]
+            for _ in 0..<10 where !notes.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(notes.isHittable, project)
+            let setup = app.buttons["reader.pick.setup"]
+            for _ in 0..<3 where !setup.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(setup.isHittable, project)
+            let note = app.descendants(matching: .any)["reader.source"].firstMatch
+            XCTAssertTrue(note.exists, project)
+            if note.frame.maxY > app.frame.height * 0.78 { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(note.label.contains(":"), note.label)
+            attachScreen(app, name: project + " code")
+            setup.tap()
+            XCTAssertTrue(note.label.contains(file), note.label)
+            attachScreen(app, name: project + " setup")
+            if project == "Colorama" {
+                app.buttons["reader.pick.contribute"].tap()
+                XCTAssertTrue(note.label.contains("README-hacking.md"), note.label)
+                XCTAssertTrue(app.staticTexts["reader.summary"].label.contains("Generally, we are not keen"))
+                attachScreen(app, name: project + " guidance")
+            } else {
+                app.buttons["reader.pick.practice"].tap()
+                XCTAssertTrue(note.label.contains("test"), note.label)
+                XCTAssertFalse(app.buttons["reader.pick.contribute"].exists)
+                attachScreen(app, name: project + " practice")
+            }
+            app.terminate()
+        }
+    }
+
     func testCheckoutSeparatesPackageInstallFromLinuxAndWindowsDevelopment() throws {
         guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
             throw XCTSkip("Requires a local GitTok API with the public project index.")

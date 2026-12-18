@@ -30,6 +30,8 @@ struct DetailView: View {
         _store = State(initialValue: walkthrough.makeDetailStore(api: api, route: route))
     }
     var body: some View {
+        let reading = walkthroughActive && sourceContext.foreground && sourceContext.selected
+        let readerID = reading ? store.pendingReaderID : nil
         let selection = isActive && validSourceOrigin && sourceContext.foreground && sourceContext.selected ? store.indexSelection : nil
         let admission = store.evidenceAdmission
         return ScrollViewReader { scroll in
@@ -166,6 +168,14 @@ struct DetailView: View {
                             player
                             if !overview { identity(repo) }
                         }
+                        let readerNotes = repo.readerNotes
+                        if !readerNotes.isEmpty {
+                            RepositoryNotes(notes: readerNotes).id(readerNotes.first?.link)
+                        } else if readerID != nil {
+                            Label("Reading the project files for notes…", systemImage: "doc.text.magnifyingglass")
+                                .font(.footnote).foregroundStyle(Folio.secondary)
+                                .accessibilityIdentifier("reader.pending")
+                        }
                         interestContext(repo)
                         sourceContext(repo, brief: brief)
                         if studying {
@@ -197,6 +207,9 @@ struct DetailView: View {
             .onChange(of: sourceCopies.map(ObjectIdentifier.init), initial: true) { _, _ in updateSourceBinding() }
             .onChange(of: validSourceOrigin) { _, _ in updateSourceBinding() }
             .onChange(of: walkthroughActive, initial: true) { _, active in store.setWalkthroughActive(active) }
+            .task(id: readerID) {
+                if let readerID { await store.observeReader(readerID) }
+            }
             .task(id: selection) {
                 if let selection { await store.observeIndex(selection) }
             }
@@ -511,6 +524,69 @@ struct DetailView: View {
 
 /// A project install and a development checkout serve different readers.
 /// Keep each command next to the source that actually describes it.
+private struct RepositoryNotes: View {
+    let notes: [ReaderNote]
+    @State private var selected: ReaderNote.Kind?
+
+    var body: some View {
+        if let current = notes.first(where: { $0.kind == selected }) ?? notes.first {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Repository notes").font(Folio.serif(26)).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("reader.heading")
+                VStack(alignment: .leading, spacing: 8) {
+                    if notes.count > 1 {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 4) { topics(current.kind) }.fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading, spacing: 0) { topics(current.kind) }
+                        }
+                    } else {
+                        Text(current.kind.title).font(.subheadline.weight(.medium)).foregroundStyle(Folio.secondary)
+                    }
+                    Text(verbatim: current.kind == .contribute ? "“\(current.summary)”" : current.summary).font(.body).lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("reader.summary")
+                    Link(destination: current.link) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(current.citationLabel).font(.footnote.weight(.medium))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Image(systemName: "arrow.up.right").font(.caption2.bold())
+                        }
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(Folio.accentText).buttonStyle(PressFeedbackStyle())
+                    .accessibilityLabel(current.citationLabel)
+                    .accessibilityHint("Opens the cited lines on GitHub")
+                    .accessibilityIdentifier("reader.source")
+                    Divider()
+                    Text(current.kind == .contribute ? "Project guidance · selected by AI" : "AI interpretation · Qwen3")
+                        .font(.caption).foregroundStyle(Folio.secondary)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Folio.surface, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Folio.rule))
+            }
+        }
+    }
+
+    private func topics(_ current: ReaderNote.Kind) -> some View {
+        ForEach(notes) { item in
+            let active = current == item.kind
+            Button { selected = item.kind } label: {
+                Text(item.kind.title).font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .foregroundStyle(active ? Folio.surface : Folio.secondary)
+                    .background(active ? Folio.olive : Color.clear, in: Capsule())
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(PressFeedbackStyle())
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityIdentifier("reader.pick.\(item.id)")
+        }
+    }
+}
+
 private struct CheckoutGuide: View {
     let steps: [SetupInstruction]
     @State private var windows = false
