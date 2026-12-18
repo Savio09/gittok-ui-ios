@@ -38,6 +38,7 @@ public struct ProjectBrief: Sendable {
     public let purposeID: String?
     public let example: EvidenceEntry?
     public let sources: [EvidenceEntry]
+    public let contribution: (source: EvidenceEntry, summary: String)?
 
     init(_ repo: RepoPreview) {
         let entries = repo.evidenceEntries
@@ -48,7 +49,10 @@ public struct ProjectBrief: Sendable {
         let readme = passages.first { !$0.claim.source.ref.contains("/") }
         let description = nonblank(repo.description)
         let summary = readme.flatMap { Self.prose($0.claim.excerpt) }
-        let useReadme = summary.map { $0.count <= 310 || description == nil } ?? false
+        // A long introductory paragraph can be a status report or project
+        // history. Prefer the concise repository summary when it stands alone.
+        let concise = description.map { (30...120).contains($0.count) } ?? false
+        let useReadme = summary.map { $0.count <= (concise ? 190 : 310) || description == nil } ?? false
         purpose = useReadme ? summary : description
         purposeID = useReadme ? readme?.id : entries.first { $0.claim.source.ref == "description" }?.id
         let usage = files.first {
@@ -56,6 +60,15 @@ public struct ProjectBrief: Sendable {
                 && $0.claim.status == .supported && nonblank($0.claim.excerpt) != nil
         }
         example = usage
+        contribution = files.lazy.compactMap { entry -> (EvidenceEntry, String)? in
+            guard entry.sectionKind == "decision", entry.claim.label == "Contribution document",
+                  entry.claim.status == .supported, let summary = Self.prose(entry.claim.excerpt),
+                  let url = entry.claim.source.url, url.hasPrefix("https://github.com/\(repo.slug)/blob/"),
+                  let commit = URL(string: url)?.pathComponents.dropFirst(4).first,
+                  commit.utf8.count == 40, commit.allSatisfy(\.isHexDigit),
+                  entry.claim.source.lines != nil else { return nil }
+            return (entry, summary)
+        }.first
         let useful = files.filter { $0.claim.label != "README passage" || Self.prose($0.claim.excerpt) != nil }
         var seen = Set<String>()
         let priorities = [readme, usage, useful.first { $0.sectionKind == "decision" },
@@ -71,10 +84,23 @@ public struct ProjectBrief: Sendable {
               !text.split(whereSeparator: \.isNewline).contains(where: {
                   $0.count > 2 && $0.allSatisfy { "=-~^".contains($0) }
               }) else { return nil }
-        let display = text.replacingOccurrences(of: #"\[([^\]]+)\]\(https?://[^)]*\)"#, with: "$1", options: .regularExpression)
-            .replacingOccurrences(of: "``", with: "")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return display.hasPrefix("> ") ? String(display.dropFirst(2)) : display
+        guard text.range(of: #"^\**\[[^\]]+\]\([^)]+\)\**[.!]?$"#, options: .regularExpression) == nil else { return nil }
+        let cleaned = text
+            .replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"`([^`]+)`_"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+        let paragraphs = cleaned.components(separatedBy: "\n\n").compactMap { paragraph -> String? in
+            let line = paragraph.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return nonblank(line.hasPrefix("> ") ? String(line.dropFirst(2)) : line)
+        }
+        guard var first = paragraphs.first else { return nil }
+        for next in paragraphs.dropFirst() {
+            if let last = first.last, !last.isPunctuation { first += "." }
+            first += " " + next
+        }
+        return first
     }
 }
 
@@ -85,10 +111,15 @@ extension RepoPreview {
 extension EvidenceEntry {
     public var topic: String {
         switch claim.label {
-        case "README passage": return "What it does"
+        case "README passage":
+            if claim.source.ref.contains("/") {
+                return claim.source.ref.split(separator: "/").dropLast().last.map(String.init) ?? "Documentation"
+            }
+            return "What it does"
         case "Usage example": return "Example"
         case "Contribution document": return "Contributing"
         case "Testing document": return "Tests"
+        case "Architecture document": return "Architecture"
         case "GitHub description": return "Description"
         case "GitHub primary language": return "Language"
         default:
@@ -128,11 +159,18 @@ public struct DocumentedExample: Sendable {
         } else if let i = code.firstIndex(where: { $0.hasPrefix("print(") && $0.hasSuffix(")") }) {
             code = Array(code.prefix(i + 1))
         }
+        if let first = code.first, first.contains("<<"), let marker = first.components(separatedBy: "<<").last,
+           code.last == marker.trimmingCharacters(in: CharacterSet(charactersIn: " '" + "\"")), code.count > 2 {
+            code.removeFirst()
+            code.removeLast()
+        }
         if result != nil || code.count > 4 {
             let body = code.drop(while: { $0.hasPrefix("import ") || $0.hasPrefix("from ") })
             if !body.isEmpty { code = Array(body) }
         }
-        operation = code.joined(separator: "\n")
+        operation = code.map { line in
+            line.replacingOccurrences(of: #"(?<=\S) {3,}(?=# )"#, with: "  ", options: .regularExpression)
+        }.joined(separator: "\n")
         output = result
     }
 }

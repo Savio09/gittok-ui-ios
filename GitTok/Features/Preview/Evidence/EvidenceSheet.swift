@@ -137,9 +137,10 @@ struct EvidenceSheet: View {
     private func evidenceContent(_ item: EvidenceItem) -> some View {
         let purpose = item.id == presentation.brief.purposeID
         let example = item.id == presentation.brief.example?.id
+        let contribution = item.id == presentation.brief.contribution?.source.id
         let narrative = presentation.repo.isWalkthrough
         return VStack(alignment: .leading, spacing: 14) {
-            if !narrative, let summary = presentation.purpose {
+            if !narrative, !contribution, let summary = presentation.purpose {
                 Text(verbatim: summary).font(purpose ? Folio.serif(25) : .subheadline)
                     .foregroundStyle(purpose ? Folio.ink : Folio.secondary)
                     .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
@@ -148,7 +149,7 @@ struct EvidenceSheet: View {
             if !purpose && !example || narrative {
                 Text(verbatim: item.title).font(.headline).accessibilityAddTraits(.isHeader)
             }
-            if !purpose && !example && (!narrative || item.explanation != item.title) {
+            if !purpose && !example && !contribution && (!narrative || item.explanation != item.title) {
                 Text(verbatim: item.explanation).font(.subheadline).lineSpacing(2)
                     .foregroundStyle(Folio.secondary).textSelection(.enabled)
             }

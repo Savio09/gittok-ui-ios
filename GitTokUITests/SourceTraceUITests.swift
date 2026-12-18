@@ -298,6 +298,36 @@ import XCTest
         attachScreen(app, name: "Inside Colorama")
     }
 
+    func testProjectFromDiscoveryExplainsContributionRules() throws {
+        guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
+            throw XCTSkip("Requires the local API with the public discovery sample.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.contribution." + UUID().uuidString
+        app.launchForReturningUser()
+        openRepository(in: app, slug: "wrong-nebula/sculta")
+        let purpose = app.staticTexts["project.purpose"]
+        XCTAssertTrue(purpose.waitForExistence(timeout: 45))
+        XCTAssertTrue(purpose.label.contains("3D"))
+        let sample = app.buttons["project.example"]
+        XCTAssertTrue(sample.label.contains("box("))
+        XCTAssertFalse(sample.label.contains("curl"))
+        attachScreen(app, name: "Discover project")
+        let contribution = app.buttons["project.contribution"]
+        for _ in 0..<5 where !contribution.isHittable { app.swipeUp() }
+        XCTAssertTrue(contribution.label.contains("GitHub Issues only"))
+        XCTAssertTrue(contribution.label.contains("Pull requests are disabled"))
+        attachScreen(app, name: "Before contributing")
+        contribution.tap()
+        let proof = app.staticTexts["evidence.excerpt"]
+        XCTAssertTrue(proof.waitForExistence(timeout: 6))
+        XCTAssertTrue(proof.label.contains("Pull requests are disabled"))
+        XCTAssertTrue(app.staticTexts["CONTRIBUTING.md"].exists)
+        attachScreen(app, name: "Contribution source")
+    }
+
     func testDocumentedJavaScriptExampleReachesExportAndTest() throws {
         guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
             throw XCTSkip("Requires the local API and a readable public ES module.")
@@ -326,6 +356,12 @@ import XCTest
             XCTAssertTrue(path.waitForExistence(timeout: 5))
             XCTAssertEqual(path.label.lowercased(), file)
             XCTAssertTrue(app.staticTexts["trace.code"].label.contains(snippets[i]))
+            if i == 1 {
+                XCTAssertTrue(app.staticTexts["trace.explanation"].label.contains("separator"))
+                XCTAssertTrue(app.staticTexts["trace.explanation"].label.contains("lowercase"))
+            } else if i == 2 {
+                XCTAssertTrue(app.staticTexts["trace.explanation"].label.contains("foo-bar"))
+            }
             let current = String(app.staticTexts["trace.lines"].label.suffix(7))
             if let revision { XCTAssertEqual(revision, current) }
             revision = current

@@ -42,8 +42,34 @@ final class PreviewContentTests: XCTestCase {
         XCTAssertEqual(DocumentedExample("    import schedule\n    import time\n\n    def job():\n        print('work')\n\n    schedule.every(10).seconds.do(job)").operation,
                        "def job():\n    print('work')\nschedule.every(10).seconds.do(job)")
     }
+    func testBriefKeepsTheProjectAndContributionAdviceReadable() throws {
+        func row(_ label: String, _ file: String, _ quote: String) -> [String: Any] {
+            ["label": label, "explanation":"Source", "evidence_status":"supported", "excerpt":quote,
+             "source":["kind":"file","ref":file, "lines":"1-2",
+                       "url":"https://github.com/o/r/blob/" + String(repeating:"a",count:40) + "/" + file + "#L1-L2"]]
+        }
+        let quote = "**Report a [bug](docs/reporting.md) first.** Patches need a test."
+        let project = try preview(["sections":[
+            ["kind":"idea","title":"Project","claims":[row("README passage","README.md","> Slugify a string\n\nUseful for URLs, filenames, and IDs.")]],
+            ["kind":"decision","title":"Contribution documents","claims":[row("Contribution document","CONTRIBUTING.md",quote)]]
+        ]])
+        XCTAssertEqual(project.projectBrief.purpose, "Slugify a string. Useful for URLs, filenames, and IDs.")
+        XCTAssertEqual(project.projectBrief.contribution?.summary, "Report a bug first. Patches need a test.")
+        XCTAssertEqual(project.projectBrief.contribution?.source.claim.excerpt,quote)
+        let missing = try preview(["description":"Small library."])
+        XCTAssertNil(missing.projectBrief.contribution)
+        let description = "A code editor rebuilt from scratch in Rust."
+        let report = try preview(["description": description, "sections": [
+            ["kind":"idea","title":"Project","claims":[row("README passage","README.md", String(repeating:"The ledger tracks project milestones. ",count:6))]]
+        ]])
+        XCTAssertEqual(report.projectBrief.purpose, description)
+        let choices = DocumentedExample("tool start                                   # start here\ntool stop   # stop")
+        XCTAssertEqual(choices.operation,"tool start  # start here\ntool stop  # stop")
+        XCTAssertEqual(DocumentedExample("renderer <<'EOF'\nbox(2, 3)\nEOF").operation, "box(2, 3)")
+    }
+
     func testBriefRejectsDecorationAndDoesNotInventMissingBehavior() throws {
-        for badge in [".. image:: https://example.org/build.svg", "[![CI](badge.svg)](url)", "Project\n------", ""] {
+        for badge in ["[Compare releases](https://example.org).", ".. image:: https://example.org/build.svg", "[![CI](badge.svg)](url)", "Project\n------", ""] {
             let p = try preview(["description": "Send events.", "sections": [["kind":"idea","title":"Project","claims":[
                 ["label":"README passage", "explanation":"Documentation", "excerpt": badge, "source":["kind":"file","ref":"README.rst"],"evidence_status":"supported"]
             ]]]])

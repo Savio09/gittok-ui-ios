@@ -154,6 +154,9 @@ struct DetailView: View {
                             case .ready: EmptyView()
                             }
                         }
+                        if overview, let guidance = brief.contribution {
+                            contributionNote(guidance.summary, entry: guidance.source, repo: repo, admission: admission)
+                        }
                         let player = PreviewPlayer(repo: repo, onEvidence: { presentEvidence(repo: repo, admission: admission, selectedID: $0) }, active: isActive && evidence == nil, onSourcePageChange: {
                             // Explicit reading navigation starts the next source page below the fixed header.
                             // https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)
@@ -346,6 +349,23 @@ struct DetailView: View {
         }
     }
 
+    private func contributionNote(_ note: String, entry: EvidenceEntry, repo: RepoPreview, admission: SourceEvidenceAdmission?) -> some View {
+        Button { presentEvidence(repo: repo, admission: admission, selectedID: entry.id) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Before contributing").font(Folio.serif(23)).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                }
+                Text(verbatim: note).font(.subheadline).lineSpacing(2)
+                    .lineLimit(5).fixedSize(horizontal: false, vertical: true)
+                Label(entry.claim.source.ref, systemImage: "doc.text")
+                    .font(.caption.monospaced()).foregroundStyle(Folio.accentText)
+            }.foregroundStyle(Folio.ink).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("project.contribution")
+    }
+
     private func sourceContext(_ repo: RepoPreview, brief: ProjectBrief) -> some View {
         let admission = store.evidenceAdmission
         let sources = repo.isWalkthrough ? repo.evidenceEntries : brief.sources
@@ -360,7 +380,7 @@ struct DetailView: View {
             if sources.isEmpty {
                 Text("Only GitHub metadata is available for this preview.").font(.footnote).foregroundStyle(Folio.secondary)
             } else {
-                ForEach(sources.prefix(4)) { entry in
+                ForEach(sources.filter { repo.isWalkthrough || $0.id != brief.contribution?.source.id }.prefix(4)) { entry in
                     Button { presentEvidence(repo: repo, admission: admission, selectedID: entry.id) } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "doc.text").foregroundStyle(Folio.secondary)
@@ -449,6 +469,12 @@ struct DetailView: View {
         VStack(spacing: 10) {
             if let url = SafeURL.link(repo.githubUrl) {
                 Link(destination: url) { HStack { Text("Open repository"); Spacer(); Image(systemName: "arrow.up.right") } }.buttonStyle(FolioButtonStyle()).accessibilityIdentifier("detail.github")
+            }
+            if let address = try? RepoAddress(repo.slug), let url = URL(string: "https://github.com/\(address.slug)/issues?q=is%3Aissue%20is%3Aopen") {
+                Link(destination: url) {
+                    Label("Check open issues on GitHub", systemImage: "arrow.up.right")
+                        .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                }.foregroundStyle(Folio.accentText).accessibilityIdentifier("detail.issues")
             }
             Button { preferences.toggleSaved(repo) } label: { Label(preferences.isSaved(repo) ? "Saved for later" : "Save for later", systemImage: preferences.isSaved(repo) ? "bookmark.fill" : "bookmark").frame(maxWidth: .infinity) }.buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("detail.save")
             Button { if let onSkip { onSkip() } else { dismiss() } } label: {
