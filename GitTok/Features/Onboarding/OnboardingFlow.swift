@@ -80,13 +80,22 @@ struct OnboardingFlow: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        Label(project.name, systemImage: project.icon)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(Folio.tint(for: "backend"))
-                                        Text(project.question).font(Folio.serif(22, relativeTo: .title3))
+                                        if dynamicTypeSize.isAccessibilitySize {
+                                            Text(project.name).font(.headline)
+                                            Text(project.language).font(.caption)
+                                                .foregroundStyle(Folio.tint(for: "backend"))
+                                        } else {
+                                            Label("\(project.name)  ·  \(project.language)", systemImage: project.icon)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(Folio.tint(for: "backend"))
+                                        }
+                                        Text(project.question)
+                                            .font(dynamicTypeSize.isAccessibilitySize ? .body : Folio.serif(22, relativeTo: .title3))
                                             .fixedSize(horizontal: false, vertical: true)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                    Image(systemName: "arrow.up.right").font(.subheadline.weight(.medium))
+                                    if !dynamicTypeSize.isAccessibilitySize {
+                                        Image(systemName: "arrow.up.right").font(.subheadline.weight(.medium))
+                                    }
                                 }.multilineTextAlignment(.leading).padding(.vertical, 16)
                                     .foregroundStyle(Folio.paper).contentShape(Rectangle())
                             }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("onboarding.\(project.id)")
@@ -249,15 +258,16 @@ private struct WelcomeProject: Identifiable {
     let id: String
     let slug: String
     let name: String
+    let language: String
     let icon: String
     let question: String
 
     static let examples: [Self] = [
-        .init(id: "example", slug: "tartley/colorama", name: "Colorama  ·  Python",
+        .init(id: "example", slug: "tartley/colorama", name: "Colorama", language: "Python",
               icon: "terminal", question: "How does a terminal print in color?"),
-        .init(id: "slugify", slug: "sindresorhus/slugify", name: "Slugify  ·  JavaScript",
+        .init(id: "slugify", slug: "sindresorhus/slugify", name: "Slugify", language: "JavaScript",
               icon: "link", question: "How does “Hello World” become “hello-world”?"),
-        .init(id: "schedule", slug: "dbader/schedule", name: "Schedule  ·  Python",
+        .init(id: "schedule", slug: "dbader/schedule", name: "Schedule", language: "Python",
               icon: "clock", question: "What makes a task run every hour?")
     ]
 }

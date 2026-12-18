@@ -268,7 +268,10 @@ import XCTest
         app.launch()
         let schedule = app.buttons["onboarding.schedule"]
         XCTAssertTrue(schedule.waitForExistence(timeout: 12))
-        for _ in 0..<8 where !schedule.isHittable { app.swipeUp() }
+        for _ in 0..<8 {
+            if schedule.isHittable && schedule.frame.midY < app.frame.height * 0.7 { break }
+            app.swipeUp()
+        }
         XCTAssertTrue(schedule.isHittable)
         attachScreen(app, name: "Schedule at large type")
         schedule.tap()
