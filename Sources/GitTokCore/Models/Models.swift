@@ -151,6 +151,38 @@ public struct SetupSummary: Codable, Hashable, Sendable {
     }
 }
 
+public struct ArchitectureModule: Codable, Hashable, Identifiable, Sendable {
+    public let name: String
+    public let path: String
+    public let role: String
+    public let fileCount: Int
+    public let url: String?
+    public var id: String { path }
+    public var safeURL: URL? { SafeURL.link(url) }
+}
+
+public struct CodeSurface: Codable, Hashable, Identifiable, Sendable {
+    public let kind: String
+    public let label: String
+    public let detail: String?
+    public let path: String?
+    public let lines: String?
+    public let url: String?
+    public var id: String { "\(kind)|\(label)|\(path ?? "")|\(lines ?? "")" }
+    public var safeURL: URL? { SafeURL.link(url) }
+}
+
+public struct CodeArchitecture: Codable, Hashable, Sendable {
+    public let lens: String
+    public let summary: String
+    public let readmeIndependent: Bool
+    public let evidenceMode: String
+    public let commit: String?
+    public let modules: [ArchitectureModule]?
+    public let entryPoints: [CodeSurface]?
+    public let highlights: [CodeSurface]?
+}
+
 public struct RepoPreview: Codable, Identifiable, Sendable {
     public var recording: RuntimeRecording? = nil
     public var indexRevision: String? = nil
@@ -164,6 +196,7 @@ public struct RepoPreview: Codable, Identifiable, Sendable {
     public let fit: PreviewFit?
     public var readiness: ContributionReadiness? = nil
     public var cardSetupSummary: SetupSummary? = nil
+    public var architecture: CodeArchitecture? = nil
     public let signals: [PreviewSignal]?
     public let id: String
     public let githubId: Int64?
@@ -205,6 +238,7 @@ public struct RepoPreview: Codable, Identifiable, Sendable {
         case recording, indexRevision, sourceTrace, setupGuide, repositoryNotes, readerPending
         case presentation, media, fit, readiness
         case cardSetupSummary = "setupSummary"
+        case architecture
         case signals, id, githubId, owner, name, slug, kind, language, headline, description
         case githubUrl, license, metrics, sections, sourceContext, kindEvidenceStatus, evidenceMode
     }

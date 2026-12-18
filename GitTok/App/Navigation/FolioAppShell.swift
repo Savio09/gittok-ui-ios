@@ -103,6 +103,13 @@ struct FolioAppShell: View {
         .task {
             await feed.refresh(mode: personalized && account.signedIn ? "for_you" : nil)
             if account.signedIn { await syncAccountState() }
+            #if DEBUG
+            if let slug = ProcessInfo.processInfo.environment["GITTOK_OPEN_REPO"],
+               let address = try? RepoAddress(slug),
+               navigation.paths[.discover, default: []].isEmpty {
+                navigation.paths[.discover, default: []].append(RepositoryRoute(intent: walkthrough.openProject(address), evidence: false))
+            }
+            #endif
         }
         .onChange(of: personalized) { _, isForYou in
             guard account.signedIn else { return }

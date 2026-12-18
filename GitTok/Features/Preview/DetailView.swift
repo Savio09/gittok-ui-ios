@@ -124,11 +124,14 @@ struct DetailView: View {
                             identity(repo)
                             projectPurpose(brief, repo: repo, guide: guide, admission: admission)
                         }
-                        if repo.isRepositoryDescriptionMissing && brief.purpose == nil {
+                        if repo.isRepositoryDescriptionMissing && brief.purpose == nil && repo.adaptiveBlueprint == nil {
                             Text("No repository description was supplied in this preview. The available source facts may provide more context.")
                                 .font(.caption).foregroundStyle(Folio.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("detail.missing-description")
+                        }
+                        if let blueprint = repo.adaptiveBlueprint {
+                            AdaptivePreviewCard(repo: repo, blueprint: blueprint)
                         }
                         if isActive, sourceContext.foreground, sourceContext.selected, validSourceOrigin,
                            let recording = store.visibleRecording, let scenario = recording.observedScenario {
@@ -164,7 +167,8 @@ struct DetailView: View {
                             // https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)
                             scroll.scrollTo("detail.preview-player", anchor: .top)
                         }, evidenceIdentity: store.previewIdentity).id("detail.preview-player")
-                        if !studying {
+                        let collapsePlayer = studying || (repo.adaptiveBlueprint != nil && !repo.isWalkthrough && repo.media == nil)
+                        if !collapsePlayer {
                             player
                             if !overview { identity(repo) }
                         }
@@ -178,11 +182,11 @@ struct DetailView: View {
                         }
                         interestContext(repo)
                         sourceContext(repo, brief: brief)
-                        if studying {
+                        if collapsePlayer {
                             DisclosureGroup {
                                 player
                             } label: {
-                                Label("Technical details", systemImage: "rectangle.stack")
+                                Label(studying ? "Technical details" : "Detailed source claims & evidence", systemImage: "rectangle.stack")
                                     .font(.subheadline.weight(.medium)).frame(minHeight: 44)
                             }
                         }
