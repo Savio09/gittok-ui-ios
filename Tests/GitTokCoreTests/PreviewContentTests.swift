@@ -6,6 +6,36 @@ final class PreviewContentTests: XCTestCase {
         let base: [String: Any] = ["id":"o/r", "owner":"o", "name":"r", "slug":"o/r", "kind":"other", "description":"", "github_url":"https://github.com/o/r"]
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: base.merging(fields) { _, new in new }))
     }
+    func testBriefPrioritizesBehaviorAndKeepsExactProvenance() throws {
+        func fact(_ label: String, _ excerpt: String, _ ref: String) -> [String: Any] {
+            ["label": label, "explanation": "Provenance", "evidence_status": "supported",
+             "source": ["ref": ref, "kind": ref == "language" ? "metadata" : "file"], "excerpt": excerpt]
+        }
+        let project = try preview(["description": "A library", "sections": [
+            ["kind": "idea", "title": "Project", "claims": [
+                fact("GitHub primary language", "English", "language"),
+                fact("README passage", "Reader\n======", "README.rst"),
+                fact("README passage", "Turns a folder of notes\ninto a website.", "README.md")
+            ]],
+            ["kind": "how", "title": "Usage", "claims": [fact("Usage example", "    build('notes')", "README.md")]]
+        ]])
+        let brief = project.projectBrief
+        XCTAssertEqual(brief.purpose, "Turns a folder of notes into a website.")
+        XCTAssertEqual(brief.purposeID, project.evidenceEntries[2].id)
+        XCTAssertEqual(brief.example?.claim.excerpt, "    build('notes')")
+        XCTAssertEqual(brief.sources.first?.id, brief.purposeID)
+        XCTAssertFalse(brief.sources.contains { $0.claim.source.ref == "language" })
+    }
+    func testBriefRejectsDecorationAndDoesNotInventMissingBehavior() throws {
+        for badge in [".. image:: https://example.org/build.svg", "[![CI](badge.svg)](url)", "Project\n------", ""] {
+            let p = try preview(["description": "Send events.", "sections": [["kind":"idea","title":"Project","claims":[
+                ["label":"README passage", "explanation":"Documentation", "excerpt": badge, "source":["kind":"file","ref":"README.rst"],"evidence_status":"supported"]
+            ]]]])
+            XCTAssertEqual(p.projectBrief.purpose, "Send events.")
+            XCTAssertNil(p.projectBrief.example)
+        }
+        XCTAssertNil(try preview([:]).projectBrief.purpose)
+    }
     func testMissingRepositoryDescriptionReportsOnlyTheExactSourceMetadataField() throws {
         for description in ["", "  \n\t"] {
             let empty = try preview(["description": description])
