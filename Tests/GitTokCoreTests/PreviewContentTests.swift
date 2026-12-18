@@ -6,6 +6,32 @@ final class PreviewContentTests: XCTestCase {
         let base: [String: Any] = ["id":"o/r", "owner":"o", "name":"r", "slug":"o/r", "kind":"other", "description":"", "github_url":"https://github.com/o/r"]
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: base.merging(fields) { _, new in new }))
     }
+    func testSetupSeparatesLinuxAndWindowsAndRejectsMismatchedCitations() throws {
+        let revision = String(repeating: "a", count: 40)
+        func step(_ revision: String, kind: String = "prepare", path: String = "README-hacking.md",
+                  anchor: String = "#L57-L57", slug: String = "o/r") -> [String: Any] {
+            ["kind":kind, "text":"make bootstrap", "windows":#".\bootstrap.ps1"#, "origin":"local_static",
+             "source":["ref":path, "kind":"file", "lines":"57-57",
+                       "url":"https://github.com/\(slug)/blob/\(revision)/\(path)\(anchor)"]]
+        }
+        let good = step(revision)
+        let project = try preview(["setup_guide":[good], "index_revision":revision])
+        let row = try XCTUnwrap(project.setupSteps.first)
+        XCTAssertEqual(row.text, "make bootstrap")
+        XCTAssertEqual(row.windows, #".\bootstrap.ps1"#)
+        XCTAssertEqual(row.citationLabel, "README-hacking.md:57")
+        XCTAssertEqual(row.link.absoluteString, "https://github.com/o/r/blob/\(revision)/README-hacking.md#L57-L57")
+        XCTAssertTrue(try preview([:]).setupSteps.isEmpty)
+        for invalid in [step("main"), step(revision, slug:"o/other"), step(revision, path:"../file"),
+                        step(revision, anchor:"#L91-L91"), step(revision, kind:"shell")] {
+            XCTAssertTrue(try preview(["setup_guide":[invalid]]).setupSteps.isEmpty)
+        }
+        XCTAssertTrue(try preview(["setup_guide":[good],"index_revision":String(repeating: "b", count: 40)]).setupSteps.isEmpty)
+        let other = step(String(repeating: "b", count: 40), kind: "test")
+        XCTAssertTrue(try preview(["setup_guide":[good, other]]).setupSteps.isEmpty)
+        XCTAssertTrue(try preview(["setup_guide":[good, good]]).setupSteps.isEmpty)
+    }
+
     func testBriefPrioritizesBehaviorAndKeepsExactProvenance() throws {
         func fact(_ label: String, _ excerpt: String, _ ref: String) -> [String: Any] {
             ["label": label, "explanation": "Provenance", "evidence_status": "supported",

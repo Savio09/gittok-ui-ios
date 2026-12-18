@@ -109,6 +109,7 @@ public struct RepoPreview: Codable, Identifiable, Sendable {
     public var recording: RuntimeRecording? = nil
     public var indexRevision: String? = nil
     public var sourceTrace: SourceTrace? = nil
+    var setupGuide: [SetupDeclaration]? = nil
     public let presentation: String?
     public var isWalkthrough: Bool { presentation == "walkthrough" }
     public let media: PreviewMedia?

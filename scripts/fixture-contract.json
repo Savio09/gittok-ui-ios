@@ -2,7 +2,7 @@
   "version": 1,
   "schema": "GitTok additive evidence API; evidence_status and evidence_mode",
   "backend_repository": "https://github.com/Savio09/gittok-ios-backend",
-  "backend_revision": "eb815361aedf3abd9f6df80517492d2a3e97b996",
+  "backend_revision": "2da4134cfdd407192f166846040eb42ee7f2731a",
   "fixtures": [
     {
       "path": "Tests/GitTokCoreTests/Fixtures/charmbracelet__glow.preview.json",
@@ -24,13 +24,13 @@
     },
     {
       "path": "Tests/GitTokCoreTests/Fixtures/pocketbase__pocketbase.preview.json",
-      "sha256": "6d235cfde071137aefb34ffeb33cf90bef925965de21bf0f4366c1b9a875dc19",
+      "sha256": "161c82cf6bca58f9620739939a3d204118ffaf50fb0572ee86279109fdf10081",
       "backend_path": "internal/preview/testdata/g18/pocketbase__pocketbase.preview.json",
       "provenance": "Go production builder output; byte-for-byte copy"
     },
     {
       "path": "Tests/GitTokCoreTests/Fixtures/preview.inferred.json",
-      "sha256": "132f12ffa1c80f2bbf895f39ba2731a25aa066caec2dd4f7c679120499649164",
+      "sha256": "e05ef1b4882c937ded402584fa329d56860ff1eab6f0414b18eb9a658f28e45e",
       "backend_path": "internal/preview/testdata/g18/preview.inferred.json",
       "provenance": "Go production builder output; byte-for-byte copy"
     },
