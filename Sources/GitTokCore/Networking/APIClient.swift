@@ -20,14 +20,36 @@ public struct SourceIndexSelection: Equatable, Sendable {
 public protocol RepositoryAPI: Sendable {
     func recordingData(_ reference: RuntimeRecording) async throws -> Data
     func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState
+    func capabilities() async throws -> ServerCapabilities
+    func me() async throws -> AccountIdentity
     func feed(cursor: String?) async throws -> Feed
+    func feed(cursor: String?, mode: String?) async throws -> Feed
     func search(query: String, cursor: String?) async throws -> Feed
     func preview(_ address: RepoAddress) async throws -> RepoPreview
+    func profile() async throws -> APIProfile
+    func updateProfile(_ profile: APIProfile) async throws -> APIProfile
+    func savedRepositories() async throws -> [RepoPreview]
+    func saveRepository(_ repo: RepoPreview) async throws
+    func unsaveRepository(_ address: RepoAddress) async throws
+    func recordEvent(_ event: TriageEventPayload) async throws
+    func enhanceWalkthrough(_ address: RepoAddress) async throws -> NarratedWalkthrough
 }
 extension RepositoryAPI {
     public func recordingData(_ reference: RuntimeRecording) async throws -> Data { throw APIError.invalidResponse }
     public func sourceIndex(_ selection: SourceIndexSelection, start: Bool) async throws -> SourceIndexState { .unavailable }
+    public func capabilities() async throws -> ServerCapabilities {
+        ServerCapabilities(authEnabled: false, persistence: "unknown", walkthroughsEnabled: false, githubOauthEnabled: false, authenticated: false)
+    }
+    public func me() async throws -> AccountIdentity { throw APIError.authenticationRequired }
+    public func feed(cursor: String?, mode: String?) async throws -> Feed { try await feed(cursor: cursor) }
     public func search(query: String, cursor: String?) async throws -> Feed { throw APIError.http(501, "Repository search is unavailable on this backend.") }
+    public func profile() async throws -> APIProfile { throw APIError.authenticationRequired }
+    public func updateProfile(_ profile: APIProfile) async throws -> APIProfile { throw APIError.authenticationRequired }
+    public func savedRepositories() async throws -> [RepoPreview] { throw APIError.authenticationRequired }
+    public func saveRepository(_ repo: RepoPreview) async throws { throw APIError.authenticationRequired }
+    public func unsaveRepository(_ address: RepoAddress) async throws { throw APIError.authenticationRequired }
+    public func recordEvent(_ event: TriageEventPayload) async throws { throw APIError.authenticationRequired }
+    public func enhanceWalkthrough(_ address: RepoAddress) async throws -> NarratedWalkthrough { throw APIError.authenticationRequired }
 }
 /// Internal evidence boundary; callers still require durable admission and live operation fences.
 protocol ProtectedWalkthroughAPI: Sendable {
@@ -100,9 +122,29 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
         return localSimulator ? "http://localhost:8080" : ""
     }
     public func feed(cursor: String?) async throws -> Feed {
+        try await feed(cursor: cursor, mode: nil)
+    }
+    public func feed(cursor: String?, mode: String?) async throws -> Feed {
         var components = URLComponents(url: baseURL.appendingPathComponent("v1/feed"), resolvingAgainstBaseURL: false)!
-        if let cursor, !cursor.isEmpty { components.queryItems = [URLQueryItem(name: "cursor", value: cursor)] }
-        return try await get(components.url!)
+        var items: [URLQueryItem] = []
+        if let cursor, !cursor.isEmpty { items.append(URLQueryItem(name: "cursor", value: cursor)) }
+        if let mode, !mode.isEmpty { items.append(URLQueryItem(name: "mode", value: mode)) }
+        if !items.isEmpty { components.queryItems = items }
+        let url = components.url!
+        var request = URLRequest(url: url)
+        request.timeoutInterval = browsingTimeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let auth = recordingAuthentication, let header = try? await auth.authorization(for: url) {
+            request.setValue(header, forHTTPHeaderField: "Authorization")
+        }
+        let data: Data, response: URLResponse
+        do { (data, response) = try await BoundedResponse.load(session: browsingSession, request: request) }
+        catch { throw transportError(error) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else { throw httpError(http.statusCode, data: data) }
+        do { return try Wire.decoder().decode(Feed.self, from: data) }
+        catch { throw APIError.decoding }
     }
     public static func validatedSearchQuery(_ value: String) throws -> String {
         let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -119,16 +161,146 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     public func preview(_ address: RepoAddress) async throws -> RepoPreview {
         try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("preview"))
     }
+    public func enhanceWalkthrough(_ address: RepoAddress) async throws -> NarratedWalkthrough {
+        guard let auth = recordingAuthentication else { throw APIError.authenticationRequired }
+        let url = baseURL
+            .appendingPathComponent("v1/repos")
+            .appendingPathComponent(address.owner)
+            .appendingPathComponent(address.name)
+            .appendingPathComponent("walkthrough")
+            .appendingPathComponent("enhance")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let header = try await auth.authorization(for: url)
+        request.setValue(header, forHTTPHeaderField: "Authorization")
+        let data: Data, response: URLResponse
+        do { (data, response) = try await BoundedResponse.load(session: session, request: request, limit: 256 * 1024) }
+        catch { throw transportError(error) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if http.statusCode == 401 { throw APIError.authenticationRequired }
+        guard (200..<300).contains(http.statusCode) else { throw httpError(http.statusCode, data: data) }
+        do { return try Wire.decoder().decode(NarratedWalkthrough.self, from: data) }
+        catch { throw APIError.decoding }
+    }
     /// Only the deployment configured in the build can receive the account token.
     /// A user-editable browsing address can also contain a base path.
-    public func withRecordingAccount(configuredBaseURL: URL, token: @escaping @Sendable () async throws -> String?) -> Self {
+    public func withAccount(configuredBaseURL: URL, allowHTTPForLoopback: Bool = false, token: @escaping @Sendable () async throws -> String?) -> Self {
         var client = self
         client.recordingAuthentication = nil
-        if let trusted = try? WalkthroughEndpoint(configuredBaseURL: configuredBaseURL),
-           let browsing = try? WalkthroughEndpoint(configuredBaseURL: baseURL), trusted == browsing {
-            client.recordingAuthentication = APIAuthentication(trustedOrigin: trusted.originURL, tokenProvider: token)
+        if let trusted = try? WalkthroughEndpoint(configuredBaseURL: configuredBaseURL, allowHTTPForLoopback: allowHTTPForLoopback),
+           let browsing = try? WalkthroughEndpoint(configuredBaseURL: baseURL, allowHTTPForLoopback: allowHTTPForLoopback),
+           trusted == browsing {
+            client.recordingAuthentication = APIAuthentication(trustedOrigin: trusted.originURL, allowHTTPForLoopback: allowHTTPForLoopback, tokenProvider: token)
         }
         return client
+    }
+    public func withRecordingAccount(configuredBaseURL: URL, token: @escaping @Sendable () async throws -> String?) -> Self {
+        withAccount(configuredBaseURL: configuredBaseURL, allowHTTPForLoopback: false, token: token)
+    }
+    public func capabilities() async throws -> ServerCapabilities {
+        let url = baseURL.appendingPathComponent("v1/capabilities")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.timeoutInterval = browsingTimeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let auth = recordingAuthentication, let header = try? await auth.authorization(for: url) {
+            request.setValue(header, forHTTPHeaderField: "Authorization")
+        }
+        let data: Data, response: URLResponse
+        do { (data, response) = try await BoundedResponse.load(session: browsingSession, request: request, limit: 64 * 1024) }
+        catch { throw transportError(error) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if http.statusCode == 401 { throw APIError.authenticationRequired }
+        guard (200..<300).contains(http.statusCode) else { throw httpError(http.statusCode, data: data) }
+        do { return try Wire.decoder().decode(ServerCapabilities.self, from: data) }
+        catch { throw APIError.decoding }
+    }
+    public func me() async throws -> AccountIdentity {
+        guard let auth = recordingAuthentication else { throw APIError.authenticationRequired }
+        let url = baseURL.appendingPathComponent("v1/me")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(try await auth.authorization(for: url), forHTTPHeaderField: "Authorization")
+        let data: Data, response: URLResponse
+        do { (data, response) = try await BoundedResponse.load(session: session, request: request, limit: 64 * 1024) }
+        catch { throw transportError(error) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if http.statusCode == 401 { throw APIError.authenticationRequired }
+        guard (200..<300).contains(http.statusCode) else { throw httpError(http.statusCode, data: data) }
+        do { return try Wire.decoder().decode(AccountIdentity.self, from: data) }
+        catch { throw APIError.decoding }
+    }
+    public func profile() async throws -> APIProfile {
+        try await authenticatedJSON(method: "GET", path: "v1/profile", body: Optional<Int>.none)
+    }
+    public func updateProfile(_ profile: APIProfile) async throws -> APIProfile {
+        try await authenticatedJSON(method: "PUT", path: "v1/profile", body: profile)
+    }
+    public func savedRepositories() async throws -> [RepoPreview] {
+        struct SavedList: Decodable, Sendable { let items: [RepoPreview] }
+        let result: SavedList = try await authenticatedJSON(method: "GET", path: "v1/saved", body: Optional<Int>.none)
+        return result.items
+    }
+    public func saveRepository(_ repo: RepoPreview) async throws {
+        let address = try RepoAddress(repo.slug)
+        let _: RepoPreview = try await authenticatedJSON(method: "PUT", path: "v1/saved/\(address.owner)/\(address.name)", body: repo)
+    }
+    public func unsaveRepository(_ address: RepoAddress) async throws {
+        try await authenticatedNoContent(method: "DELETE", path: "v1/saved/\(address.owner)/\(address.name)", body: Optional<Int>.none)
+    }
+    public func recordEvent(_ event: TriageEventPayload) async throws {
+        try await authenticatedNoContent(method: "POST", path: "v1/events", body: event)
+    }
+    private func authenticatedJSON<Body: Encodable, Response: Decodable & Sendable>(method: String, path: String, body: Body?) async throws -> Response {
+        guard let auth = recordingAuthentication else { throw APIError.authenticationRequired }
+        let url = baseURL.appendingPathComponent(path)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(try await auth.authorization(for: url), forHTTPHeaderField: "Authorization")
+        if let body {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            request.httpBody = try encoder.encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let data: Data, response: URLResponse
+        do { (data, response) = try await BoundedResponse.load(session: session, request: request, limit: 512 * 1024) }
+        catch { throw transportError(error) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if http.statusCode == 401 { throw APIError.authenticationRequired }
+        guard (200..<300).contains(http.statusCode) else { throw httpError(http.statusCode, data: data) }
+        do { return try Wire.decoder().decode(Response.self, from: data) }
+        catch { throw APIError.decoding }
+    }
+    private func authenticatedNoContent<Body: Encodable>(method: String, path: String, body: Body?) async throws {
+        guard let auth = recordingAuthentication else { throw APIError.authenticationRequired }
+        let url = baseURL.appendingPathComponent(path)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(try await auth.authorization(for: url), forHTTPHeaderField: "Authorization")
+        if let body {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            request.httpBody = try encoder.encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let data: Data, response: URLResponse
+        do { (data, response) = try await BoundedResponse.load(session: session, request: request, limit: 64 * 1024) }
+        catch { throw transportError(error) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if http.statusCode == 401 { throw APIError.authenticationRequired }
+        guard (200..<300).contains(http.statusCode) else { throw httpError(http.statusCode, data: data) }
     }
     public func recordingData(_ reference: RuntimeRecording) async throws -> Data {
         guard reference.valid else { throw APIError.invalidResponse }

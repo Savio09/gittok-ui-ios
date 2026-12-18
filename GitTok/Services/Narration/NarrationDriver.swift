@@ -28,15 +28,28 @@ private final class RetainedUtterance: @unchecked Sendable {
     private var current: (ObjectIdentifier, UUID)?
     var available: Bool { !AVSpeechSynthesisVoice.speechVoices().isEmpty }
 
+    private static func preferredVoice() -> AVSpeechSynthesisVoice? {
+        let englishVoices = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.lowercased() == "en-us"
+        }
+        if let premium = englishVoices.first(where: { $0.quality == .premium }) {
+            return premium
+        }
+        if let enhanced = englishVoices.first(where: { $0.quality == .enhanced }) {
+            return enhanced
+        }
+        return AVSpeechSynthesisVoice(language: "en-US") ?? AVSpeechSynthesisVoice.speechVoices().first
+    }
+
     override init() { super.init(); synthesizer.delegate = self }
     func speak(_ text: String, token: UUID) {
         stop()
-        guard let voice = AVSpeechSynthesisVoice(language: "en-US") ?? AVSpeechSynthesisVoice.speechVoices().first else {
+        guard let voice = Self.preferredVoice() else {
             onEvent?(.unavailable(token)); return
         }
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * 1.02)
         current = (ObjectIdentifier(utterance), token)
         synthesizer.speak(utterance)
     }

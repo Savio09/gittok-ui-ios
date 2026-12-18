@@ -39,9 +39,9 @@ def target(name, files, producttype, extension, settings, package=False, deps=[]
     resource_refs=[]
     if name=='GitTok':
         for path in sorted((ROOT/'GitTok/Resources').rglob('*')):
-            if path.suffix in ['.storyboard','.ttf','.otf'] or path.suffix=='.xcassets':
+            if path.suffix in ['.storyboard','.ttf','.otf','.xcprivacy'] or path.suffix=='.xcassets':
                 rel=str(path.relative_to(ROOT))
-                kind={'.storyboard':'file.storyboard','.ttf':'file','.otf':'file','.xcassets':'folder.assetcatalog'}[path.suffix]
+                kind={'.storyboard':'file.storyboard','.ttf':'file','.otf':'file','.xcprivacy':'text.xml','.xcassets':'folder.assetcatalog'}[path.suffix]
                 f=file(rel,kind)
                 resource_refs.append(put('resource:'+rel,obj(isa='PBXBuildFile',fileRef=f)))
     if name=='GitTokCoreTests':

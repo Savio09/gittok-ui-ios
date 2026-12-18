@@ -9,7 +9,7 @@ struct RepositoryRoute: Hashable {
     var address: RepoAddress { intent.address }
 }
 enum AppTab: String, CaseIterable { case discover, saved, profile }
-enum AppSheet: String, Identifiable { case search, filters, lookup, settings, account, guides; var id: String { rawValue } }
+enum AppSheet: String, Identifiable { case search, filters, lookup, settings, account; var id: String { rawValue } }
 
 /// Retained outside source-client, current-account and session view identities.
 @MainActor @Observable final class FolioNavigation {
@@ -52,6 +52,8 @@ struct FolioAppShell: View {
     @State private var personalized = false
     @State private var filter = "All"
     @State private var toast: String?
+    @State private var pendingSkip: RepoPreview?
+    @State private var pendingSkipReason: SkipReason?
     @State private var showOnboarding: Bool
     @State private var profileEditor: ProfileEditorSession?
     private var editingProfile: Bool { profileEditor != nil }
@@ -77,14 +79,16 @@ struct FolioAppShell: View {
         #endif
         _showOnboarding = State(initialValue: profile.shouldPresentOnboarding && !skipOnboarding)
     }
-    private var results: [ProfileRanking.RankedCandidate] { ProfileRanking.results(feed.items, profile: preferences.profile, personalized: personalized, filter: filter) }
+    private var results: [ProfileRanking.RankedCandidate] {
+        ProfileRanking.results(feed.items, profile: preferences.profile, personalized: personalized && !account.signedIn, filter: filter, skippedSlugs: preferences.skippedSlugs)
+    }
     private var languages: [String] { Array(Set(feed.items.compactMap(\.language).filter { !$0.isEmpty })).sorted() }
 
     var body: some View {
         TabView(selection: $navigation.tab) {
             navigationStack(for: .discover) {
                 FolioDiscoverView(store: feed, results: results, personalized: $personalized, filter: $filter, languages: languages,
-                    onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onFilters: { present(.filters) }, onSettings: { present(.settings) }, onGuides: { present(.guides) }, onOpen: open)
+                    onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onFilters: { present(.filters) }, onSettings: { present(.settings) }, onOpen: open, onSkip: skipRepository)
             }.tabItem { Label("Discover", systemImage: "safari").accessibilityIdentifier("nav.discover") }.tag(AppTab.discover)
             navigationStack(for: .saved) {
                 FolioSavedView(onSearch: { present(.search) }, onProfile: { select(.profile, reset: true) }, onExplore: { select(.discover, reset: true) }, onOpen: openSaved)
@@ -96,7 +100,21 @@ struct FolioAppShell: View {
         .toolbarBackground(Folio.paper, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
         .background(Folio.paper).foregroundStyle(Folio.ink).environment(preferences)
-        .task { await feed.refresh() }
+        .task {
+            await feed.refresh(mode: personalized && account.signedIn ? "for_you" : nil)
+            if account.signedIn { await syncAccountState() }
+            #if DEBUG
+            if let slug = ProcessInfo.processInfo.environment["GITTOK_OPEN_REPO"],
+               let address = try? RepoAddress(slug),
+               navigation.paths[.discover, default: []].isEmpty {
+                navigation.paths[.discover, default: []].append(RepositoryRoute(intent: walkthrough.openProject(address), evidence: false))
+            }
+            #endif
+        }
+        .onChange(of: personalized) { _, isForYou in
+            guard account.signedIn else { return }
+            Task { await feed.refresh(mode: isForYou ? "for_you" : nil) }
+        }
         .onChange(of: ObjectIdentifier(preferences), initial: true) { _, _ in
             walkthrough.registerPreferences(preferences, owner: owner)
             retireInvalidSavedRoutes()
@@ -105,17 +123,13 @@ struct FolioAppShell: View {
         .sheet(item: $navigation.sheet, onDismiss: finishSheet) { item in
             switch item {
             case .search:
-                FolioSearchSheet(store: search, onOpen: { repo in navigation.stage(route(for: repo, evidence: false), owner: walkthrough) }, onLookup: { navigation.pendingLookup = true })
+                FolioSearchSheet(store: search, onOpen: { repo in navigation.stage(route(for: repo, evidence: false), owner: walkthrough) }, onLookup: { navigation.pendingLookup = true }, onExample: { address in
+                    navigation.stage(RepositoryRoute(intent: walkthrough.restoreProject(address)), owner: walkthrough)
+                }).environment(preferences)
             case .filters:
                 FolioFilterSheet(selection: $filter, languages: languages, count: results.count)
             case .lookup: LookupView { address in navigation.stage(RepositoryRoute(intent: walkthrough.openProject(address)), owner: walkthrough) }
             case .account: AccountSheet()
-            case .guides:
-                GuideShelf { address in
-                    navigation.stage(RepositoryRoute(intent: walkthrough.restoreProject(address)), owner: walkthrough)
-                } onLookup: {
-                    navigation.pendingLookup = true
-                }.environment(preferences)
             case .settings:
                 NavigationStack { SettingsView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { navigation.sheet = nil } } } }
             }
@@ -125,6 +139,7 @@ struct FolioAppShell: View {
             OnboardingFlow(preferences: onboardingPreferences, reportedLanguages: languages, onFinish: {
                 guard preferences === onboardingPreferences else { return }
                 showOnboarding = false; personalized = !onboardingPreferences.interests.isEmpty
+                if account.signedIn { Task { await syncProfileToServer(onboardingPreferences.profile) } }
             }, onSignIn: { account.isPresented = true }, onOpenExample: { address in
                 guard preferences === onboardingPreferences else { return }
                 // Reading the example never initiates a new capture.
@@ -138,10 +153,12 @@ struct FolioAppShell: View {
                 onFinish: {
                     guard profileEditor?.id == editor.id else { return }
                     profileEditor = nil
+                    if account.signedIn { Task { await syncProfileToServer(editor.preferences.profile) } }
                 }, onSignIn: { account.isPresented = true })
                 .onDisappear { editor.dismiss(currentSessionID: profileEditor?.id) }
         }
-        .onChange(of: owner) { _, current in
+        .onChange(of: owner) { oldOwner, current in
+            let previousPreferences = preferences
             let suite = ProcessInfo.processInfo.environment["GITTOK_PREFERENCES_SUITE"]
             let defaults = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
             let replacement = DiscoveryPreferences(defaults: defaults, owner: current)
@@ -152,6 +169,9 @@ struct FolioAppShell: View {
             personalized = false; filter = "All"; profileEditor = nil
             showOnboarding = false
             if navigation.sheet == .account { navigation.sheet = nil }
+            if oldOwner == .guest, current != .guest {
+                Task { await syncAccountState(guestProfile: previousPreferences.profile, guestSaved: previousPreferences.saved) }
+            }
         }
         .onChange(of: account.isPresented) { _, presented in
             if presented && !showOnboarding && !editingProfile { account.isPresented = false; present(.account) }
@@ -160,9 +180,41 @@ struct FolioAppShell: View {
             guard value != observedPreferenceResetID else { return }
             observedPreferenceResetID = value; personalized = false; filter = "All"; select(.discover); toast = "Preferences reset"
         }
-        .onChange(of: preferences.saved.map(\.slug)) { old, new in toast = new.count > old.count ? "Saved to your shortlist" : "Removed from saved projects" }
+        .onChange(of: preferences.saved.map(\.slug)) { old, new in
+            toast = new.count > old.count ? "Saved to your shortlist" : "Removed from saved projects"
+            guard account.signedIn else { return }
+            let oldSet = Set(old.map { $0.lowercased() }), newSet = Set(new.map { $0.lowercased() })
+            for added in newSet.subtracting(oldSet) {
+                if let repo = preferences.saved.first(where: { $0.slug.lowercased() == added }) {
+                    Task {
+                        try? await api.saveRepository(repo)
+                        try? await api.recordEvent(TriageEventPayload(repoId: repo.slug, action: "save"))
+                    }
+                }
+            }
+            for removed in oldSet.subtracting(newSet) {
+                if let address = try? RepoAddress(removed) {
+                    Task { try? await api.unsaveRepository(address) }
+                }
+            }
+        }
         .overlay(alignment: .bottom) {
-            if let toast { Label(toast, systemImage: "checkmark").font(.caption).padding(14).foregroundStyle(Folio.paper).background(Folio.ink, in: Capsule()).padding(.bottom, 76).accessibilityIdentifier("save.feedback") }
+            if let skipped = pendingSkip {
+                SkipReasonToast(
+                    repo: skipped,
+                    selectedReason: pendingSkipReason,
+                    onUndo: { undoSkip(skipped) },
+                    onReason: { reason in submitSkipReason(skipped, reason: reason) },
+                    onDismiss: { pendingSkip = nil; pendingSkipReason = nil }
+                )
+                .padding(.bottom, 76)
+            } else if let toast {
+                Label(toast, systemImage: "checkmark").font(.caption).padding(14).foregroundStyle(Folio.paper).background(Folio.ink, in: Capsule()).padding(.bottom, 76).accessibilityIdentifier("save.feedback")
+            }
+        }
+        .task(id: pendingSkip?.slug) {
+            guard pendingSkip != nil else { return }
+            do { try await Task.sleep(for: .seconds(5)); pendingSkip = nil; pendingSkipReason = nil } catch { }
         }
         .task(id: toast) {
             guard toast != nil else { return }
@@ -213,7 +265,67 @@ struct FolioAppShell: View {
         navigation.tab = value
     }
     private func route(for repo: RepoPreview, evidence: Bool) -> RepositoryRoute? { (try? RepoAddress(repo.slug)).map { RepositoryRoute(intent: walkthrough.openProject($0), evidence: evidence) } }
-    private func open(_ repo: RepoPreview, _ evidence: Bool) { if let route = route(for: repo, evidence: evidence) { navigation.paths[navigation.tab, default: []].append(route) } }
+    private func open(_ repo: RepoPreview, _ evidence: Bool) {
+        if let route = route(for: repo, evidence: evidence) {
+            navigation.paths[navigation.tab, default: []].append(route)
+            if account.signedIn {
+                Task { try? await api.recordEvent(TriageEventPayload(repoId: repo.slug, action: "inspect")) }
+            }
+        }
+    }
+    private func skipRepository(_ repo: RepoPreview) {
+        preferences.skip(repo)
+        pendingSkip = repo
+        pendingSkipReason = nil
+        if account.signedIn {
+            Task { try? await api.recordEvent(TriageEventPayload(repoId: repo.slug, action: "skip")) }
+        }
+    }
+    private func undoSkip(_ repo: RepoPreview) {
+        preferences.unskip(repo.slug)
+        pendingSkip = nil
+        pendingSkipReason = nil
+        toast = "Restored \(repo.name)"
+    }
+    private func submitSkipReason(_ repo: RepoPreview, reason: SkipReason) {
+        pendingSkipReason = reason
+        if account.signedIn {
+            Task { try? await api.recordEvent(TriageEventPayload(repoId: repo.slug, action: "skip", reasons: [reason.rawValue])) }
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            if pendingSkip?.slug == repo.slug {
+                pendingSkip = nil
+                pendingSkipReason = nil
+            }
+        }
+    }
+    private func syncProfileToServer(_ profile: DeveloperProfile) async {
+        guard account.signedIn else { return }
+        _ = try? await api.updateProfile(profile.toAPIProfile())
+        if personalized { await feed.refresh(mode: "for_you") }
+    }
+    private func syncAccountState(guestProfile: DeveloperProfile? = nil, guestSaved: [RepoPreview] = []) async {
+        guard account.signedIn else { return }
+        if let remoteProfile = try? await api.profile() {
+            if remoteProfile.isEmpty {
+                let candidate = !preferences.profile.isEmpty ? preferences.profile : (guestProfile ?? DeveloperProfile())
+                if !candidate.isEmpty {
+                    preferences.completeOnboarding(candidate)
+                    _ = try? await api.updateProfile(candidate.toAPIProfile())
+                }
+            } else {
+                preferences.applyRemoteProfile(remoteProfile)
+            }
+        }
+        if let remoteSaved = try? await api.savedRepositories() {
+            preferences.mergeRemoteSaved(remoteSaved)
+            let remoteSlugs = Set(remoteSaved.map { $0.slug.lowercased() })
+            for local in (preferences.saved + guestSaved) where !remoteSlugs.contains(local.slug.lowercased()) {
+                try? await api.saveRepository(local)
+            }
+        }
+    }
     private func finishSheet() {
         if let route = navigation.pendingRoute { navigation.pendingRoute = nil; navigation.paths[navigation.sheetOrigin, default: []].append(route) }
         if navigation.pendingLookup { navigation.pendingLookup = false; Task { @MainActor in await Task.yield(); navigation.sheet = .lookup } }

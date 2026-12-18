@@ -6,6 +6,134 @@ final class PreviewContentTests: XCTestCase {
         let base: [String: Any] = ["id":"o/r", "owner":"o", "name":"r", "slug":"o/r", "kind":"other", "description":"", "github_url":"https://github.com/o/r"]
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: base.merging(fields) { _, new in new }))
     }
+    func testRepositoryNotesAreCitedInterpretationsFromOneCheckout() throws {
+        let commit = String(repeating: "a", count: 40)
+        func note(_ revision: String, kind: String = "behavior", path: String = "src/main.py",
+                  host: String = "github.com", summary: String = "The handler removes whitespace.") -> [String: Any] {
+            ["kind": kind, "summary": summary, "model": "Qwen3-4B-Instruct-2507-Q4_K_M",
+             "source": ["kind":"file", "ref":path, "lines":"5-6",
+                        "url":"https://\(host)/o/r/blob/\(revision)/\(path)#L5-L6"]]
+        }
+        let valid = note(commit)
+        let result = try preview(["github_id": 12, "repository_notes":[valid], "index_revision":commit])
+        let row = try XCTUnwrap(result.readerNotes.first)
+        XCTAssertEqual(row.kind, .behavior)
+        XCTAssertEqual(row.citationLabel, "src/main.py:5–6")
+        XCTAssertEqual(row.summary, "The handler removes whitespace.")
+        XCTAssertTrue(result.setupSteps.isEmpty)
+        XCTAssertTrue(try preview(["reader_pending": true]).readerPending == true)
+        XCTAssertTrue(try preview([:]).readerNotes.isEmpty)
+        for values in [[valid, valid], [note("main")], [note(commit, kind: "shell")],
+                       [note(commit, path: "../evil.py")], [note(commit, host: "github.com.example.org")],
+                       [note(commit, summary: "Run this: https://example.org")],
+                       [note(String(repeating: "b", count: 40))]] {
+            let project = try preview(["github_id":12, "repository_notes": values, "index_revision":commit])
+            XCTAssertTrue(project.readerNotes.isEmpty)
+        }
+        let mismatched: [String: Any] = ["kind":"install","text":"npm install demo",
+              "source":["kind":"file","ref":"README.md","lines":"1-1",
+                        "url":"https://github.com/o/r/blob/\(String(repeating: "b", count: 40))/README.md#L1-L1"]]
+        XCTAssertTrue(try preview(["github_id":12, "repository_notes":[valid],"setup_guide":[mismatched]]).readerNotes.isEmpty)
+    }
+
+    func testSetupSeparatesLinuxAndWindowsAndRejectsMismatchedCitations() throws {
+        let revision = String(repeating: "a", count: 40)
+        func step(_ revision: String, kind: String = "prepare", path: String = "README-hacking.md",
+                  anchor: String = "#L57-L57", slug: String = "o/r") -> [String: Any] {
+            ["kind":kind, "text":"make bootstrap", "windows":#".\bootstrap.ps1"#, "origin":"local_static",
+             "source":["ref":path, "kind":"file", "lines":"57-57",
+                       "url":"https://github.com/\(slug)/blob/\(revision)/\(path)\(anchor)"]]
+        }
+        let good = step(revision)
+        let project = try preview(["setup_guide":[good], "index_revision":revision])
+        let row = try XCTUnwrap(project.setupSteps.first)
+        XCTAssertEqual(row.text, "make bootstrap")
+        XCTAssertEqual(row.windows, #".\bootstrap.ps1"#)
+        XCTAssertEqual(row.citationLabel, "README-hacking.md:57")
+        XCTAssertEqual(row.link.absoluteString, "https://github.com/o/r/blob/\(revision)/README-hacking.md#L57-L57")
+        XCTAssertTrue(try preview([:]).setupSteps.isEmpty)
+        for invalid in [step("main"), step(revision, slug:"o/other"), step(revision, path:"../file"),
+                        step(revision, anchor:"#L91-L91"), step(revision, kind:"shell")] {
+            XCTAssertTrue(try preview(["setup_guide":[invalid]]).setupSteps.isEmpty)
+        }
+        XCTAssertTrue(try preview(["setup_guide":[good],"index_revision":String(repeating: "b", count: 40)]).setupSteps.isEmpty)
+        let other = step(String(repeating: "b", count: 40), kind: "test")
+        XCTAssertTrue(try preview(["setup_guide":[good, other]]).setupSteps.isEmpty)
+        XCTAssertTrue(try preview(["setup_guide":[good, good]]).setupSteps.isEmpty)
+    }
+
+    func testBriefPrioritizesBehaviorAndKeepsExactProvenance() throws {
+        func fact(_ label: String, _ excerpt: String, _ ref: String) -> [String: Any] {
+            ["label": label, "explanation": "Provenance", "evidence_status": "supported",
+             "source": ["ref": ref, "kind": ref == "language" ? "metadata" : "file"], "excerpt": excerpt]
+        }
+        let project = try preview(["description": "A library", "sections": [
+            ["kind": "idea", "title": "Project", "claims": [
+                fact("GitHub primary language", "English", "language"),
+                fact("README passage", "Reader\n======", "README.rst"),
+                fact("README passage", "Turns a folder of notes\ninto a website.", "README.md")
+            ]],
+            ["kind": "how", "title": "Usage", "claims": [fact("Usage example", "    build('notes')", "README.md")]]
+        ]])
+        let brief = project.projectBrief
+        XCTAssertEqual(brief.purpose, "Turns a folder of notes into a website.")
+        XCTAssertEqual(brief.purposeID, project.evidenceEntries[2].id)
+        XCTAssertEqual(brief.example?.claim.excerpt, "    build('notes')")
+        XCTAssertEqual(brief.sources.first?.id, brief.purposeID)
+        XCTAssertFalse(brief.sources.contains { $0.claim.source.ref == "language" })
+    }
+    func testDocumentedExampleSeparatesOutputOnlyWhenTheSourceShowsIt() {
+        let slug = DocumentedExample("import slugify from 'slugify';\n\nslugify('I ♥ Dogs');\n//=> 'i-love-dogs'")
+        XCTAssertEqual(slug.operation, "slugify('I ♥ Dogs');")
+        XCTAssertEqual(slug.output, "'i-love-dogs'")
+        let interactive = DocumentedExample("    >>> items = [[1, 2]]\r\n    >>> list(flatten(items))\r\n    [1, 2]")
+        XCTAssertEqual(interactive.operation, "items = [[1, 2]]\nlist(flatten(items))")
+        XCTAssertEqual(interactive.output, "[1, 2]")
+        let color = DocumentedExample("    from colorama import Fore\n    print(Fore.RED + 'red')\n    print('next')")
+        XCTAssertEqual(color.operation, "from colorama import Fore\nprint(Fore.RED + 'red')")
+        XCTAssertNil(color.output)
+        XCTAssertNil(DocumentedExample("print(value)\n# expected: True").output)
+        XCTAssertNil(DocumentedExample("call()\n//=>").output)
+        XCTAssertNil(DocumentedExample(">>> missing()\nTraceback (most recent call last):").output)
+        XCTAssertEqual(DocumentedExample("    import schedule\n    import time\n\n    def job():\n        print('work')\n\n    schedule.every(10).seconds.do(job)").operation,
+                       "def job():\n    print('work')\nschedule.every(10).seconds.do(job)")
+    }
+    func testBriefKeepsTheProjectAndContributionAdviceReadable() throws {
+        func row(_ label: String, _ file: String, _ quote: String) -> [String: Any] {
+            ["label": label, "explanation":"Source", "evidence_status":"supported", "excerpt":quote,
+             "source":["kind":"file","ref":file, "lines":"1-2",
+                       "url":"https://github.com/o/r/blob/" + String(repeating:"a",count:40) + "/" + file + "#L1-L2"]]
+        }
+        let quote = "**Report a [bug](docs/reporting.md) first.** Patches need a test."
+        let project = try preview(["sections":[
+            ["kind":"idea","title":"Project","claims":[row("README passage","README.md","> Slugify a string\n\nUseful for URLs, filenames, and IDs.")]],
+            ["kind":"decision","title":"Contribution documents","claims":[row("Contribution document","CONTRIBUTING.md",quote)]]
+        ]])
+        XCTAssertEqual(project.projectBrief.purpose, "Slugify a string. Useful for URLs, filenames, and IDs.")
+        XCTAssertEqual(project.projectBrief.contribution?.summary, "Report a bug first. Patches need a test.")
+        XCTAssertEqual(project.projectBrief.contribution?.source.claim.excerpt,quote)
+        let missing = try preview(["description":"Small library."])
+        XCTAssertNil(missing.projectBrief.contribution)
+        let description = "A code editor rebuilt from scratch in Rust."
+        let report = try preview(["description": description, "sections": [
+            ["kind":"idea","title":"Project","claims":[row("README passage","README.md", String(repeating:"The ledger tracks project milestones. ",count:6))]]
+        ]])
+        XCTAssertEqual(report.projectBrief.purpose, description)
+        let choices = DocumentedExample("tool start                                   # start here\ntool stop   # stop")
+        XCTAssertEqual(choices.operation,"tool start  # start here\ntool stop  # stop")
+        XCTAssertEqual(DocumentedExample("renderer <<'EOF'\nbox(2, 3)\nEOF").operation, "box(2, 3)")
+    }
+
+    func testBriefRejectsDecorationAndDoesNotInventMissingBehavior() throws {
+        for badge in ["[Compare releases](https://example.org).", ".. image:: https://example.org/build.svg", "[![CI](badge.svg)](url)", "Project\n------", ""] {
+            let p = try preview(["description": "Send events.", "sections": [["kind":"idea","title":"Project","claims":[
+                ["label":"README passage", "explanation":"Documentation", "excerpt": badge, "source":["kind":"file","ref":"README.rst"],"evidence_status":"supported"]
+            ]]]])
+            XCTAssertEqual(p.projectBrief.purpose, "Send events.")
+            XCTAssertNil(p.projectBrief.example)
+        }
+        XCTAssertNil(try preview([:]).projectBrief.purpose)
+    }
     func testMissingRepositoryDescriptionReportsOnlyTheExactSourceMetadataField() throws {
         for description in ["", "  \n\t"] {
             let empty = try preview(["description": description])

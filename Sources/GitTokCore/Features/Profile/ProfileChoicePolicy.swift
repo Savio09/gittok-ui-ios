@@ -43,7 +43,13 @@ public enum ProfileChoicePolicy {
         choices(projectTypes.map(\.label) + descriptionPhrases + selected, reportedLanguages: reportedLanguages, domains: true)
     }
     static let fixedLanguages = ["Swift", "TypeScript", "JavaScript", "Python", "Go", "Rust", "Java", "Kotlin", "C", "C++", "Dart", "Vue"]
-    static let projectTypes = [(kind: "frontend", label: "Frontend"), (kind: "backend", label: "Backend"), (kind: "cli", label: "Command line")]
+    static let projectTypes = [
+        (kind: "frontend", label: "Frontend"),
+        (kind: "backend", label: "Backend"),
+        (kind: "library", label: "Library"),
+        (kind: "cli", label: "Command line"),
+        (kind: "mobile", label: "Mobile")
+    ]
     static let descriptionPhrases = ["Developer tools", "Local-first", "Open source"]
     static func languageIdentity(_ value: String) -> String {
         value.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
@@ -71,7 +77,6 @@ public enum ProfileChoicePolicy {
             if isDeferredFramework(value) { support = .deferredFramework }
             else if domains && projectTypes.contains(where: { languageIdentity($0.label) == identity }) { support = .projectType }
             else if phrase { support = .descriptionPhrase }
-            else if domains && ["library", "mobile"].contains(identity) { support = .deferredDomain }
             else { support = languages.contains(identity) ? .reportedLanguage : .noMatchingReportedLanguage }
             return Choice(value: value, label: identity == "vue" ? "Vue (reported language)" : value, support: support)
         }

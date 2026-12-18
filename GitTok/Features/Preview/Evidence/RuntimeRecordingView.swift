@@ -3,7 +3,14 @@ import Combine
 import GitTokCore
 import SwiftUI
 
-private extension RuntimeRecording.Scenario {
+extension RuntimeRecording.Scenario {
+    var purpose: String {
+        switch self {
+        case .tileMove: "Slide numbered tiles across the board. Matching tiles combine, and the goal is to make a 2048 tile."
+        case .todoPersistence: "Keep a task list that remembers which items you’ve completed when you reload the page."
+        }
+    }
+
     var title: String {
         switch self {
         case .tileMove: "A move to the right"

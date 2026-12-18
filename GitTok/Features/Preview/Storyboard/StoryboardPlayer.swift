@@ -8,12 +8,24 @@ struct StoryboardPlayer: View {
     let cursor: PreviewCursor
     let onCursor: (PreviewCursor) -> Void
     let onEvidence: (String?) -> Void
+    var tierBadge: String? = nil
+    var isEnhancingAI: Bool = false
+    var enhanceError: String? = nil
+    var onEnhanceAI: (() -> Void)? = nil
     @State private var playback: StoryboardPlayback?
 
     var body: some View {
         VStack(spacing: 0) {
             if let playback {
-                StoryboardContent(playback: playback, active: active, onEvidence: onEvidence)
+                StoryboardContent(
+                    playback: playback,
+                    active: active,
+                    tierBadge: tierBadge,
+                    isEnhancingAI: isEnhancingAI,
+                    enhanceError: enhanceError,
+                    onEnhanceAI: onEnhanceAI,
+                    onEvidence: onEvidence
+                )
             }
         }
         // Allocate only when mounted, and release the actual driver on withdrawal.
@@ -41,9 +53,16 @@ private struct StoryboardContent: View {
     @ScaledMetric(relativeTo: .caption2) private var provenanceFontSize: CGFloat = 9
     let playback: StoryboardPlayback
     var active: Bool
+    var tierBadge: String? = nil
+    var isEnhancingAI: Bool = false
+    var enhanceError: String? = nil
+    var onEnhanceAI: (() -> Void)? = nil
     let onEvidence: (String?) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var headerBadgeText: String {
+        (tierBadge ?? "SOURCE WALKTHROUGH").uppercased()
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             sceneNavigation
@@ -51,13 +70,13 @@ private struct StoryboardContent: View {
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(playback.beat.sceneTitle).font(.caption.weight(.semibold)).accessibilityIdentifier("preview.title")
-                        Text("SOURCE WALKTHROUGH").font(.system(size: headerFontSize, weight: .medium)).tracking(1)
+                        Text(headerBadgeText).font(.system(size: headerFontSize, weight: .medium)).tracking(1).accessibilityIdentifier("preview.tier-badge")
                     }
                 } else {
                     HStack(alignment: .firstTextBaseline) {
                         Text(playback.beat.sceneTitle).font(.caption.weight(.semibold)).accessibilityIdentifier("preview.title")
                         Spacer(minLength: 4)
-                        Text("SOURCE WALKTHROUGH").font(.system(size: headerFontSize, weight: .medium)).tracking(1)
+                        Text(headerBadgeText).font(.system(size: headerFontSize, weight: .medium)).tracking(1).accessibilityIdentifier("preview.tier-badge")
                     }
                 }
             }.foregroundStyle(Folio.paper.opacity(0.9))
@@ -132,7 +151,39 @@ private struct StoryboardContent: View {
                 Button { playback.replay() } label: { Label("Replay beat", systemImage: "arrow.counterclockwise").font(.caption2).frame(minHeight: 44) }
                     .disabled(!active || playback.state == .unavailable).accessibilityIdentifier("preview.replay")
                 Spacer()
+                Button { playback.toggleMute() } label: {
+                    Image(systemName: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.caption)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(playback.isMuted ? "Unmute narration" : "Mute narration for silent read-along")
+                .accessibilityIdentifier("preview.mute")
                 Text("\(playback.index + 1) / \(playback.beats.count)").font(.caption2.monospacedDigit()).accessibilityIdentifier("preview.position")
+            }
+            if let onEnhanceAI {
+                VStack(alignment: .leading, spacing: 6) {
+                    Button(action: onEnhanceAI) {
+                        HStack(spacing: 8) {
+                            if isEnhancingAI {
+                                ProgressView().controlSize(.small).tint(Folio.paper)
+                            } else {
+                                Image(systemName: "sparkles")
+                            }
+                            Text(isEnhancingAI ? "Enhancing walkthrough…" : "Enhance with AI walkthrough")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Folio.paper.opacity(0.35)))
+                    }
+                    .disabled(isEnhancingAI || !active)
+                    .accessibilityIdentifier("preview.enhance-ai")
+                    if let enhanceError {
+                        Text(enhanceError).font(.caption2).foregroundStyle(Folio.paper.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 4)
             }
         }.foregroundStyle(Folio.paper)
     }

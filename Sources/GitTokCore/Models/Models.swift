@@ -105,14 +105,113 @@ public struct SourceContext: Codable, Sendable {
         return formatter.date(from: metadataObservedAt) ?? ISO8601DateFormatter().date(from: metadataObservedAt)
     }
 }
+public struct ReadinessSignal: Codable, Hashable, Identifiable, Sendable {
+    public let key: String
+    public let label: String
+    public let state: String
+    public let basis: String
+    public var id: String { key }
+    public var isPass: Bool { state == "pass" }
+    public var isSourceBacked: Bool { basis == "source" }
+}
+
+public struct ContributionReadiness: Codable, Hashable, Sendable {
+    public let status: String
+    public let signals: [ReadinessSignal]
+    public var isReady: Bool { status == "ready" }
+    public var statusTitle: String {
+        switch status {
+        case "ready": "Ready to contribute"
+        case "partial": "Active · inspect source"
+        default: "Limited signals"
+        }
+    }
+    public var statusSymbol: String {
+        switch status {
+        case "ready": "checkmark.seal.fill"
+        case "partial": "clock.badge.checkmark"
+        default: "info.circle"
+        }
+    }
+}
+
+public struct SetupSummary: Codable, Hashable, Sendable {
+    public let runtime: String?
+    public let command: String?
+    public let burden: String?
+    public let evidenceMode: String?
+    public let sourceRef: String?
+    public var burdenLabel: String? {
+        switch burden {
+        case "low": "Low setup"
+        case "moderate": "Moderate setup"
+        case "heavy": "Heavy setup"
+        default: nil
+        }
+    }
+}
+
+public struct ArchitectureModule: Codable, Hashable, Identifiable, Sendable {
+    public let name: String
+    public let path: String
+    public let role: String
+    public let fileCount: Int
+    public let url: String?
+    public var id: String { path }
+    public var safeURL: URL? { SafeURL.link(url) }
+}
+
+public struct CodeSurface: Codable, Hashable, Identifiable, Sendable {
+    public let kind: String
+    public let label: String
+    public let detail: String?
+    public let path: String?
+    public let lines: String?
+    public let url: String?
+    public var id: String { "\(kind)|\(label)|\(path ?? "")|\(lines ?? "")" }
+    public var safeURL: URL? { SafeURL.link(url) }
+}
+
+public struct CodeArchitecture: Codable, Hashable, Sendable {
+    public let lens: String
+    public let summary: String
+    public let readmeIndependent: Bool
+    public let evidenceMode: String
+    public let commit: String?
+    public let modules: [ArchitectureModule]?
+    public let entryPoints: [CodeSurface]?
+    public let highlights: [CodeSurface]?
+}
+
+public struct NarratedWalkthrough: Codable, Sendable {
+    public let tier: String
+    public let provider: String?
+    public let model: String?
+    public let commit: String?
+    public let evidenceMode: String
+    public let sections: [PreviewSection]
+
+    public var isAIEnhanced: Bool { tier == "ai_enhanced" }
+    public var badgeTitle: String {
+        isAIEnhanced ? "AI-enhanced · Cited from source" : "Code-derived · Free"
+    }
+}
+
 public struct RepoPreview: Codable, Identifiable, Sendable {
     public var recording: RuntimeRecording? = nil
     public var indexRevision: String? = nil
     public var sourceTrace: SourceTrace? = nil
+    var setupGuide: [SetupDeclaration]? = nil
+    var repositoryNotes: [ReaderInterpretation]? = nil
+    public var readerPending: Bool? = nil
     public let presentation: String?
     public var isWalkthrough: Bool { presentation == "walkthrough" }
     public let media: PreviewMedia?
     public let fit: PreviewFit?
+    public var readiness: ContributionReadiness? = nil
+    public var cardSetupSummary: SetupSummary? = nil
+    public var architecture: CodeArchitecture? = nil
+    public var narratedWalkthrough: NarratedWalkthrough? = nil
     public let signals: [PreviewSignal]?
     public let id: String
     public let githubId: Int64?
@@ -141,8 +240,22 @@ public struct RepoPreview: Codable, Identifiable, Sendable {
         default: "Unclassified"
         }
     }
+    /// Presentation-friendly category that avoids shouting "Unclassified" on cards.
+    public var displayCategory: String {
+        if kind != "other", !kind.isEmpty { return kindTitle }
+        if let language, !language.isEmpty { return language }
+        return "Open source"
+    }
     public var executionLabel: String {
         ExecutionEvidence.label(for: evidenceMode)
+    }
+    private enum CodingKeys: String, CodingKey {
+        case recording, indexRevision, sourceTrace, setupGuide, repositoryNotes, readerPending
+        case presentation, media, fit, readiness
+        case cardSetupSummary = "setupSummary"
+        case architecture, narratedWalkthrough
+        case signals, id, githubId, owner, name, slug, kind, language, headline, description
+        case githubUrl, license, metrics, sections, sourceContext, kindEvidenceStatus, evidenceMode
     }
 }
 /// Background preparation never changes the provenance of its preview.
@@ -165,6 +278,7 @@ public struct WalkthroughJob: Codable, Sendable {
     }
 }
 public struct Feed: Codable, Sendable {
+    public var subtitle: String? = nil
     public let items: [RepoPreview]
     public let nextCursor: String?
 }

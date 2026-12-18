@@ -23,6 +23,19 @@ public enum ProfileRanking {
                 return "The description mentions “\(phrase)”."
             }
         }
+        public var shortLabel: String {
+            switch self {
+            case let .language(language, known, learning, _, _):
+                if known && learning { return "\(language) · familiar & learning" }
+                if known { return "\(language) · familiar" }
+                if learning { return "\(language) · learning" }
+                return language
+            case let .projectType(type, _):
+                return type
+            case let .descriptionPhrase(phrase):
+                return "Mentions \(phrase)"
+            }
+        }
     }
     public struct RankedCandidate: Sendable {
         public let repository: RepoPreview
@@ -31,10 +44,11 @@ public enum ProfileRanking {
         public var weight: Int { reasons.reduce(0) { $0 + $1.weight } }
     }
     public static func results(_ repositories: [RepoPreview], profile: DeveloperProfile, personalized: Bool,
-                               query: String = "", filter: String = "All") -> [RankedCandidate] {
+                               query: String = "", filter: String = "All", skippedSlugs: Set<String> = []) -> [RankedCandidate] {
         // Keep the existing explicit filter semantics; ordinals belong to the
         // unfiltered provider snapshot, not to a previous personalized order.
         let candidates = repositories.enumerated().compactMap { ordinal, repository -> RankedCandidate? in
+            guard !skippedSlugs.contains(repository.slug.lowercased()) else { return nil }
             guard !DiscoveryQuery.results([repository], query: query, filter: filter, interests: [], personalized: false).isEmpty else { return nil }
             return RankedCandidate(repository: repository, originalOrdinal: ordinal,
                                    reasons: personalized ? reasons(for: repository, profile: profile) : [])
@@ -51,7 +65,12 @@ public enum ProfileRanking {
             let learning = profile.learningTechnologies.contains { identity($0) == identity(language) }
             let saved = profile.domains.contains { !ProfileChoicePolicy.isDomain($0) && identity($0) == identity(language) }
             if known || learning || saved {
-                let priority: Priority = profile.goal == .learnCodebase && known ? .known : profile.goal == .developSkills && learning ? .learning : .none
+                let priority: Priority
+                if profile.learnMix == .mostlyFamiliar && known { priority = .known }
+                else if profile.learnMix == .mostlyNew && learning { priority = .learning }
+                else if profile.goal == .learnCodebase && known { priority = .known }
+                else if profile.goal == .developSkills && learning { priority = .learning }
+                else { priority = .none }
                 result.append(.language(language, known: known, learning: learning, savedInterest: saved, priority: priority))
             }
         }

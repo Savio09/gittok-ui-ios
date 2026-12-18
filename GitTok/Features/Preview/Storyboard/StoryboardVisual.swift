@@ -25,6 +25,8 @@ struct StoryboardVisual: View {
             case "terminal": terminal
             case "flow": flow
             case "comparison": comparison
+            case "request": request
+            case "browser": browser
             case "source": source
             default: concept
             }
@@ -41,6 +43,8 @@ struct StoryboardVisual: View {
         case "terminal": "COMMAND / RESULT"
         case "flow": "FOLLOW THE PATH"
         case "comparison": "INPUT → RESULT"
+        case "request": "HTTP REQUEST"
+        case "browser": "APP SURFACE"
         case "source": "IN THE SOURCE"
         default: "THE IDEA"
         }
@@ -50,6 +54,8 @@ struct StoryboardVisual: View {
         case "terminal": "terminal"
         case "flow": "point.3.connected.trianglepath.dotted"
         case "comparison": "arrow.left.arrow.right"
+        case "request": "arrow.left.arrow.right.square"
+        case "browser": "macwindow"
         case "source": "chevron.left.forwardslash.chevron.right"
         default: "lightbulb"
         }
@@ -112,6 +118,56 @@ struct StoryboardVisual: View {
                     .accessibilityAddTraits(index == focused ? .isSelected : [])
             }
         }
+    }
+    private var request: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "network").font(.caption2).foregroundStyle(Folio.accentLight)
+                Text("SERVICE ROUTE").font(.system(size: terminalLabelFontSize, weight: .semibold)).tracking(1).foregroundStyle(Folio.paper.opacity(0.8))
+                Spacer()
+                Text("STATIC").font(.system(size: terminalLabelFontSize, weight: .semibold)).tracking(0.8)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Folio.paper.opacity(0.15), in: Capsule())
+                    .foregroundStyle(Folio.paper)
+            }.accessibilityHidden(true)
+            ForEach(Array(visual.lines.enumerated()), id: \.offset) { index, line in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(index == 0 ? "→" : "•").foregroundStyle(Folio.accentLight)
+                    Text(line).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(index == 0 ? .system(.subheadline, design: .monospaced).weight(.semibold) : .system(.footnote, design: .monospaced))
+                .foregroundStyle(Folio.paper)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(15).frame(maxWidth: .infinity, minHeight: 135, alignment: .topLeading)
+        .background(Folio.olive, in: RoundedRectangle(cornerRadius: 4))
+    }
+    private var browser: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { _ in Circle().fill(Folio.secondary.opacity(0.45)).frame(width: 6, height: 6) }
+                Spacer()
+                Text("UI SURFACE").font(.system(size: terminalLabelFontSize, weight: .semibold)).tracking(1).foregroundStyle(Folio.secondary)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Folio.rule.opacity(0.45))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(visual.lines.enumerated()), id: \.offset) { index, line in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: index == focused ? "sparkles" : "square.grid.2x2")
+                            .font(.caption).foregroundStyle(Folio.accentText).padding(.top, 3)
+                        Text(line).font(.subheadline.weight(index == focused ? .semibold : .regular))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(index == focused ? Folio.accentLight : Folio.paper, in: RoundedRectangle(cornerRadius: 4))
+                }
+            }.padding(12)
+        }
+        .background(Folio.paper, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Folio.rule))
     }
     private var source: some View {
         VStack(alignment: .leading, spacing: 0) {

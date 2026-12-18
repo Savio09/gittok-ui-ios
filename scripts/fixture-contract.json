@@ -2,11 +2,11 @@
   "version": 1,
   "schema": "GitTok additive evidence API; evidence_status and evidence_mode",
   "backend_repository": "https://github.com/Savio09/gittok-ios-backend",
-  "backend_revision": "452c8bfd53df4b0e4ef7d09c8246589f3bbe6810",
+  "backend_revision": "60acd00e735e678328c8429cbd94d73d265210e8",
   "fixtures": [
     {
       "path": "Tests/GitTokCoreTests/Fixtures/charmbracelet__glow.preview.json",
-      "sha256": "1c4feac83fdaa51aeaf2be3e1839868ea36f1acf8893c5b6d53bbea2f58a1f6f",
+      "sha256": "587a9eff7bd6e69491f0c0c78639ef2d951637d946c29154ba371abbf0d800e3",
       "backend_path": "internal/analysis/testdata/g17/charmbracelet__glow.preview.json",
       "provenance": "Go production builder output; byte-for-byte copy"
     },
@@ -24,13 +24,13 @@
     },
     {
       "path": "Tests/GitTokCoreTests/Fixtures/pocketbase__pocketbase.preview.json",
-      "sha256": "817477a6a3a2d1cc9a8279f03b64d3efa250de284ab222c1daf9585d7ffb180f",
+      "sha256": "161c82cf6bca58f9620739939a3d204118ffaf50fb0572ee86279109fdf10081",
       "backend_path": "internal/preview/testdata/g18/pocketbase__pocketbase.preview.json",
       "provenance": "Go production builder output; byte-for-byte copy"
     },
     {
       "path": "Tests/GitTokCoreTests/Fixtures/preview.inferred.json",
-      "sha256": "32557caf21d6623715accaef5f6710852ba9c10c08a02c33198410025df65b52",
+      "sha256": "e05ef1b4882c937ded402584fa329d56860ff1eab6f0414b18eb9a658f28e45e",
       "backend_path": "internal/preview/testdata/g18/preview.inferred.json",
       "provenance": "Go production builder output; byte-for-byte copy"
     },

@@ -1,4 +1,5 @@
 {
+  "purpose": "Colorama lets Python programs print colored text on Windows. A warning can appear in red in the terminal and stay plain in a log file.",
   "trace": {
     "repo_id": 18892209,
     "slug": "tartley/colorama",

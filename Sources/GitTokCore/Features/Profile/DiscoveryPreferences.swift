@@ -123,6 +123,7 @@ import Observation
     }
     public var interests: [String] { profile.interests }
     public private(set) var profile = DeveloperProfile()
+    public private(set) var skippedSlugs: Set<String> = []
     public private(set) var hasCompletedOnboarding = false
     public private(set) var onboardingDisposition = OnboardingDisposition.notStarted
     public private(set) var onboardingDraft: OnboardingDraft?
@@ -141,12 +142,13 @@ import Observation
         let disposition: OnboardingDisposition?
         let draft: OnboardingDraft?
         let sourceRows: [String: SavedSourceRecord]?
+        let skippedSlugs: [String]?
         var malformedSourceRows = false
-        enum CodingKeys: String, CodingKey { case saved, profile, onboardingVersion, disposition, draft, sourceRows }
+        enum CodingKeys: String, CodingKey { case saved, profile, onboardingVersion, disposition, draft, sourceRows, skippedSlugs }
         init(saved: [RepoPreview], profile: DeveloperProfile, onboardingVersion: Int,
-             disposition: OnboardingDisposition?, draft: OnboardingDraft?, sourceRows: [String: SavedSourceRecord]) {
+             disposition: OnboardingDisposition?, draft: OnboardingDraft?, sourceRows: [String: SavedSourceRecord], skippedSlugs: [String]?) {
             self.saved = saved; self.profile = profile; self.onboardingVersion = onboardingVersion
-            self.disposition = disposition; self.draft = draft; self.sourceRows = sourceRows
+            self.disposition = disposition; self.draft = draft; self.sourceRows = sourceRows; self.skippedSlugs = skippedSlugs
         }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -155,6 +157,7 @@ import Observation
             onboardingVersion = try c.decode(Int.self, forKey: .onboardingVersion)
             disposition = try c.decodeIfPresent(OnboardingDisposition.self, forKey: .disposition)
             draft = try c.decodeIfPresent(OnboardingDraft.self, forKey: .draft)
+            skippedSlugs = try c.decodeIfPresent([String].self, forKey: .skippedSlugs)
             do { sourceRows = c.contains(.sourceRows) ? try c.decode([String: SavedSourceRecord].self, forKey: .sourceRows) : nil }
             catch { sourceRows = nil; malformedSourceRows = true }
         }
@@ -168,6 +171,7 @@ import Observation
             hasCompletedOnboarding = snapshot.onboardingVersion >= 1
             onboardingDisposition = snapshot.disposition ?? (hasCompletedOnboarding ? .completed : .notStarted)
             onboardingDraft = snapshot.draft
+            skippedSlugs = Set((snapshot.skippedSlugs ?? []).map { $0.lowercased() })
             restoreSourceRows(snapshot.sourceRows, malformed: snapshot.malformedSourceRows)
             if saved.count != snapshot.saved.count { persist() }
         } else if owner == .guest, defaults.data(forKey: key) == nil,
@@ -209,6 +213,38 @@ import Observation
     public func resetProfile() {
         profile = DeveloperProfile(); hasCompletedOnboarding = false; onboardingDisposition = .notStarted; onboardingDraft = nil
         persist()
+    }
+    public func skip(_ repo: RepoPreview) {
+        let key = repo.slug.lowercased()
+        guard !key.isEmpty else { return }
+        skippedSlugs.insert(key)
+        persist()
+    }
+    public func unskip(_ slug: String) {
+        skippedSlugs.remove(slug.lowercased())
+        persist()
+    }
+    public func resetSkipped() {
+        guard !skippedSlugs.isEmpty else { return }
+        skippedSlugs = []
+        persist()
+    }
+    public func applyRemoteProfile(_ remote: APIProfile) {
+        guard !remote.isEmpty else { return }
+        profile = DeveloperProfile(apiProfile: remote)
+        hasCompletedOnboarding = true
+        onboardingDisposition = .completed
+        persist()
+    }
+    public func mergeRemoteSaved(_ remote: [RepoPreview]) {
+        guard !remote.isEmpty else { return }
+        var changed = false
+        for repo in remote where repo.presentation != SourceCopyPresentation.held && savedIndex(for: repo) == nil {
+            saved.append(repo)
+            sourceRecords[repo.savedIdentity] = SavedSourceRecord(address: repo.slug.lowercased(), fingerprint: PreviewEvidenceIdentity.digest(repo))
+            changed = true
+        }
+        if changed { persist() }
     }
     public func isSaved(_ repo: RepoPreview) -> Bool { savedIndex(for: repo) != nil }
     public func toggleSaved(_ repo: RepoPreview) {
@@ -265,11 +301,12 @@ import Observation
         persist()
     }
     public func reset() {
-        saved = []; sourceRecords = [:]; profile = DeveloperProfile(); onboardingDraft = nil; hasCompletedOnboarding = false; onboardingDisposition = .notStarted; resetID = UUID()
+        saved = []; sourceRecords = [:]; skippedSlugs = []; profile = DeveloperProfile(); onboardingDraft = nil; hasCompletedOnboarding = false; onboardingDisposition = .notStarted; resetID = UUID()
         persist()
     }
     private func persist() {
-        if let data = try? snapshotEncoder.encode(Snapshot(saved: saved, profile: profile, onboardingVersion: hasCompletedOnboarding ? 1 : 0, disposition: onboardingDisposition, draft: onboardingDraft, sourceRows: sourceRecords)) { defaults.set(data, forKey: key); savedPersistenceFailed = false } else { savedPersistenceFailed = true }
+        let skipped = skippedSlugs.isEmpty ? nil : Array(skippedSlugs).sorted()
+        if let data = try? snapshotEncoder.encode(Snapshot(saved: saved, profile: profile, onboardingVersion: hasCompletedOnboarding ? 1 : 0, disposition: onboardingDisposition, draft: onboardingDraft, sourceRows: sourceRecords, skippedSlugs: skipped)) { defaults.set(data, forKey: key); savedPersistenceFailed = false } else { savedPersistenceFailed = true }
     }
 }
 

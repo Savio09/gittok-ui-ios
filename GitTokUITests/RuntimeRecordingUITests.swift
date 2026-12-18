@@ -8,6 +8,7 @@ import XCTest
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.playback." + UUID().uuidString
         app.launchEnvironment["GITTOK_ONBOARDING"] = "skip"
         app.launch()
         verifyPlaybackAndSavedReopen(in: app)

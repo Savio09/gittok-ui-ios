@@ -27,6 +27,7 @@ final class GitTokUITests: XCTestCase {
         app.buttons["settings.open"].tap()
         XCTAssertTrue(app.textFields["settings.url"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["settings.save"].exists)
+        XCTAssertFalse(app.staticTexts["About this collection"].exists)
     }
 }
 
@@ -95,7 +96,10 @@ final class GitTokUITests: XCTestCase {
         XCTAssertFalse(second.isSelected)
         capture(app, "evidence-selection-first-claim")
         XCTAssertTrue(second.isHittable); second.tap()
-        XCTAssertTrue(app.staticTexts["README passage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["evidence.purpose"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["evidence.purpose"].label.contains("GitHub CLI"))
+        XCTAssertFalse(app.buttons["Claim 1"].exists)
+        app.buttons["Original passage"].tap()
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "evidence.path.0").firstMatch.label, "README.md")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "evidence.excerpt").firstMatch.label.contains("GitHub CLI, or the gh CLI, is GitHub on the command line."))
         XCTAssertFalse(first.isSelected, "The previous claim must lose its selected state.")
@@ -127,11 +131,11 @@ final class GitTokUITests: XCTestCase {
         let cases: [(mode: String, slug: String, missingDescription: Bool, pages: [[String]], citations: [(Int, String)?], setup: String, coverage: [String])] = [
             ("p2-backend", "example/backend", true,
              [["package.json", "package.json declares express as a dependency.", "does not verify installation"]], [(0, "Express declaration")],
-             "No setup information was found in the inspected sources.", ["contains only a project heading"]),
+             "No setup steps in the files checked.", ["contains only a project heading"]),
             ("p2-library", "example/library", true,
              [["report.go", "The API comment describes Summarize as turning rows into a report.", "behavior was not executed"],
               ["go.mod", "go.mod declares the example/report module."]], [(0, "Report API"), (0, "Go module")],
-             "No setup information was found in the inspected sources.", ["No README was included"]),
+             "No setup steps in the files checked.", ["No README was included"]),
             ("p2-frontend", "owner/project", false,
              [["A source description", "Description only · Code and behavior unverified"],
               ["README.md", "Transforms input in a browser.", "its described behavior was not verified"],
@@ -161,7 +165,11 @@ final class GitTokUITests: XCTestCase {
             } else { XCTAssertFalse(missing.exists) }
             for (index, texts) in row.pages.enumerated() {
                 for text in texts {
-                    let fact = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+                    // The overview can repeat the README excerpt. Verify the
+                    // cited facts on the current page even after it scrolls away.
+                    let fact = app.staticTexts.matching(NSPredicate(
+                        format: "label CONTAINS %@ AND identifier != %@ AND identifier != %@",
+                        text, "project.purpose", "setup.summary")).firstMatch
                     reveal(fact, in: app)
                     guard fact.isHittable else { XCTFail("Unreadable \(row.mode) page \(index): \(text)"); return }
                 }
@@ -194,7 +202,11 @@ final class GitTokUITests: XCTestCase {
             reveal(setup, in: app)
             XCTAssertTrue(setup.isHittable, "The declared setup summary must contain its own command, independent of duplicate reader text.")
             capture(app, row.mode + "-setup-summary")
-            for text in (row.missingDescription ? ["No setup file was cited."] : []) + row.coverage + ["Code inspection does not confirm that the project runs successfully."] {
+            if row.missingDescription {
+                XCTAssertFalse(app.staticTexts["No setup file was cited."].exists)
+                XCTAssertTrue(app.descendants(matching: .any)["setup.readme"].exists)
+            }
+            for text in row.coverage + (row.missingDescription ? [] : ["No commands were run."]) {
                 let fact = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
                 reveal(fact, in: app)
                 guard fact.isHittable else { XCTFail("Unreadable setup/limit \(row.mode): \(text)"); return }
@@ -209,6 +221,9 @@ final class GitTokUITests: XCTestCase {
         XCTAssertTrue(repo.waitForExistence(timeout: 15)); reveal(repo, in: app); repo.tap()
         XCTAssertTrue(app.staticTexts["preview.title"].waitForExistence(timeout: 10))
         let next = app.buttons["preview.next"]
+        reveal(next, in: app); next.tap()
+        XCTAssertEqual(app.staticTexts["preview.title"].label, "Inspected source constructs")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "gh at verify")).firstMatch.exists)
         reveal(next, in: app); next.tap()
         XCTAssertEqual(app.staticTexts["preview.title"].label, "Declared stack")
         let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More source facts")).firstMatch

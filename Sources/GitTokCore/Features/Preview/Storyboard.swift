@@ -86,6 +86,63 @@ extension RepoPreview {
         }
         return resolved.isEmpty ? nil : resolved
     }
+    /// Resolve beats from the additive NarratedWalkthrough (Tier-1 code-derived or Tier-2 AI-enhanced).
+    public var resolvedWalkthroughBeats: [ResolvedStoryBeat]? {
+        narratedWalkthrough?.resolvedBeats
+    }
+}
+
+extension NarratedWalkthrough {
+    /// Strict beat resolution for NarratedWalkthrough, matching StoryboardPlayer's contract
+    /// without altering legacy RepoPreview.storyboardBeats or RepoPreview.evidenceEntries.
+    public var resolvedBeats: [ResolvedStoryBeat]? {
+        guard evidenceMode == "not_executed", !sections.isEmpty else { return nil }
+        var beatIDs: Set<String> = []
+        var claimIDs: Set<String> = []
+        var resolved: [ResolvedStoryBeat] = []
+        for (sectionIndex, section) in sections.enumerated() {
+            let claims = section.claims ?? []
+            guard section.evidenceMode == "not_executed", section.media == nil,
+                  let storyboard = section.storyboard, storyboard.version == 1, !storyboard.beats.isEmpty,
+                  storyboard.beats.count == claims.count else { return nil }
+            let sceneID = section.id ?? "nw-sec-\(sectionIndex)"
+            for (index, beat) in storyboard.beats.enumerated() {
+                let claim = claims[index]
+                guard !beat.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      beatIDs.insert(beat.id).inserted,
+                      let claimID = claim.id, !claimID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      claimIDs.insert(claimID).inserted, beat.claimId == claimID,
+                      let narration = claim.supports, !narration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let visual = claim.visual, visual.isValid(for: claim, narration: narration) else { return nil }
+                resolved.append(ResolvedStoryBeat(
+                    id: beat.id,
+                    claim: claim,
+                    narration: narration,
+                    visual: visual,
+                    evidenceID: "nw|\(beat.id)",
+                    sceneID: sceneID,
+                    sceneTitle: section.title,
+                    sceneKind: section.kind
+                ))
+            }
+        }
+        return resolved.isEmpty ? nil : resolved
+    }
+
+    /// Evidence entries matching resolvedBeats' evidenceIDs ("nw|<beat.id>") for 1-tap source inspection.
+    public var evidenceEntries: [EvidenceEntry] {
+        guard let beats = resolvedBeats else { return [] }
+        return beats.map { beat in
+            EvidenceEntry(
+                id: beat.evidenceID,
+                claim: beat.claim,
+                sectionTitle: beat.sceneTitle,
+                sectionKind: beat.sceneKind,
+                sectionID: beat.sceneID,
+                evidenceMode: evidenceMode
+            )
+        }
+    }
 }
 
 private extension StoryVisual {
@@ -108,6 +165,8 @@ private extension StoryVisual {
         case "terminal": return (1...4).contains(lines.count)
         case "flow": return (2...4).contains(lines.count)
         case "comparison": return lines.count == 2
+        case "request": return (1...4).contains(lines.count)
+        case "browser": return (1...3).contains(lines.count)
         default: return false
         }
     }

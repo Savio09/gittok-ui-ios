@@ -11,16 +11,17 @@ struct FolioDiscoverView: View {
     let onProfile: () -> Void
     let onFilters: () -> Void
     let onSettings: () -> Void
-    let onGuides: () -> Void
     let onOpen: (RepoPreview, Bool) -> Void
+    let onSkip: (RepoPreview) -> Void
     @Environment(DiscoveryPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var chips: [String] { Array((["All", "Frontend", "Backend"] + languages.prefix(3) + (filter == "All" ? [] : [filter])).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }) }
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     if personalized { rankingDetails }
-                    Text("New in the last 30 days · 20+ stars")
+                    Text(store.subtitle ?? "Curated active open source · contributor-ready")
                         .font(.caption).foregroundStyle(Folio.secondary)
                         .padding(.vertical, 10).accessibilityIdentifier("feed.selection")
                     if store.isLoading && store.items.isEmpty {
@@ -35,8 +36,17 @@ struct FolioDiscoverView: View {
                     }
                     if !store.isLoading && store.error == nil && results.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
-                            StateMessage(title: store.items.isEmpty ? "No projects yet" : "No matching projects", message: store.items.isEmpty ? "Try again later or search GitHub." : "Try another filter or search for a repository.", symbol: "magnifyingglass")
-                            Button("Show all projects") { filter = "All" }.buttonStyle(FolioButtonStyle(secondary: true))
+                            let allSkipped = !store.items.isEmpty && !preferences.skippedSlugs.isEmpty && filter == "All"
+                            StateMessage(
+                                title: store.items.isEmpty ? "No projects yet" : allSkipped ? "All loaded projects skipped" : "No matching projects",
+                                message: store.items.isEmpty ? "Try again later or search GitHub." : allSkipped ? "Reset skipped projects or load more from the catalog." : "Try another filter or search for a repository.",
+                                symbol: allSkipped ? "eye.slash" : "magnifyingglass"
+                            )
+                            if allSkipped {
+                                Button("Reset skipped projects") { preferences.resetSkipped() }.buttonStyle(FolioButtonStyle(secondary: true))
+                            } else {
+                                Button("Show all projects") { filter = "All" }.buttonStyle(FolioButtonStyle(secondary: true))
+                            }
                             Button("Open a repository", action: onSearch).font(.footnote).frame(minHeight: 44).accessibilityIdentifier("lookup.open")
                         }.padding(.vertical, 30)
                     }
@@ -45,7 +55,8 @@ struct FolioDiscoverView: View {
                             FolioStoryCard(
                                 repo: result.repository, reasons: result.reasons,
                                 onOpen: { onOpen(result.repository, false) },
-                                onEvidence: { onOpen(result.repository, true) }
+                                onEvidence: { onOpen(result.repository, true) },
+                                onSkip: { onSkip(result.repository) }
                             )
                         }
                     }
@@ -54,12 +65,12 @@ struct FolioDiscoverView: View {
                             HStack { Text("Load more projects"); Spacer(); if store.isLoadingMore { ProgressView() } else { Image(systemName: "arrow.down") } }
                         }.buttonStyle(FolioButtonStyle(secondary: true)).disabled(store.isLoading || store.isLoadingMore).padding(.vertical, 18).accessibilityIdentifier("feed.more")
                     }
-                }.padding(.horizontal, 20)
+                }.padding(.horizontal, 20).padding(.bottom, 24)
             }.frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.background(Folio.paper).refreshable { await store.refresh() }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
-                FolioHeader(onSearch: onSearch, onProfile: onProfile, onGuides: onGuides)
+                FolioHeader(onSearch: onSearch)
                 feedTabs
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) { ForEach(chips, id: \.self) { value in chip(value) } }.padding(.horizontal, 22)
@@ -94,7 +105,7 @@ struct FolioDiscoverView: View {
         .tint(Folio.accentText)
     }
     private var feedTabs: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: dynamicTypeSize.isAccessibilitySize ? 14 : 22) {
             feedTab("Discover", selected: !personalized) { personalized = false }
             feedTab("For you", selected: personalized) { personalized = true }
             Spacer()
@@ -102,7 +113,7 @@ struct FolioDiscoverView: View {
         }.overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }.padding(.horizontal, 22)
     }
     private func feedTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { HStack(spacing: 5) { Text(title); if title == "For you" { Circle().fill(Folio.accentText).frame(width: 4, height: 4) } }.font(.subheadline.weight(.semibold)).frame(minHeight: 44) }
+        Button(action: action) { HStack(spacing: 5) { Text(title).lineLimit(1).fixedSize(horizontal: true, vertical: false); if title == "For you" { Circle().fill(Folio.accentText).frame(width: 4, height: 4) } }.font(.subheadline.weight(.semibold)).frame(minHeight: 44) }
             .foregroundStyle(selected ? Folio.ink : Folio.secondary).overlay(alignment: .bottom) { if selected { Capsule().fill(Folio.accent).frame(height: 3) } }
             .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier(title == "For you" ? "feed.for-you" : "feed.discover")
     }

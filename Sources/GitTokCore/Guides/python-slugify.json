@@ -1,4 +1,5 @@
 {
+  "purpose": "Slugify turns a title into a short, readable part of a web address. It handles punctuation, accents and length limits.",
   "trace": {
     "repo_id": 6220331,
     "slug": "un33k/python-slugify",

@@ -112,6 +112,24 @@ import Observation
               let address = try? RepoAddress(repo.slug) else { return nil }
         return SourceIndexSelection(address: address, id: id, commit: commit)
     }
+    /// The Azure bridge never blocks a preview request. Re-read the public
+    /// preview on a bounded schedule while this exact selection stays visible.
+    public var pendingReaderID: Int64? {
+        guard !sourceDenied, !walkthroughIdentityMismatch, sourceCheck == .succeeded || sourceCheck == .checking,
+              preview?.isWalkthrough == false, preview?.readerPending == true,
+              let id = preview?.githubId, id > 0 else { return nil }
+        return id
+    }
+    public func observeReader(_ id: Int64) async {
+        for delay in [20, 30, 45, 60, 75, 90] {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, pendingReaderID == id, sourceIsCurrent(),
+                  let loadedAddress, let context = sourceDemand.context, context.selected, context.foreground else { return }
+            guard !isRefreshing, !isLoading, !isCreatingNewWalkthrough, createConfirmation == nil else { continue }
+            requestSource(loadedAddress, automatic: true)
+        }
+    }
+
     private var requestedIndexRefresh: SourceIndexSelection?
     public private(set) var indexFeedback: SourceIndexState?
     public func observeIndex(_ selection: SourceIndexSelection) async {

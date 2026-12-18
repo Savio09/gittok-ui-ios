@@ -65,9 +65,10 @@ final class ProfileRankingTests: XCTestCase {
         for status: String? in [nil, "unknown", "unsupported"] {
             XCTAssertTrue(ProfileRanking.reasons(for: try repository("unknown", kind: "backend", status: status), profile: profile).isEmpty)
         }
-        for kind in ["library", "mobile", "future"] {
-            XCTAssertTrue(ProfileRanking.reasons(for: try repository("deferred", kind: kind, status: "supported"), profile: profile).isEmpty)
-        }
+        // Priority 3 promotes library and mobile to first-class project types; unknown future kinds still produce no weight.
+        XCTAssertEqual(ProfileRanking.reasons(for: try repository("supported-lib", kind: "library", status: "supported"), profile: profile), [.projectType("Library", status: .supported)])
+        XCTAssertEqual(ProfileRanking.reasons(for: try repository("supported-mob", kind: "mobile", status: "supported"), profile: profile), [.projectType("Mobile", status: .supported)])
+        XCTAssertTrue(ProfileRanking.reasons(for: try repository("deferred", kind: "future", status: "supported"), profile: profile).isEmpty)
         XCTAssertTrue(ProfileRanking.reasons(for: try repository("boundary", description: "developer toolsets and local firsts"), profile: profile).isEmpty)
     }
     func testNeutralFilterAppendAndUnchangedCandidateOrdinals() throws {

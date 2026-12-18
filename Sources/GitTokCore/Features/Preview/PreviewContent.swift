@@ -135,6 +135,7 @@ extension RepoPreview {
             ?? evidenceSections.first { $0.kind == "setup" && !($0.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
     public var starCount: String? { metrics?.first(where: { $0.key == "stars" })?.value }
+    public var openIssuesCount: String? { metrics?.first(where: { $0.key == "open_issues" })?.value }
     public var sourceCount: Int { Set(evidenceEntries.flatMap { $0.claim.allSources }.map { "\($0.ref)|\($0.lines ?? "")|\($0.url ?? "")" }).count }
 }
 
