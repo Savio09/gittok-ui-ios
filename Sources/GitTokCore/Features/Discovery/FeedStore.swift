@@ -5,6 +5,7 @@ import Observation
 // https://developer.apple.com/documentation/swiftui/managing-model-data-in-your-app
 @MainActor @Observable public final class FeedStore {
     public private(set) var subtitle: String?
+    public private(set) var mode: String?
     public private(set) var items: [RepoPreview] = []
     public private(set) var nextCursor: String?
     public private(set) var isLoading = false
@@ -14,12 +15,13 @@ import Observation
     private let api: any RepositoryAPI
     private var generation = UUID()
     public init(api: any RepositoryAPI) { self.api = api }
-    public func refresh() async {
+    public func refresh(mode: String? = nil) async {
         let token = UUID(); generation = token
+        self.mode = mode
         isLoading = true; isLoadingMore = false; error = nil; paginationFailed = false
         defer { if generation == token { isLoading = false } }
         do {
-            let page = try await api.feed(cursor: nil)
+            let page = try await api.feed(cursor: nil, mode: mode)
             try Task.checkCancellation()
             guard generation == token else { return }
             subtitle = page.subtitle.flatMap { $0.isEmpty ? nil : $0 }
@@ -33,10 +35,11 @@ import Observation
     public func loadMore() async {
         guard !isLoading, !isLoadingMore, let cursor = nextCursor else { return }
         let token = generation
+        let activeMode = mode
         isLoadingMore = true; error = nil; paginationFailed = false
         defer { if generation == token { isLoadingMore = false } }
         do {
-            let page = try await api.feed(cursor: cursor)
+            let page = try await api.feed(cursor: cursor, mode: activeMode)
             try Task.checkCancellation()
             guard generation == token else { return }
             items = unique(items + page.items)
@@ -50,7 +53,7 @@ import Observation
     }
     public func retry() async {
         if paginationFailed, nextCursor != nil { await loadMore() }
-        else { await refresh() }
+        else { await refresh(mode: mode) }
     }
     private func unique(_ repos: [RepoPreview]) -> [RepoPreview] {
         var slugs: Set<String> = []

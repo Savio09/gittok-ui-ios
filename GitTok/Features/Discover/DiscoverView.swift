@@ -12,6 +12,7 @@ struct FolioDiscoverView: View {
     let onFilters: () -> Void
     let onSettings: () -> Void
     let onOpen: (RepoPreview, Bool) -> Void
+    let onSkip: (RepoPreview) -> Void
     @Environment(DiscoveryPreferences.self) private var preferences
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var chips: [String] { Array((["All", "Frontend", "Backend"] + languages.prefix(3) + (filter == "All" ? [] : [filter])).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }) }
@@ -35,8 +36,17 @@ struct FolioDiscoverView: View {
                     }
                     if !store.isLoading && store.error == nil && results.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
-                            StateMessage(title: store.items.isEmpty ? "No projects yet" : "No matching projects", message: store.items.isEmpty ? "Try again later or search GitHub." : "Try another filter or search for a repository.", symbol: "magnifyingglass")
-                            Button("Show all projects") { filter = "All" }.buttonStyle(FolioButtonStyle(secondary: true))
+                            let allSkipped = !store.items.isEmpty && !preferences.skippedSlugs.isEmpty && filter == "All"
+                            StateMessage(
+                                title: store.items.isEmpty ? "No projects yet" : allSkipped ? "All loaded projects skipped" : "No matching projects",
+                                message: store.items.isEmpty ? "Try again later or search GitHub." : allSkipped ? "Reset skipped projects or load more from the catalog." : "Try another filter or search for a repository.",
+                                symbol: allSkipped ? "eye.slash" : "magnifyingglass"
+                            )
+                            if allSkipped {
+                                Button("Reset skipped projects") { preferences.resetSkipped() }.buttonStyle(FolioButtonStyle(secondary: true))
+                            } else {
+                                Button("Show all projects") { filter = "All" }.buttonStyle(FolioButtonStyle(secondary: true))
+                            }
                             Button("Open a repository", action: onSearch).font(.footnote).frame(minHeight: 44).accessibilityIdentifier("lookup.open")
                         }.padding(.vertical, 30)
                     }
@@ -45,7 +55,8 @@ struct FolioDiscoverView: View {
                             FolioStoryCard(
                                 repo: result.repository, reasons: result.reasons,
                                 onOpen: { onOpen(result.repository, false) },
-                                onEvidence: { onOpen(result.repository, true) }
+                                onEvidence: { onOpen(result.repository, true) },
+                                onSkip: { onSkip(result.repository) }
                             )
                         }
                     }

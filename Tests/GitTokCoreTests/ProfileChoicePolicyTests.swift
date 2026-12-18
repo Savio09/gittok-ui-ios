@@ -26,8 +26,9 @@ final class ProfileChoicePolicyTests: XCTestCase {
         XCTAssertEqual(unmatched.last?.support, .noMatchingReportedLanguage)
         XCTAssertEqual(unmatched.last?.support.explanation, "No matching reported language in the loaded projects.")
         let domains = ProfileChoicePolicy.domainChoices(reportedLanguages: ["Zig"], selected: ["Mobile", "Library", "Zig", "Go", "Custom"])
-        XCTAssertEqual(domains.first { $0.value == "Mobile" }?.support, .deferredDomain)
-        XCTAssertEqual(domains.first { $0.value == "Library" }?.support, .deferredDomain)
+        // Priority 3 promotes Library and Mobile to first-class selectable project types.
+        XCTAssertEqual(domains.first { $0.value == "Mobile" }?.support, .projectType)
+        XCTAssertEqual(domains.first { $0.value == "Library" }?.support, .projectType)
         XCTAssertEqual(domains.first { $0.value == "Zig" }?.support, .reportedLanguage)
         XCTAssertEqual(domains.first { $0.value == "Go" }?.support, .reportedLanguage)
         XCTAssertEqual(domains.first { $0.value == "Custom" }?.support, .noMatchingReportedLanguage)

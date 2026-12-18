@@ -8,6 +8,7 @@ struct FolioStoryCard: View {
     let reasons: [ProfileRanking.Reason]
     let onOpen: () -> Void
     let onEvidence: () -> Void
+    var onSkip: (() -> Void)? = nil
 
     private var hasArtwork: Bool {
         (repo.media?.renderingKind == .image && repo.media?.safeURL != nil)
@@ -73,7 +74,16 @@ struct FolioStoryCard: View {
                 .padding(.bottom, 12)
                 .accessibilityIdentifier("feed.setup.\(repo.slug)")
 
-            if !reasons.isEmpty {
+            if let fitSummary = repo.fit?.summary, !fitSummary.isEmpty {
+                Label(fitSummary, systemImage: "sparkles")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Folio.accentText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Folio.accentLight, in: Capsule())
+                    .padding(.bottom, 12)
+                    .accessibilityIdentifier("feed.reasons.\(repo.slug)")
+            } else if !reasons.isEmpty {
                 FolioFlowLayout(spacing: 6, lineSpacing: 6) {
                     ForEach(Array(reasons.prefix(3).enumerated()), id: \.offset) { _, reason in
                         Label(reason.shortLabel, systemImage: "sparkles")
@@ -121,5 +131,16 @@ struct FolioStoryCard: View {
         }
         .foregroundStyle(Folio.secondary)
         .accessibilityIdentifier("sources.\(repo.slug)")
+
+        if let onSkip {
+            Button(action: onSkip) {
+                Label("Skip", systemImage: "xmark")
+                    .font(.footnote.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .foregroundStyle(Folio.secondary)
+            .accessibilityLabel("Skip \(repo.name)")
+            .accessibilityIdentifier("preview.skip.\(repo.slug)")
+        }
     }
 }

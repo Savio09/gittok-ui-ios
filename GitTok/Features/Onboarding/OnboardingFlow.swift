@@ -63,45 +63,21 @@ struct OnboardingFlow: View {
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("onboarding.welcome")
             if editing {
-                Text("Choose the languages and projects you want to see first.")
+                Text("Choose your stack, project types, and contribution cadence.")
                     .font(.body).foregroundStyle(Folio.secondary)
-            } else if let onOpenExample {
-                Text("Start with a project or choose your interests.")
+            } else {
+                Text("Triage active open-source codebases in seconds with honest readiness signals and code-derived walkthroughs.")
                     .font(.body).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
-                VStack(spacing: 0) {
-                    ForEach(WelcomeProject.examples) { project in
-                        if project.id != WelcomeProject.examples.first?.id {
-                            Divider().overlay(Folio.paper.opacity(0.18))
-                        }
-                        if let address = try? RepoAddress(project.slug) {
-                            Button {
-                                finish(skipped: true)
-                                onOpenExample(address)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        if dynamicTypeSize.isAccessibilitySize {
-                                            Text(project.name).font(.headline)
-                                            Text(project.language).font(.caption)
-                                                .foregroundStyle(Folio.tint(for: "backend"))
-                                        } else {
-                                            Label("\(project.name)  ·  \(project.language)", systemImage: project.icon)
-                                                .font(.subheadline.weight(.medium))
-                                                .foregroundStyle(Folio.tint(for: "backend"))
-                                        }
-                                        Text(project.question)
-                                            .font(dynamicTypeSize.isAccessibilitySize ? .body : Folio.serif(22, relativeTo: .title3))
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }.frame(maxWidth: .infinity, alignment: .leading)
-                                    if !dynamicTypeSize.isAccessibilitySize {
-                                        Image(systemName: "arrow.up.right").font(.subheadline.weight(.medium))
-                                    }
-                                }.multilineTextAlignment(.leading).padding(.vertical, 16)
-                                    .foregroundStyle(Folio.paper).contentShape(Rectangle())
-                            }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("onboarding.\(project.id)")
-                        }
-                    }
-                }.padding(.horizontal, 20).background(Folio.olive, in: RoundedRectangle(cornerRadius: 20))
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Curated active OSS — no viral hype dumps", systemImage: "checkmark.seal")
+                    Label("Ready-to-contribute signals & quick setup", systemImage: "terminal")
+                    Label("Ranked to your stack, goals, and weekly time", systemImage: "slider.horizontal.3")
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Folio.paper)
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Folio.olive, in: RoundedRectangle(cornerRadius: 20))
             }
             if !account.signedIn && account.clerk != nil {
                 Button("Sign in", action: onSignIn).font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("onboarding.sign-in")
@@ -156,6 +132,31 @@ struct OnboardingFlow: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
                 }
                 Divider()
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Familiar vs. new tech mix")
+                    .font(.headline)
+                    .padding(.top, 18)
+                ForEach(LearnMix.allCases, id: \.self) { mix in
+                    let selected = draft.profile.learnMix == mix
+                    Button { draft.profile.learnMix = mix } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(mix.title).font(.subheadline.weight(.semibold))
+                                Text(mix.subtitle).font(.caption).foregroundStyle(selected ? Folio.accentText : Folio.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        }
+                        .multilineTextAlignment(.leading)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .foregroundStyle(selected ? Folio.accentText : Folio.ink)
+                        .background(selected ? Folio.accentLight : Folio.surface, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Folio.accent : Folio.rule))
+                    }
+                    .accessibilityIdentifier("onboarding.mix.\(mix.rawValue)")
+                }
             }
         }
     }
@@ -218,26 +219,67 @@ struct OnboardingFlow: View {
         draft.profile.domains = values
     }
     private var goals: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(ProfileChoicePolicy.supportedGoals, id: \.self) { value in
-                Button { draft.profile.goal = value } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 6) { Text(value.title); Text(ProfileChoicePolicy.goalExplanation(value)).font(.footnote) }
-                        Spacer(minLength: 8); Image(systemName: draft.profile.goal == value ? "checkmark.circle.fill" : "circle")
-                    }.multilineTextAlignment(.leading).font(.body).padding(18).frame(maxWidth: .infinity, minHeight: 64).foregroundStyle(draft.profile.goal == value ? Folio.accentText : Folio.ink)
-                        .background(draft.profile.goal == value ? Folio.accentLight : Folio.surface, in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Folio.rule))
-                }.accessibilityIdentifier("onboarding.goal.\(value.rawValue)").accessibilityValue(draft.profile.goal == value ? "Selected" : "Not selected")
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Open-source experience").font(.headline)
+                FolioFlowLayout(spacing: 8, lineSpacing: 8) {
+                    ForEach(ContributionExperience.allCases, id: \.self) { exp in
+                        let selected = draft.profile.experience == exp
+                        Button { draft.profile.experience = exp } label: {
+                            Text(exp.title)
+                                .font(.footnote.weight(.medium))
+                                .padding(.horizontal, 12).padding(.vertical, 10)
+                                .frame(minHeight: 44)
+                                .foregroundStyle(selected ? Folio.paper : Folio.ink)
+                                .background(selected ? Folio.olive : Folio.surface, in: Capsule())
+                                .overlay(Capsule().stroke(selected ? Folio.olive : Folio.rule))
+                        }
+                        .accessibilityIdentifier("onboarding.exp.\(exp.rawValue)")
+                    }
+                }
             }
-            if let saved = draft.profile.goal, !ProfileChoicePolicy.supportedGoals.contains(saved) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(saved.title).font(.subheadline)
-                    Text(ProfileChoicePolicy.goalExplanation(saved)).font(.footnote).foregroundStyle(Folio.secondary)
-                    Button("Remove saved goal") { draft.profile.goal = nil }.frame(minHeight: 44).accessibilityIdentifier("onboarding.goal.remove")
-                }.padding(14).background(Folio.surface, in: RoundedRectangle(cornerRadius: 12))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Time you can give per week").font(.headline)
+                FolioFlowLayout(spacing: 8, lineSpacing: 8) {
+                    ForEach(WeeklyTimeBudget.allCases, id: \.self) { budget in
+                        let selected = draft.profile.timePerWeek == budget
+                        Button { draft.profile.timePerWeek = budget } label: {
+                            Text(budget.title)
+                                .font(.footnote.weight(.medium))
+                                .padding(.horizontal, 12).padding(.vertical, 10)
+                                .frame(minHeight: 44)
+                                .foregroundStyle(selected ? Folio.paper : Folio.ink)
+                                .background(selected ? Folio.olive : Folio.surface, in: Capsule())
+                                .overlay(Capsule().stroke(selected ? Folio.olive : Folio.rule))
+                        }
+                        .accessibilityIdentifier("onboarding.time.\(budget.rawValue)")
+                    }
+                }
             }
-            Button("No language priority") { draft.profile.goal = nil }.frame(minHeight: 44)
-                .accessibilityValue(draft.profile.goal == nil ? "Selected" : "Not selected").accessibilityIdentifier("onboarding.goal.none")
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Primary focus").font(.headline)
+                ForEach(ProfileChoicePolicy.supportedGoals, id: \.self) { value in
+                    Button { draft.profile.goal = value } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) { Text(value.title); Text(ProfileChoicePolicy.goalExplanation(value)).font(.footnote) }
+                            Spacer(minLength: 8); Image(systemName: draft.profile.goal == value ? "checkmark.circle.fill" : "circle")
+                        }.multilineTextAlignment(.leading).font(.body).padding(16).frame(maxWidth: .infinity, minHeight: 60).foregroundStyle(draft.profile.goal == value ? Folio.accentText : Folio.ink)
+                            .background(draft.profile.goal == value ? Folio.accentLight : Folio.surface, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Folio.rule))
+                    }.accessibilityIdentifier("onboarding.goal.\(value.rawValue)").accessibilityValue(draft.profile.goal == value ? "Selected" : "Not selected")
+                }
+                if let saved = draft.profile.goal, !ProfileChoicePolicy.supportedGoals.contains(saved) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(saved.title).font(.subheadline)
+                        Text(ProfileChoicePolicy.goalExplanation(saved)).font(.footnote).foregroundStyle(Folio.secondary)
+                        Button("Remove saved goal") { draft.profile.goal = nil }.frame(minHeight: 44).accessibilityIdentifier("onboarding.goal.remove")
+                    }.padding(14).background(Folio.surface, in: RoundedRectangle(cornerRadius: 12))
+                }
+                Button("No language priority") { draft.profile.goal = nil }.frame(minHeight: 44)
+                    .accessibilityValue(draft.profile.goal == nil ? "Selected" : "Not selected").accessibilityIdentifier("onboarding.goal.none")
+            }
         }
     }
     private var actions: some View {
@@ -245,8 +287,15 @@ struct OnboardingFlow: View {
             Button {
                 if draft.step == .goals { finish() }
                 else { draft.step = draft.step.next }
-            } label: { HStack { Text(draft.step == .welcome ? "Choose interests" : draft.step == .goals ? editing ? "Save profile" : "Explore projects" : "Continue"); Spacer(); Image(systemName: "arrow.right") } }
+            } label: { HStack { Text(draft.step == .welcome ? "Set up my developer profile" : draft.step == .goals ? editing ? "Save profile" : "Explore projects" : "Continue"); Spacer(); Image(systemName: "arrow.right") } }
                 .buttonStyle(FolioButtonStyle()).clipShape(RoundedRectangle(cornerRadius: 14)).accessibilityIdentifier("onboarding.continue")
+            if draft.step == .welcome && !editing {
+                Button("Browse curated active OSS") { finish(skipped: true) }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Folio.secondary)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("onboarding.browse")
+            }
             if !dynamicTypeSize.isAccessibilitySize && draft.step != .welcome { editabilityNote }
         }.padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12).background(Folio.paper)
     }

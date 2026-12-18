@@ -10,6 +10,7 @@ struct FolioProfileView: View {
     let onEdit: () -> Void
     @State private var confirmReset = false
     @Environment(DiscoveryPreferences.self) private var preferences
+    @Environment(AccountSession.self) private var account
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -23,11 +24,22 @@ struct FolioProfileView: View {
                     profileGroup("Languages I want to explore", values: preferences.profile.learningTechnologies, domains: false, identifier: "learning")
                     profileGroup("Other saved interests", values: preferences.profile.domains, domains: true, identifier: "domains")
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Language priority").font(.subheadline.weight(.semibold))
+                        Text("Contribution preferences").font(.subheadline.weight(.semibold))
+                        if let mix = preferences.profile.learnMix {
+                            Text("Tech mix: \(mix.title)").font(.footnote)
+                        }
+                        if let exp = preferences.profile.experience {
+                            Text("Experience: \(exp.title)").font(.footnote)
+                        }
+                        if let time = preferences.profile.timePerWeek {
+                            Text("Weekly time: \(time.title)").font(.footnote)
+                        }
                         if let goal = preferences.profile.goal {
                             Text(goal.title).font(.footnote)
                             Text(ProfileChoicePolicy.goalExplanation(goal)).font(.caption).foregroundStyle(Folio.secondary)
-                        } else { Text("All your languages have equal priority.").font(.caption).foregroundStyle(Folio.secondary) }
+                        } else if preferences.profile.learnMix == nil && preferences.profile.experience == nil && preferences.profile.timePerWeek == nil {
+                            Text("All your languages have equal priority.").font(.caption).foregroundStyle(Folio.secondary)
+                        }
                     }.accessibilityIdentifier("profile.goal")
                     Button(action: onForYou) { HStack { Text("See my For you feed"); Spacer(); Image(systemName: "arrow.right") } }.buttonStyle(FolioButtonStyle()).padding(.top, 10).accessibilityIdentifier("profile.for-you")
                     HStack {
@@ -35,7 +47,18 @@ struct FolioProfileView: View {
                         Rectangle().fill(Folio.rule).frame(width: 0.5, height: 44)
                         profileCount(preferences.interests.count, "Interests")
                     }.padding(.vertical, 18).background(Folio.surface, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Folio.rule)).padding(.vertical, 8)
-                    Label("Your saved projects and interests stay on this device.", systemImage: "info.circle").font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
+                    Label(
+                        account.signedIn ? "Synced with your account across devices." : "Stored on this device — sign in to sync across devices.",
+                        systemImage: account.signedIn ? "checkmark.icloud" : "info.circle"
+                    ).font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
+                    if !preferences.skippedSlugs.isEmpty {
+                        Button("Reset skipped projects (\(preferences.skippedSlugs.count))") {
+                            preferences.resetSkipped()
+                        }
+                        .font(.footnote.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .accessibilityIdentifier("profile.reset-skipped")
+                    }
                     Button(action: onLookup) { Label("Open a repository by name", systemImage: "arrow.up.right").frame(maxWidth: .infinity, alignment: .leading) }.font(.footnote).frame(minHeight: 44).accessibilityIdentifier("profile.lookup")
                     Button(action: onSettings) { Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }.font(.footnote).frame(minHeight: 44).accessibilityIdentifier("settings.open")
                     Button("Reset discovery profile") { confirmReset = true }.frame(maxWidth: .infinity).buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("profile.reset")
