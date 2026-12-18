@@ -23,6 +23,19 @@ public enum ProfileRanking {
                 return "The description mentions “\(phrase)”."
             }
         }
+        public var shortLabel: String {
+            switch self {
+            case let .language(language, known, learning, _, _):
+                if known && learning { return "\(language) · familiar & learning" }
+                if known { return "\(language) · familiar" }
+                if learning { return "\(language) · learning" }
+                return language
+            case let .projectType(type, _):
+                return type
+            case let .descriptionPhrase(phrase):
+                return "Mentions \(phrase)"
+            }
+        }
     }
     public struct RankedCandidate: Sendable {
         public let repository: RepoPreview

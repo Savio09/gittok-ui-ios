@@ -22,7 +22,7 @@ struct FolioStoryCard: View {
                     Text(repo.owner)
                         .font(.subheadline.weight(.medium))
                         .accessibilityIdentifier("repo.owner.\(repo.slug)")
-                    Text(repo.kindTitle.uppercased())
+                    Text(repo.displayCategory.uppercased())
                         .font(.system(size: metadataFontSize, weight: .medium))
                         .tracking(0.6)
                         .foregroundStyle(Folio.secondary)
@@ -61,18 +61,32 @@ struct FolioStoryCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
             }
-            RepositoryStats(repo: repo).padding(.vertical, 12)
+            RepositoryStats(repo: repo).padding(.vertical, 10)
+
+            if let readiness = repo.readiness {
+                ReadinessStrip(readiness: readiness)
+                    .padding(.bottom, 10)
+                    .accessibilityIdentifier("feed.readiness.\(repo.slug)")
+            }
+
+            SetupSummaryRow(summary: repo.cardSetupSummary)
+                .padding(.bottom, 12)
+                .accessibilityIdentifier("feed.setup.\(repo.slug)")
 
             if !reasons.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Why it fits").font(.subheadline.weight(.semibold))
-                    Text(reasons.map(\.explanation).joined(separator: "\n"))
-                        .font(.subheadline)
-                        .foregroundStyle(Folio.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("feed.reasons.\(repo.slug)")
+                FolioFlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(Array(reasons.prefix(3).enumerated()), id: \.offset) { _, reason in
+                        Label(reason.shortLabel, systemImage: "sparkles")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Folio.accentText)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Folio.accentLight, in: Capsule())
+                    }
                 }
                 .padding(.bottom, 12)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("feed.reasons.\(repo.slug)")
             }
 
             if dynamicTypeSize.isAccessibilitySize {

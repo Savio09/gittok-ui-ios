@@ -4,6 +4,7 @@ import Observation
 // Observation keeps request state separate from presentation.
 // https://developer.apple.com/documentation/swiftui/managing-model-data-in-your-app
 @MainActor @Observable public final class FeedStore {
+    public private(set) var subtitle: String?
     public private(set) var items: [RepoPreview] = []
     public private(set) var nextCursor: String?
     public private(set) var isLoading = false
@@ -21,6 +22,7 @@ import Observation
             let page = try await api.feed(cursor: nil)
             try Task.checkCancellation()
             guard generation == token else { return }
+            subtitle = page.subtitle.flatMap { $0.isEmpty ? nil : $0 }
             items = unique(page.items)
             nextCursor = page.nextCursor.flatMap { $0.isEmpty ? nil : $0 }
         } catch {

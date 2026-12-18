@@ -13,13 +13,14 @@ struct FolioDiscoverView: View {
     let onSettings: () -> Void
     let onOpen: (RepoPreview, Bool) -> Void
     @Environment(DiscoveryPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var chips: [String] { Array((["All", "Frontend", "Backend"] + languages.prefix(3) + (filter == "All" ? [] : [filter])).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }) }
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     if personalized { rankingDetails }
-                    Text("New in the last 30 days · 20+ stars")
+                    Text(store.subtitle ?? "Curated active open source · contributor-ready")
                         .font(.caption).foregroundStyle(Folio.secondary)
                         .padding(.vertical, 10).accessibilityIdentifier("feed.selection")
                     if store.isLoading && store.items.isEmpty {
@@ -53,7 +54,7 @@ struct FolioDiscoverView: View {
                             HStack { Text("Load more projects"); Spacer(); if store.isLoadingMore { ProgressView() } else { Image(systemName: "arrow.down") } }
                         }.buttonStyle(FolioButtonStyle(secondary: true)).disabled(store.isLoading || store.isLoadingMore).padding(.vertical, 18).accessibilityIdentifier("feed.more")
                     }
-                }.padding(.horizontal, 20)
+                }.padding(.horizontal, 20).padding(.bottom, 24)
             }.frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.background(Folio.paper).refreshable { await store.refresh() }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -93,7 +94,7 @@ struct FolioDiscoverView: View {
         .tint(Folio.accentText)
     }
     private var feedTabs: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: dynamicTypeSize.isAccessibilitySize ? 14 : 22) {
             feedTab("Discover", selected: !personalized) { personalized = false }
             feedTab("For you", selected: personalized) { personalized = true }
             Spacer()
@@ -101,7 +102,7 @@ struct FolioDiscoverView: View {
         }.overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }.padding(.horizontal, 22)
     }
     private func feedTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { HStack(spacing: 5) { Text(title); if title == "For you" { Circle().fill(Folio.accentText).frame(width: 4, height: 4) } }.font(.subheadline.weight(.semibold)).frame(minHeight: 44) }
+        Button(action: action) { HStack(spacing: 5) { Text(title).lineLimit(1).fixedSize(horizontal: true, vertical: false); if title == "For you" { Circle().fill(Folio.accentText).frame(width: 4, height: 4) } }.font(.subheadline.weight(.semibold)).frame(minHeight: 44) }
             .foregroundStyle(selected ? Folio.ink : Folio.secondary).overlay(alignment: .bottom) { if selected { Capsule().fill(Folio.accent).frame(height: 3) } }
             .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier(title == "For you" ? "feed.for-you" : "feed.discover")
     }
