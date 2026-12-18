@@ -6,6 +6,36 @@ final class PreviewContentTests: XCTestCase {
         let base: [String: Any] = ["id":"o/r", "owner":"o", "name":"r", "slug":"o/r", "kind":"other", "description":"", "github_url":"https://github.com/o/r"]
         return try Wire.decoder().decode(RepoPreview.self, from: JSONSerialization.data(withJSONObject: base.merging(fields) { _, new in new }))
     }
+    func testRepositoryNotesAreCitedInterpretationsFromOneCheckout() throws {
+        let commit = String(repeating: "a", count: 40)
+        func note(_ revision: String, kind: String = "behavior", path: String = "src/main.py",
+                  host: String = "github.com", summary: String = "The handler removes whitespace.") -> [String: Any] {
+            ["kind": kind, "summary": summary, "model": "Qwen3-4B-Instruct-2507-Q4_K_M",
+             "source": ["kind":"file", "ref":path, "lines":"5-6",
+                        "url":"https://\(host)/o/r/blob/\(revision)/\(path)#L5-L6"]]
+        }
+        let valid = note(commit)
+        let result = try preview(["github_id": 12, "repository_notes":[valid], "index_revision":commit])
+        let row = try XCTUnwrap(result.readerNotes.first)
+        XCTAssertEqual(row.kind, .behavior)
+        XCTAssertEqual(row.citationLabel, "src/main.py:5–6")
+        XCTAssertEqual(row.summary, "The handler removes whitespace.")
+        XCTAssertTrue(result.setupSteps.isEmpty)
+        XCTAssertTrue(try preview(["reader_pending": true]).readerPending == true)
+        XCTAssertTrue(try preview([:]).readerNotes.isEmpty)
+        for values in [[valid, valid], [note("main")], [note(commit, kind: "shell")],
+                       [note(commit, path: "../evil.py")], [note(commit, host: "github.com.example.org")],
+                       [note(commit, summary: "Run this: https://example.org")],
+                       [note(String(repeating: "b", count: 40))]] {
+            let project = try preview(["github_id":12, "repository_notes": values, "index_revision":commit])
+            XCTAssertTrue(project.readerNotes.isEmpty)
+        }
+        let mismatched: [String: Any] = ["kind":"install","text":"npm install demo",
+              "source":["kind":"file","ref":"README.md","lines":"1-1",
+                        "url":"https://github.com/o/r/blob/\(String(repeating: "b", count: 40))/README.md#L1-L1"]]
+        XCTAssertTrue(try preview(["github_id":12, "repository_notes":[valid],"setup_guide":[mismatched]]).readerNotes.isEmpty)
+    }
+
     func testSetupSeparatesLinuxAndWindowsAndRejectsMismatchedCitations() throws {
         let revision = String(repeating: "a", count: 40)
         func step(_ revision: String, kind: String = "prepare", path: String = "README-hacking.md",
