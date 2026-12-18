@@ -55,6 +55,18 @@ import Observation
         if paginationFailed, nextCursor != nil { await loadMore() }
         else { await refresh(mode: mode) }
     }
+    /// Clears in-memory feed items and cancels any in-flight refresh (used on sign-out).
+    public func reset() {
+        generation = UUID()
+        subtitle = nil
+        mode = nil
+        items = []
+        nextCursor = nil
+        isLoading = false
+        isLoadingMore = false
+        error = nil
+        paginationFailed = false
+    }
     private func unique(_ repos: [RepoPreview]) -> [RepoPreview] {
         var slugs: Set<String> = []
         var identities: Set<Int64> = []

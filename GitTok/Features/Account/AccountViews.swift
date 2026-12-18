@@ -74,6 +74,7 @@ struct SignInGateSheet: View {
 
 struct AccountSummary: View {
     @Environment(AccountSession.self) private var account
+    @State private var confirmingSignOut = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -104,11 +105,17 @@ struct AccountSummary: View {
                     .frame(minHeight: 44).accessibilityIdentifier("account.retry-verification")
             }
             if account.signedIn {
-                Button(account.signingOut ? "Signing out…" : "Sign out") { Task { await account.signOut() } }
+                Button(account.signingOut ? "Signing out…" : "Sign out") { confirmingSignOut = true }
                     .disabled(account.signingOut).font(.footnote).frame(minHeight: 44).accessibilityIdentifier("account.sign-out")
             }
             if let error = account.error { Text(error).font(.caption).foregroundStyle(Folio.accentText).accessibilityIdentifier("account.error") }
         }.padding(18).background(Folio.surface, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Folio.rule))
+        .confirmationDialog("Sign out of GitTok?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) { Task { await account.signOut() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your cloud profile and shortlist remain safely stored on your account. This device will return to guest browsing.")
+        }
     }
 
     @ViewBuilder private var verificationBadge: some View {
