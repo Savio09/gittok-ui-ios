@@ -194,7 +194,7 @@ struct DetailView: View {
                             .disabled(store.isRefreshing).accessibilityIdentifier("detail.refresh")
                         decisionActions(repo)
                     }
-                }.padding(.horizontal, 20).padding(.bottom, 28).frame(maxWidth: 600).frame(maxWidth: .infinity)
+                }.padding(.horizontal, 20).padding(.bottom, 100).frame(maxWidth: 600).frame(maxWidth: .infinity)
             }
         }.background(Folio.paper).foregroundStyle(Folio.ink).navigationTitle("Project preview")
             .navigationBarTitleDisplayMode(.inline)

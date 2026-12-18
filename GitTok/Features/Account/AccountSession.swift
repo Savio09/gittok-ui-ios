@@ -5,6 +5,13 @@ import GitTokCore
 
 /// Clerk credentials stay separate from public browsing. The app owner outlives view identities.
 @MainActor @Observable final class AccountSession {
+    enum SessionVerificationState: Equatable {
+        case guest
+        case verifying
+        case verified(AccountIdentity)
+        case failed(String)
+    }
+
     let clerk: Clerk?
     let instance: String
     var isPresented = false
@@ -12,6 +19,9 @@ import GitTokCore
     private(set) var signingOut = false
     private(set) var foreground = false
     private(set) var walkthroughDisarmed = false
+    private(set) var capabilities: ServerCapabilities?
+    private(set) var verificationState: SessionVerificationState = .guest
+    private var verificationTask: Task<Void, Never>?
     private weak var walkthrough: WalkthroughOwner?
     private var browsingURL: URL?
     private(set) var sourceReadingIdentity = UUID()
@@ -146,6 +156,46 @@ import GitTokCore
         walkthrough?.updateBrowsingEndpoint(nextURL)
         self.foreground = foreground; browsingURL = nextURL
         reconcile()
+        if foreground, let nextURL {
+            scheduleSessionRefresh(at: nextURL)
+        }
+    }
+    func retryBackendVerification() {
+        guard let browsingURL else { return }
+        scheduleSessionRefresh(at: browsingURL)
+    }
+    private func scheduleSessionRefresh(at url: URL) {
+        verificationTask?.cancel()
+        let expectedOwner = owner
+        let expectedSession = sessionID
+        let api = browsingAPI(at: url)
+        if expectedOwner == .guest {
+            verificationState = .guest
+        } else {
+            verificationState = .verifying
+        }
+        verificationTask = Task { [weak self] in
+            let caps = try? await api.capabilities()
+            guard !Task.isCancelled, let self, self.owner == expectedOwner, self.sessionID == expectedSession else { return }
+            if let caps { self.capabilities = caps }
+            guard expectedOwner != .guest else {
+                self.verificationState = .guest
+                return
+            }
+            do {
+                let identity = try await api.me()
+                guard !Task.isCancelled, self.owner == expectedOwner, self.sessionID == expectedSession else { return }
+                self.verificationState = .verified(identity)
+            } catch is CancellationError {
+                return
+            } catch APIError.authenticationRequired {
+                guard !Task.isCancelled, self.owner == expectedOwner else { return }
+                self.verificationState = .failed("Session needs sign-in.")
+            } catch {
+                guard !Task.isCancelled, self.owner == expectedOwner else { return }
+                self.verificationState = .failed("Couldn’t verify your session right now.")
+            }
+        }
     }
     func startWalkthroughOwner() async {
         guard let walkthrough else { return }
@@ -185,12 +235,30 @@ import GitTokCore
                 isCurrent: { [weak self] in self?.current(currentOwner, sessionID) == true }))
         } catch { walkthrough.invalidateEligibility() }
     }
+    private var trustedAccountBaseURL: URL? {
+        for key in ["GITTOK_AUTH_ORIGIN", "GITTOK_WALKTHROUGH_BASE_URL", "GITTOK_PUBLIC_BASE_URL"] {
+            if let raw = Bundle.main.object(forInfoDictionaryKey: key) as? String {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, !trimmed.contains("$("), let url = URL(string: trimmed) {
+                    return url
+                }
+            }
+        }
+        return nil
+    }
     func browsingAPI(at url: URL) -> APIClient {
         let client = APIClient(baseURL: url)
-        guard let setting = Bundle.main.object(forInfoDictionaryKey: "GITTOK_WALKTHROUGH_BASE_URL") as? String,
-              let trusted = URL(string: setting) else { return client }
-        let expectedOwner = owner, expectedSession = sessionID
-        return client.withRecordingAccount(configuredBaseURL: trusted) { [weak self] in
+        guard signedIn, let expectedSession = sessionID else { return client }
+        let expectedOwner = owner
+        #if DEBUG
+        let allowLoopback = true
+        let trusted = (["localhost", "127.0.0.1", "[::1]", "::1"].contains(url.host?.lowercased() ?? "")) ? url : trustedAccountBaseURL
+        #else
+        let allowLoopback = false
+        let trusted = trustedAccountBaseURL
+        #endif
+        guard let trusted else { return client }
+        return client.withAccount(configuredBaseURL: trusted, allowHTTPForLoopback: allowLoopback) { [weak self] in
             try await self?.token(for: expectedOwner, sessionID: expectedSession)
         }
     }
@@ -286,6 +354,8 @@ import GitTokCore
         revokeRetainedBinding()
     }
     private func revokeRetainedBinding() {
+        verificationTask?.cancel(); verificationTask = nil
+        verificationState = .guest; capabilities = nil
         walkthrough?.revokeBinding(); retainedOwner = nil; retainedSession = nil
         signOutOperation = nil; signingOut = false; walkthroughDisarmed = false
     }

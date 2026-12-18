@@ -7,6 +7,7 @@ struct FolioSavedView: View {
     let onExplore: () -> Void
     let onOpen: (SavedSourceOrigin) -> Void
     @Environment(DiscoveryPreferences.self) private var preferences
+    @Environment(AccountSession.self) private var account
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -22,6 +23,26 @@ struct FolioSavedView: View {
                             Spacer()
                             Text(preferences.saved.count, format: .number).font(.headline.monospacedDigit()).foregroundStyle(Folio.secondary)
                         }.padding(.bottom, 8)
+                        if !account.signedIn && account.clerk != nil {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Saved on this device").font(.footnote.weight(.semibold)).foregroundStyle(Folio.ink)
+                                    Text("Sign in to keep your shortlist synced across devices.")
+                                        .font(.caption).foregroundStyle(Folio.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 4)
+                                Button("Sign in") { account.isPresented = true }
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12).frame(minHeight: 36)
+                                    .foregroundStyle(Folio.paper)
+                                    .background(Folio.olive, in: Capsule())
+                                    .accessibilityIdentifier("saved.sign-in-banner")
+                            }
+                            .padding(14)
+                            .background(Folio.accentLight, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Folio.rule))
+                        }
                     }
                     ForEach(preferences.saved, id: \.savedIdentity) { repo in
                         let origin = preferences.sourceOrigin(for: repo)

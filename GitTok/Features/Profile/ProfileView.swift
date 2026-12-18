@@ -37,9 +37,9 @@ struct FolioProfileView: View {
                     }.padding(.vertical, 18).background(Folio.surface, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Folio.rule)).padding(.vertical, 8)
                     Label("Your saved projects and interests stay on this device.", systemImage: "info.circle").font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
                     Button(action: onLookup) { Label("Open a repository by name", systemImage: "arrow.up.right").frame(maxWidth: .infinity, alignment: .leading) }.font(.footnote).frame(minHeight: 44).accessibilityIdentifier("profile.lookup")
-                    Button(action: onSettings) { Label("Connection settings", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }.font(.footnote).frame(minHeight: 44).accessibilityIdentifier("settings.open")
+                    Button(action: onSettings) { Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }.font(.footnote).frame(minHeight: 44).accessibilityIdentifier("settings.open")
                     Button("Reset discovery profile") { confirmReset = true }.frame(maxWidth: .infinity).buttonStyle(FolioButtonStyle(secondary: true)).accessibilityIdentifier("profile.reset")
-                }.padding(.horizontal, 24).padding(.bottom, 30)
+                }.padding(.horizontal, 24).padding(.bottom, 100)
             }.frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.background(Folio.paper)
             .alert("Reset discovery profile?", isPresented: $confirmReset) {
@@ -47,7 +47,7 @@ struct FolioProfileView: View {
                 Button("Reset profile", role: .destructive) { preferences.resetProfile(); onEdit() }
             } message: { Text("Your saved projects will be kept. You can choose new interests in the profile setup.") }
             .safeAreaInset(edge: .top, spacing: 0) {
-                FolioHeader(onSearch: onSearch, onProfile: {}).background(Folio.paper).overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
+                FolioHeader(onSearch: onSearch, onProfile: {}, showProfile: false).background(Folio.paper).overlay(alignment: .bottom) { Rectangle().fill(Folio.rule).frame(height: 0.5) }
             }
     }
     private func profileGroup(_ title: String, values: [String], domains: Bool, identifier: String) -> some View {
