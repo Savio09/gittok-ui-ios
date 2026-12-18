@@ -517,7 +517,7 @@ private struct CheckoutGuide: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            let environment = steps.filter { $0.kind == .runtime || $0.kind == .prepare || $0.kind == .test || $0.kind == .ci }
+            let environment = steps.filter { ![.install, .guide, .contribution].contains($0.kind) }
             if !environment.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     if steps.contains(where: { $0.windows != nil }) {
@@ -537,8 +537,8 @@ private struct CheckoutGuide: View {
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Folio.rule))
             }
             ForEach(steps.filter { $0.kind == .install || $0.kind == .guide }) { row($0) }
-            if steps.contains(where: { [.prepare, .test, .install, .ci].contains($0.kind) }) {
-                Text("Commands from the project. GitTok hasn’t run them.")
+            if steps.contains(where: { [.environment, .prepare, .test, .install, .ci].contains($0.kind) }) {
+                Text("Documented commands · Not run by GitTok")
                     .font(.caption).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("setup.scope")
             }
@@ -548,7 +548,7 @@ private struct CheckoutGuide: View {
 
     private func row(_ step: SetupInstruction) -> some View {
         let text = windows ? step.windows ?? step.text : step.text
-        let prose = step.kind == .guide || step.kind == .contribution
+        let prose = [.guide, .contribution, .requirements, .suite].contains(step.kind)
         return Link(destination: step.link) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(step.kind.title)

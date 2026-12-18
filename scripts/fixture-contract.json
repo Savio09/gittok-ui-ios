@@ -2,7 +2,7 @@
   "version": 1,
   "schema": "GitTok additive evidence API; evidence_status and evidence_mode",
   "backend_repository": "https://github.com/Savio09/gittok-ios-backend",
-  "backend_revision": "2da4134cfdd407192f166846040eb42ee7f2731a",
+  "backend_revision": "60acd00e735e678328c8429cbd94d73d265210e8",
   "fixtures": [
     {
       "path": "Tests/GitTokCoreTests/Fixtures/charmbracelet__glow.preview.json",

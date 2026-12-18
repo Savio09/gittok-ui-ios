@@ -12,16 +12,19 @@ struct SetupDeclaration: Codable, Sendable {
 /// never supplies an executable action or a link from repository prose.
 public struct SetupInstruction: Identifiable, Sendable {
     public enum Kind: String, Sendable {
-        case runtime, prepare, test, ci, install, guide, contribution
+        case runtime, requirements, environment, prepare, test, ci, suite, install, guide, contribution
         public var title: String {
             switch self {
             case .runtime: "Requires"
+            case .requirements: "System requirements"
+            case .environment: "Create the environment"
+            case .suite: "Test suite"
             case .prepare: "Prepare the checkout"
             case .test: "Run the tests"
             case .ci: "Test command in CI"
-            case .install: "Install the package"
-            case .guide: "Setup guide"
-            case .contribution: "What maintainers welcome"
+            case .install: "Try the package"
+            case .guide: "In the project guide"
+            case .contribution: "Ways to help"
             }
         }
     }
@@ -37,7 +40,7 @@ extension RepoPreview {
     /// Validate the whole path together. A command from the wrong checkout
     /// could otherwise be paired with a test from a different version.
     public var setupSteps: [SetupInstruction] {
-        guard let setupGuide, (1...7).contains(setupGuide.count),
+        guard let setupGuide, (1...10).contains(setupGuide.count),
               (try? RepoAddress(slug))?.slug == slug, owner + "/" + name == slug,
               !isWalkthrough || sourceContext?.commit != nil else { return [] }
         let prefix = "https://github.com/\(slug)/blob/"
