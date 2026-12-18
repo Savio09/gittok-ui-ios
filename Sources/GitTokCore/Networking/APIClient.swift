@@ -32,6 +32,7 @@ public protocol RepositoryAPI: Sendable {
     func saveRepository(_ repo: RepoPreview) async throws
     func unsaveRepository(_ address: RepoAddress) async throws
     func recordEvent(_ event: TriageEventPayload) async throws
+    func enhanceWalkthrough(_ address: RepoAddress) async throws -> NarratedWalkthrough
 }
 extension RepositoryAPI {
     public func recordingData(_ reference: RuntimeRecording) async throws -> Data { throw APIError.invalidResponse }
@@ -48,6 +49,7 @@ extension RepositoryAPI {
     public func saveRepository(_ repo: RepoPreview) async throws { throw APIError.authenticationRequired }
     public func unsaveRepository(_ address: RepoAddress) async throws { throw APIError.authenticationRequired }
     public func recordEvent(_ event: TriageEventPayload) async throws { throw APIError.authenticationRequired }
+    public func enhanceWalkthrough(_ address: RepoAddress) async throws -> NarratedWalkthrough { throw APIError.authenticationRequired }
 }
 /// Internal evidence boundary; callers still require durable admission and live operation fences.
 protocol ProtectedWalkthroughAPI: Sendable {
@@ -158,6 +160,30 @@ public struct APIClient: RepositoryAPI, ProtectedWalkthroughAPI, Sendable {
     }
     public func preview(_ address: RepoAddress) async throws -> RepoPreview {
         try await get(baseURL.appendingPathComponent("v1/repos").appendingPathComponent(address.owner).appendingPathComponent(address.name).appendingPathComponent("preview"))
+    }
+    public func enhanceWalkthrough(_ address: RepoAddress) async throws -> NarratedWalkthrough {
+        guard let auth = recordingAuthentication else { throw APIError.authenticationRequired }
+        let url = baseURL
+            .appendingPathComponent("v1/repos")
+            .appendingPathComponent(address.owner)
+            .appendingPathComponent(address.name)
+            .appendingPathComponent("walkthrough")
+            .appendingPathComponent("enhance")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let header = try await auth.authorization(for: url)
+        request.setValue(header, forHTTPHeaderField: "Authorization")
+        let data: Data, response: URLResponse
+        do { (data, response) = try await BoundedResponse.load(session: session, request: request, limit: 256 * 1024) }
+        catch { throw transportError(error) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if http.statusCode == 401 { throw APIError.authenticationRequired }
+        guard (200..<300).contains(http.statusCode) else { throw httpError(http.statusCode, data: data) }
+        do { return try Wire.decoder().decode(NarratedWalkthrough.self, from: data) }
+        catch { throw APIError.decoding }
     }
     /// Only the deployment configured in the build can receive the account token.
     /// A user-editable browsing address can also contain a base path.

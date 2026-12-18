@@ -10,18 +10,20 @@ import GitTokCore
     private(set) var wordRange: NSRange?
     private(set) var revealed = false
     private(set) var started = false
+    private(set) var isMuted = false
     var cursor: PreviewCursor { PreviewCursor(index: index, started: started) }
     @ObservationIgnored private let driver: any NarrationDriver
     @ObservationIgnored private var token: UUID?
     var beat: ResolvedStoryBeat { beats[index] }
     var isPlaying: Bool { state == .playing }
     var buttonTitle: String {
+        if isMuted { return "Read-along muted" }
         switch state {
-        case .playing: "Pause narration"
-        case .paused: "Resume narration"
-        case .finished: "Replay narration"
-        case .unavailable: "Narration unavailable"
-        case .ready: "Play narration"
+        case .playing: return "Pause narration"
+        case .paused: return "Resume narration"
+        case .finished: return "Replay narration"
+        case .unavailable: return "Narration unavailable"
+        case .ready: return "Play narration"
         }
     }
     var visualProgress: Double {
@@ -46,7 +48,17 @@ import GitTokCore
         self.driver.onEvent = { [weak self] in self?.receive($0) }
         if !self.driver.available { state = .unavailable }
     }
+    func toggleMute() {
+        isMuted.toggle()
+        if isMuted {
+            pause()
+            revealed = true
+        }
+    }
     func toggle() {
+        if isMuted {
+            isMuted = false
+        }
         if isPlaying { pause(); return }
         guard driver.available else { state = .unavailable; return }
         if state == .paused, token != nil, driver.resume() { state = .playing }

@@ -5,15 +5,48 @@ public struct ServerCapabilities: Codable, Equatable, Sendable {
     public let authEnabled: Bool
     public let persistence: String
     public let walkthroughsEnabled: Bool
+    public let codeWalkthroughsEnabled: Bool
+    public let aiWalkthroughsEnabled: Bool
+    public let aiBudgetAvailable: Bool
     public let githubOauthEnabled: Bool
     public let authenticated: Bool
 
-    public init(authEnabled: Bool, persistence: String, walkthroughsEnabled: Bool, githubOauthEnabled: Bool, authenticated: Bool) {
+    public init(
+        authEnabled: Bool,
+        persistence: String,
+        walkthroughsEnabled: Bool,
+        githubOauthEnabled: Bool,
+        authenticated: Bool,
+        codeWalkthroughsEnabled: Bool = false,
+        aiWalkthroughsEnabled: Bool = false,
+        aiBudgetAvailable: Bool = false
+    ) {
         self.authEnabled = authEnabled
         self.persistence = persistence
         self.walkthroughsEnabled = walkthroughsEnabled
+        self.codeWalkthroughsEnabled = codeWalkthroughsEnabled
+        self.aiWalkthroughsEnabled = aiWalkthroughsEnabled
+        self.aiBudgetAvailable = aiBudgetAvailable
         self.githubOauthEnabled = githubOauthEnabled
         self.authenticated = authenticated
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case authEnabled, persistence, walkthroughsEnabled
+        case codeWalkthroughsEnabled, aiWalkthroughsEnabled, aiBudgetAvailable
+        case githubOauthEnabled, authenticated
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        authEnabled = try values.decode(Bool.self, forKey: .authEnabled)
+        persistence = try values.decode(String.self, forKey: .persistence)
+        walkthroughsEnabled = try values.decode(Bool.self, forKey: .walkthroughsEnabled)
+        codeWalkthroughsEnabled = try values.decodeIfPresent(Bool.self, forKey: .codeWalkthroughsEnabled) ?? false
+        aiWalkthroughsEnabled = try values.decodeIfPresent(Bool.self, forKey: .aiWalkthroughsEnabled) ?? false
+        aiBudgetAvailable = try values.decodeIfPresent(Bool.self, forKey: .aiBudgetAvailable) ?? false
+        githubOauthEnabled = try values.decode(Bool.self, forKey: .githubOauthEnabled)
+        authenticated = try values.decode(Bool.self, forKey: .authenticated)
     }
 }
 

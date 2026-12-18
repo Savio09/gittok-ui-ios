@@ -11,10 +11,15 @@ struct DetailView: View {
     let sourceCopies: SourceCopyOwner?
     let savedSourceOrigin: SavedSourceOrigin?
     let validSourceOrigin: Bool
+    private let api: any RepositoryAPI
     @State private var store: DetailStore
     @State private var evidence: EvidencePresentation?
     @State private var openedInitialEvidence = false
     @State private var showingCreateConfirmation = false
+    @State private var enhancedWalkthrough: NarratedWalkthrough?
+    @State private var isEnhancingWalkthrough = false
+    @State private var enhanceWalkthroughError: String?
+    @State private var walkthroughCursor = PreviewCursor()
     private var walkthroughActive: Bool { isActive && evidence == nil && sourceCopies != nil && validSourceOrigin }
     @Environment(AccountSession.self) private var account
     @Environment(DiscoveryPreferences.self) private var preferences
@@ -22,6 +27,7 @@ struct DetailView: View {
 
     init(route: WalkthroughOwner.Route, api: any RepositoryAPI, walkthrough: WalkthroughOwner,
          sourceCopies: SourceCopyOwner?, savedSourceOrigin: SavedSourceOrigin?, validSourceOrigin: Bool, openEvidenceOnLoad: Bool = false, sourceContext: SourceReadingContext, sourceIsCurrent: @escaping @MainActor () -> Bool, isActive: Bool = true, onSkip: (() -> Void)? = nil) {
+        self.api = api
         self.sourceContext = sourceContext; self.sourceIsCurrent = sourceIsCurrent
         self.sourceCopies = sourceCopies; self.savedSourceOrigin = savedSourceOrigin; self.validSourceOrigin = validSourceOrigin
         self.address = route.address; self.openEvidenceOnLoad = openEvidenceOnLoad; self.isActive = isActive; self.onSkip = onSkip
@@ -129,6 +135,32 @@ struct DetailView: View {
                                 .font(.caption).foregroundStyle(Folio.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("detail.missing-description")
+                        }
+                        if !repo.isWalkthrough,
+                           let activeWalkthrough = enhancedWalkthrough ?? repo.narratedWalkthrough,
+                           let beats = activeWalkthrough.resolvedBeats {
+                            let canEnhanceAI = account.signedIn
+                                && account.capabilities?.aiWalkthroughsEnabled == true
+                                && !activeWalkthrough.isAIEnhanced
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("Narrated walkthrough", systemImage: "waveform")
+                                    .font(.subheadline.weight(.semibold))
+                                    .accessibilityAddTraits(.isHeader)
+                                StoryboardPlayer(
+                                    beats: beats,
+                                    active: isActive && evidence == nil,
+                                    evidenceIdentity: (store.previewIdentity ?? repo.slug) + "|" + activeWalkthrough.tier,
+                                    cursor: walkthroughCursor,
+                                    onCursor: { walkthroughCursor = $0 },
+                                    onEvidence: { presentEvidence(repo: repo, admission: admission, selectedID: $0, walkthrough: activeWalkthrough) },
+                                    tierBadge: activeWalkthrough.badgeTitle,
+                                    isEnhancingAI: isEnhancingWalkthrough,
+                                    enhanceError: enhanceWalkthroughError,
+                                    onEnhanceAI: canEnhanceAI ? { enhanceCurrentWalkthrough() } : nil
+                                )
+                                .id((store.previewIdentity ?? repo.slug) + "|" + activeWalkthrough.tier)
+                            }
+                            .accessibilityIdentifier("detail.narrated-walkthrough")
                         }
                         if let blueprint = repo.adaptiveBlueprint {
                             AdaptivePreviewCard(repo: repo, blueprint: blueprint)
@@ -262,10 +294,30 @@ struct DetailView: View {
         store.bindSourceCopies(sourceCopies, origin: savedSourceOrigin)
         store.updateSourceContext(address, context: sourceContext, isCurrent: sourceIsCurrent)
     }
-    private func presentEvidence(repo: RepoPreview, admission: SourceEvidenceAdmission?, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0) {
+    private func enhanceCurrentWalkthrough() {
+        guard !isEnhancingWalkthrough else { return }
+        isEnhancingWalkthrough = true
+        enhanceWalkthroughError = nil
+        let target = address
+        Task { @MainActor in
+            defer { isEnhancingWalkthrough = false }
+            do {
+                let upgraded = try await api.enhanceWalkthrough(target)
+                guard upgraded.resolvedBeats != nil else {
+                    enhanceWalkthroughError = "Enhanced walkthrough could not be verified."
+                    return
+                }
+                enhancedWalkthrough = upgraded
+                walkthroughCursor = PreviewCursor()
+            } catch {
+                enhanceWalkthroughError = error.localizedDescription
+            }
+        }
+    }
+    private func presentEvidence(repo: RepoPreview, admission: SourceEvidenceAdmission?, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0, walkthrough: NarratedWalkthrough? = nil) {
         guard store.mayPresentEvidence(repo, admission: admission) else { return }
         evidence = EvidencePresentation(repo: repo, trace: store.visibleCodeGuide?.trace ?? store.visibleSourceTrace, guidePurpose: store.visibleCodeGuide?.purpose, selectedID: selectedID, metric: metric, metricIndex: metricIndex,
-                                        paidPresentationToken: repo.isWalkthrough ? store.walkthroughPresentationToken : nil, sourceAdmission: admission)
+                                        paidPresentationToken: repo.isWalkthrough ? store.walkthroughPresentationToken : nil, sourceAdmission: admission, walkthrough: walkthrough)
     }
     private func previewChanged(_ publication: PreviewPublication) {
         guard publication == store.publication else { return }

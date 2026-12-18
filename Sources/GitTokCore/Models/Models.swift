@@ -183,6 +183,20 @@ public struct CodeArchitecture: Codable, Hashable, Sendable {
     public let highlights: [CodeSurface]?
 }
 
+public struct NarratedWalkthrough: Codable, Sendable {
+    public let tier: String
+    public let provider: String?
+    public let model: String?
+    public let commit: String?
+    public let evidenceMode: String
+    public let sections: [PreviewSection]
+
+    public var isAIEnhanced: Bool { tier == "ai_enhanced" }
+    public var badgeTitle: String {
+        isAIEnhanced ? "AI-enhanced · Cited from source" : "Code-derived · Free"
+    }
+}
+
 public struct RepoPreview: Codable, Identifiable, Sendable {
     public var recording: RuntimeRecording? = nil
     public var indexRevision: String? = nil
@@ -197,6 +211,7 @@ public struct RepoPreview: Codable, Identifiable, Sendable {
     public var readiness: ContributionReadiness? = nil
     public var cardSetupSummary: SetupSummary? = nil
     public var architecture: CodeArchitecture? = nil
+    public var narratedWalkthrough: NarratedWalkthrough? = nil
     public let signals: [PreviewSignal]?
     public let id: String
     public let githubId: Int64?
@@ -238,7 +253,7 @@ public struct RepoPreview: Codable, Identifiable, Sendable {
         case recording, indexRevision, sourceTrace, setupGuide, repositoryNotes, readerPending
         case presentation, media, fit, readiness
         case cardSetupSummary = "setupSummary"
-        case architecture
+        case architecture, narratedWalkthrough
         case signals, id, githubId, owner, name, slug, kind, language, headline, description
         case githubUrl, license, metrics, sections, sourceContext, kindEvidenceStatus, evidenceMode
     }

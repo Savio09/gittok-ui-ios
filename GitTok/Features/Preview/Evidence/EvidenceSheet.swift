@@ -39,7 +39,7 @@ struct EvidencePresentation: Identifiable {
     let selectedID: String?
     let sourceAdmission: SourceEvidenceAdmission?
     let paidPresentationToken: UUID?
-    init(repo: RepoPreview, trace: SourceTrace? = nil, guidePurpose: String? = nil, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0, paidPresentationToken: UUID? = nil, sourceAdmission: SourceEvidenceAdmission? = nil) {
+    init(repo: RepoPreview, trace: SourceTrace? = nil, guidePurpose: String? = nil, selectedID: String? = nil, metric: Metric? = nil, metricIndex: Int = 0, paidPresentationToken: UUID? = nil, sourceAdmission: SourceEvidenceAdmission? = nil, walkthrough: NarratedWalkthrough? = nil) {
         self.sourceAdmission = sourceAdmission
         self.paidPresentationToken = paidPresentationToken
         self.repo = repo
@@ -47,7 +47,15 @@ struct EvidencePresentation: Identifiable {
         brief = repo.projectBrief
         purpose = metric == nil ? (guidePurpose ?? brief.purpose) : nil
         self.selectedID = selectedID ?? (metric == nil && !repo.isWalkthrough ? brief.purposeID : nil)
-        items = metric.map { [EvidenceItem(metric: $0, index: metricIndex)] } ?? repo.evidenceEntries.map(EvidenceItem.init(entry:))
+        if let metric {
+            items = [EvidenceItem(metric: metric, index: metricIndex)]
+        } else if let selectedID, selectedID.hasPrefix("nw|"),
+                  let nwEntries = (walkthrough ?? repo.narratedWalkthrough)?.evidenceEntries,
+                  !nwEntries.isEmpty {
+            items = nwEntries.map(EvidenceItem.init(entry:))
+        } else {
+            items = repo.evidenceEntries.map(EvidenceItem.init(entry:))
+        }
     }
 }
 

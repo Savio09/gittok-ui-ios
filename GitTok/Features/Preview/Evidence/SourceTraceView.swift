@@ -36,7 +36,7 @@ struct SourceTraceCard: View {
                 }
                 Text(verbatim: trace.cardTitle).font(Folio.serif(29)).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Text("Walk through code").font(.subheadline.bold())
+                    Text("Inspect execution path").font(.subheadline.bold())
                     Spacer()
                     Text("\(trace.blocks.count) steps").font(.caption).foregroundStyle(Folio.paper.opacity(0.84))
                     Image(systemName: "arrow.right").font(.footnote.bold())
@@ -69,10 +69,7 @@ struct SourceTraceReader: View {
     @State private var index = 0
     @State private var forward = true
     @State private var showingTest = false
-    @State private var showingPrediction = false
-    @State private var answer: Int?
     private var block: SourceTrace.Block { trace.blocks[index] }
-    private var question: CodeGuide.Question? { guide?.question.step == index ? guide?.question : nil }
     private var last: Bool { index == trace.blocks.count - 1 }
 
     var body: some View {
@@ -111,7 +108,7 @@ struct SourceTraceReader: View {
                     }
                     if !trace.indexedLesson, let prompt = block.contribution, !prompt.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Label("For practice", systemImage: "pencil.and.outline")
+                            Label("Contributor context", systemImage: "wrench.and.screwdriver")
                                 .font(.subheadline.bold()).foregroundStyle(Folio.accentText)
                             Text(prompt).font(.subheadline).lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("trace.contribution")
@@ -129,11 +126,6 @@ struct SourceTraceReader: View {
         }
         .foregroundStyle(Folio.ink).background(Folio.paper)
         .presentationDragIndicator(.visible).presentationDetents([.large])
-        .sheet(isPresented: $showingPrediction) {
-            if let check = trace.prediction(at: index) {
-                PredictionSheet(check: check, commit: trace.commit)
-            }
-        }
         .sheet(isPresented: $showingTest) {
             if let test = block.test, let excerpt = test.excerpt, let url = trace.testCitation(block) {
                 testReader(test, excerpt: excerpt, url: url)
@@ -199,19 +191,8 @@ struct SourceTraceReader: View {
     }
 
     @ViewBuilder private var contribution: some View {
-        if trace.prediction(at: index) != nil {
-            Button { showingPrediction = true } label: {
-                HStack {
-                    Label("Predict the result", systemImage: "lightbulb")
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.footnote.bold())
-                }
-                .padding(.horizontal, 15).frame(minHeight: 48).font(.subheadline.weight(.semibold))
-                .background(Folio.tint(for: "backend"), in: RoundedRectangle(cornerRadius: 14))
-            }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("trace.predict")
-        }
         VStack(alignment: .leading, spacing: 8) {
-            Label("Try it yourself", systemImage: "pencil.and.outline")
+            Label("Contributor context", systemImage: "wrench.and.screwdriver")
                 .font(.subheadline.bold()).foregroundStyle(Folio.accentText)
             if let text = block.contribution {
                 Text(verbatim: text).font(.subheadline).lineSpacing(2)
@@ -238,7 +219,7 @@ struct SourceTraceReader: View {
                     .accessibilityIdentifier("trace.test")
             } else { testLink }
             if let count = block.callerCount, count > 1 {
-                Text("\(count) project functions call \(block.symbol).")
+                Text("Affected callers: \(count) project functions call \(block.symbol).")
                     .font(.caption).foregroundStyle(Folio.secondary).accessibilityIdentifier("trace.callers")
             }
         }.padding(.top, 4)
@@ -249,7 +230,7 @@ struct SourceTraceReader: View {
             if block.test?.excerpt != nil {
                 Button { showingTest = true } label: {
                     HStack {
-                        Label(question == nil ? "Read the test" : "Predict the result", systemImage: "flask")
+                        Label("Read linked test", systemImage: "flask")
                         Spacer()
                         Image(systemName: "chevron.right").font(.footnote.bold())
                     }
@@ -258,7 +239,7 @@ struct SourceTraceReader: View {
                 }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("trace.test")
             } else {
                 Link(destination: url) {
-                    Label("Read the test on GitHub", systemImage: "arrow.up.right").frame(minHeight: 44)
+                    Label("Read linked test on GitHub", systemImage: "arrow.up.right").frame(minHeight: 44)
                 }.accessibilityIdentifier("trace.test")
             }
         }
@@ -327,7 +308,6 @@ struct SourceTraceReader: View {
             }.font(.subheadline.weight(.medium)).padding(.horizontal, 20).padding(.top, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let question { PredictionChoices(question: question, answer: $answer) }
                     Text(verbatim: test.symbol).font(.subheadline.monospaced().weight(.medium))
                         .accessibilityIdentifier("trace.test.name")
                     SourceCodePanel(excerpt: excerpt, url: url, commit: trace.commit, scope: "trace.test")
@@ -336,82 +316,4 @@ struct SourceTraceReader: View {
         }.background(Folio.paper).foregroundStyle(Folio.ink).presentationDragIndicator(.visible)
     }
 
-}
-
-private struct PredictionChoices: View {
-    let question: CodeGuide.Question
-    @Binding var answer: Int?
-    var expression: String? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(question.prompt).font(Folio.serif(25)).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
-            if let expression {
-                // Let chained calls wrap at a member boundary. Keep the cited source unchanged.
-                Text(verbatim: expression.replacingOccurrences(of: ").", with: ")\u{200B}."))
-                    .font(.subheadline.monospaced().weight(.medium))
-                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
-                    .accessibilityLabel(Text(verbatim: expression))
-                    .accessibilityIdentifier("trace.predict.expression")
-            }
-            ForEach(question.options.indices, id: \.self) { option in
-                let correct = answer != nil && option == question.answer
-                let wrong = answer == option && !correct
-                Button { answer = option } label: {
-                    HStack {
-                        Text(verbatim: question.options[option]).font(.subheadline.monospaced().weight(.medium))
-                        Spacer()
-                        Image(systemName: correct ? "checkmark.circle.fill" : wrong ? "xmark.circle" : "circle")
-                    }
-                    .padding(.horizontal, 14).frame(minHeight: 48)
-                    .background(correct ? Folio.tint(for: "backend") : wrong ? Folio.accentLight : Folio.surface,
-                                in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Folio.rule))
-                }
-                .buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("trace.choice.\(option)")
-                .accessibilityValue(correct ? "Correct" : wrong ? "Incorrect" : "")
-            }
-            if let answer {
-                Text((answer == question.answer ? "Correct. " : "Look again. ") + question.why)
-                    .font(.subheadline).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("trace.result")
-            }
-        }
-    }
-}
-
-private struct PredictionSheet: View {
-    let check: SourceTrace.Prediction
-    let commit: String
-    @State private var answer: Int?
-    @State private var revealed = false
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Label(check.isAssertion ? "Test source · Not run" : "Documented example",
-                      systemImage: check.isAssertion ? "flask" : "text.book.closed")
-                    .foregroundStyle(Folio.secondary).accessibilityIdentifier("trace.predict.kind")
-                Spacer()
-                Button("Done") { dismiss() }.frame(minWidth: 44, minHeight: 44)
-                    .accessibilityIdentifier("trace.predict.close")
-            }.font(.subheadline.weight(.medium)).padding(.horizontal, 20).padding(.top, 12)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    PredictionChoices(question: check.question, answer: $answer, expression: check.expression)
-                    if answer != nil || revealed {
-                        SourceCodePanel(excerpt: check.source, url: check.citation, commit: commit, scope: "trace.proof")
-                    } else {
-                        if let context = check.context {
-                            SourceCodePanel(excerpt: context, url: nil, commit: commit, scope: "trace.setup")
-                        }
-                        Button("Show the source") { revealed = true }
-                            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
-                            .accessibilityIdentifier("trace.reveal")
-                    }
-                }.padding(20)
-            }
-        }.background(Folio.paper).foregroundStyle(Folio.ink).presentationDragIndicator(.visible)
-    }
 }
