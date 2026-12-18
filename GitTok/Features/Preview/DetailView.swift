@@ -165,6 +165,9 @@ struct DetailView: View {
                         if let blueprint = repo.adaptiveBlueprint {
                             AdaptivePreviewCard(repo: repo, blueprint: blueprint)
                         }
+                        if let sandbox = repo.sandbox {
+                            SandboxObservationCard(sandbox: sandbox)
+                        }
                         if isActive, sourceContext.foreground, sourceContext.selected, validSourceOrigin,
                            let recording = store.visibleRecording, let scenario = recording.observedScenario {
                             RuntimeRecordingCard(recording: recording, scenario: scenario,
