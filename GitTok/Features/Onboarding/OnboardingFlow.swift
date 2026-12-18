@@ -15,7 +15,9 @@ struct OnboardingFlow: View {
     init(preferences: DiscoveryPreferences, reportedLanguages: [String] = [], editing: Bool = false, onFinish: @escaping () -> Void, onSignIn: @escaping () -> Void, onOpenExample: ((RepoAddress) -> Void)? = nil) {
         self.onOpenExample = onOpenExample
         self.preferences = preferences; self.reportedLanguages = reportedLanguages; self.editing = editing; self.onFinish = onFinish; self.onSignIn = onSignIn
-        _draft = State(initialValue: preferences.onboardingDraft ?? OnboardingDraft(profile: preferences.profile))
+        var initial = preferences.onboardingDraft ?? OnboardingDraft(profile: preferences.profile)
+        initial.step = initial.step.screen
+        _draft = State(initialValue: initial)
     }
     var body: some View {
         NavigationStack {
@@ -24,20 +26,21 @@ struct OnboardingFlow: View {
                     BrandWordmark(size: 31).padding(.top, 16)
                     if draft.step == .welcome { welcome }
                     else {
-                        Text("Interests · \(draft.step.rawValue) of 4").font(.subheadline.weight(.medium)).foregroundStyle(Folio.accentText)
+                        Text("Step \(draft.step.number) of 3").font(.subheadline.weight(.medium)).foregroundStyle(Folio.accentText)
                         Text(title).font(Folio.serif(36, relativeTo: .largeTitle)).accessibilityAddTraits(.isHeader)
                         Text(subtitle).font(.body).foregroundStyle(Folio.secondary)
                         if draft.step == .goals { goals }
+                        else if draft.step == .skills { languages }
                         else { choices }
                     }
                     if dynamicTypeSize.isAccessibilitySize && draft.step != .welcome { editabilityNote }
                 }.padding(.horizontal, 24).padding(.bottom, 28).frame(maxWidth: 600).frame(maxWidth: .infinity)
-            }.scrollDismissesKeyboard(.interactively)
+            }.id(draft.step).scrollDismissesKeyboard(.interactively)
                 .background(Folio.paper)
                 .safeAreaInset(edge: .bottom, spacing: 0) { actions }
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        if draft.step != .welcome { Button("Back", systemImage: "chevron.left") { draft.step = OnboardingStep(rawValue: draft.step.rawValue - 1) ?? .welcome }.accessibilityIdentifier("onboarding.back") }
+                        if draft.step != .welcome { Button("Back", systemImage: "chevron.left") { draft.step = draft.step.previous }.accessibilityIdentifier("onboarding.back") }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         if editing { Button("Cancel") { preferences.discardOnboardingDraft(); onFinish() }.accessibilityIdentifier("onboarding.cancel") }
@@ -55,7 +58,7 @@ struct OnboardingFlow: View {
     }
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(editing ? "Your interests" : "Learn from real code.")
+            Text(editing ? "Your interests" : "Find a project worth your time.")
                 .font(Folio.serif(42, relativeTo: .largeTitle)).tracking(-1.2)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("onboarding.welcome")
@@ -63,11 +66,28 @@ struct OnboardingFlow: View {
                 Text("Choose the languages and projects you want to see first.")
                     .font(.body).foregroundStyle(Folio.secondary)
             } else if let onOpenExample {
-                Text("Choose a Python walkthrough.").font(.body).foregroundStyle(Folio.secondary)
-                GuideList(onboarding: true) { guide in
-                    guard let address = try? RepoAddress(guide.id) else { return }
-                    finish(skipped: true)
-                    onOpenExample(address)
+                Text("See what it does, follow the code and decide if you’d like to contribute.")
+                    .font(.body).foregroundStyle(Folio.secondary).fixedSize(horizontal: false, vertical: true)
+                if let example = CodeGuide.collection.first(where: { $0.id == "tartley/colorama" }),
+                   let address = try? RepoAddress(example.id) {
+                    Button {
+                        finish(skipped: true)
+                        onOpenExample(address)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Label("Colorama  ·  Python", systemImage: "terminal")
+                                .font(.subheadline.weight(.medium))
+                            Text("How does a terminal print in color?")
+                                .font(Folio.serif(28)).fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Text("See an example").font(.subheadline.bold())
+                                Spacer()
+                                Image(systemName: "arrow.right")
+                            }.foregroundStyle(Folio.tint(for: "backend"))
+                        }
+                        .multilineTextAlignment(.leading).foregroundStyle(Folio.paper)
+                        .padding(22).background(Folio.olive, in: RoundedRectangle(cornerRadius: 22))
+                    }.buttonStyle(PressFeedbackStyle()).accessibilityIdentifier("onboarding.example")
                 }
             }
             if !account.signedIn && account.clerk != nil {
@@ -78,8 +98,7 @@ struct OnboardingFlow: View {
     private var title: String {
         switch draft.step {
         case .welcome: "Welcome"
-        case .skills: "Which languages do you use?"
-        case .learning: "What do you want to learn?"
+        case .skills, .learning: "Which languages interest you?"
         case .domains: "Which projects interest you?"
         case .goals: "What should come first?"
         }
@@ -87,53 +106,103 @@ struct OnboardingFlow: View {
     private var subtitle: String {
         switch draft.step {
         case .welcome: ""
-        case .skills: "Pick as many as you like."
-        case .learning: "Choose languages you’d like to try."
-        case .domains: "Select project types or words to look for in descriptions."
+        case .skills, .learning: "Mark the ones you use or want to explore."
+        case .domains: "Choose the kinds of projects you’d like to see."
         case .goals: "Set the order of projects in For you."
         }
     }
-    private var selection: [String] {
-        switch draft.step {
-        case .skills: draft.profile.knownTechnologies
-        case .learning: draft.profile.learningTechnologies
-        default: draft.profile.domains
+    private var languages: some View {
+        let selected = draft.profile.knownTechnologies + draft.profile.learningTechnologies
+        let offered = ProfileChoicePolicy.languageChoices(reportedLanguages: reportedLanguages, selected: selected)
+        return VStack(spacing: 0) {
+            ForEach(offered, id: \.value) { choice in
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Text(choice.label).font(.headline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if choice.support.isSelectable {
+                        HStack(spacing: 6) {
+                            languageToggle(choice, learning: false)
+                            languageToggle(choice, learning: true)
+                        }
+                    } else {
+                        Button {
+                            draft.profile.knownTechnologies.removeAll(where: choice.matches)
+                            draft.profile.learningTechnologies.removeAll(where: choice.matches)
+                        } label: {
+                            Label("Remove", systemImage: "minus.circle").font(.subheadline)
+                                .frame(minHeight: 44)
+                        }.accessibilityLabel("\(choice.label). \(choice.support.explanation) Remove saved choice")
+                            .accessibilityIdentifier("onboarding.choice.\(choice.value)")
+                    }
+                }.padding(.vertical, 4)
+                if choice.support != .reportedLanguage {
+                    Text(choice.support.explanation).font(.caption).foregroundStyle(Folio.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                }
+                Divider()
+            }
         }
     }
-    private var offeredChoices: [ProfileChoicePolicy.Choice] {
-        draft.step == .domains
-            ? ProfileChoicePolicy.domainChoices(reportedLanguages: reportedLanguages, selected: selection)
-            : ProfileChoicePolicy.languageChoices(reportedLanguages: reportedLanguages, selected: selection)
-    }
-    private var choices: some View {
-        LazyVGrid(columns: dynamicTypeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 132), spacing: 10)], spacing: 12) {
-            ForEach(offeredChoices, id: \.value) { choice in
-                let selected = selection.contains(where: choice.matches)
-                Button { toggle(choice) } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack { Text(choice.label).multilineTextAlignment(.leading).layoutPriority(1); Spacer(minLength: 4); Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle").accessibilityHidden(true) }
-                        if !choice.support.isSelectable || choice.support == .noMatchingReportedLanguage {
-                            Text(choice.support.explanation).font(.caption).fontWeight(.regular)
-                            if selected && !choice.support.isSelectable { Text("Remove saved choice").font(.caption.weight(.semibold)) }
-                        }
-                    }.font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 8)
-                        .foregroundStyle(selected ? Folio.accentText : Folio.ink)
-                        .background(selected ? Folio.accentLight : Folio.surface, in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Folio.accent : Folio.rule))
-                }.disabled(!selected && !choice.support.isSelectable)
-                    .accessibilityValue(selected ? "Selected" : "Not selected").accessibilityIdentifier("onboarding.choice.\(choice.value)")
+    private func languageToggle(_ choice: ProfileChoicePolicy.Choice, learning: Bool) -> some View {
+        let selected = (learning ? draft.profile.learningTechnologies : draft.profile.knownTechnologies)
+            .contains(where: choice.matches)
+        let title = learning ? "Explore" : "I use it"
+        return Button {
+            let field: WritableKeyPath<DeveloperProfile, [String]> = learning ? \.learningTechnologies : \.knownTechnologies
+            if selected { draft.profile[keyPath: field].removeAll(where: choice.matches) }
+            else { draft.profile[keyPath: field].append(choice.value) }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                Text(title).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 6).padding(.vertical, 8)
+            .frame(minWidth: 91, maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
+            .foregroundStyle(selected ? Folio.paper : Folio.secondary)
+            .background(selected ? Folio.olive : Folio.surface, in: RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(PressFeedbackStyle())
+            .accessibilityLabel(learning ? "Explore \(choice.label)" : "I use \(choice.label)")
+            .accessibilityIdentifier((learning ? "onboarding.explore." : "onboarding.choice.") + choice.value)
+            .accessibilityValue(selected ? "Selected" : "Not selected")
+    }
+    private var selection: [String] { draft.profile.domains }
+    private var offeredChoices: [ProfileChoicePolicy.Choice] {
+        ProfileChoicePolicy.domainChoices(reportedLanguages: reportedLanguages, selected: selection)
+    }
+    @ViewBuilder private var choices: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 12) { projectTypes }
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10)], spacing: 12) { projectTypes }
+        }
+    }
+    private var projectTypes: some View {
+        ForEach(offeredChoices, id: \.value) { choice in
+            let selected = selection.contains(where: choice.matches)
+            Button { toggle(choice) } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack { Text(choice.label).multilineTextAlignment(.leading).layoutPriority(1); Spacer(minLength: 4); Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle").accessibilityHidden(true) }
+                    if !choice.support.isSelectable || choice.support == .noMatchingReportedLanguage {
+                        Text(choice.support.explanation).font(.caption).fontWeight(.regular)
+                        if selected && !choice.support.isSelectable { Text("Remove saved choice").font(.caption.weight(.semibold)) }
+                    }
+                }.font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 8)
+                    .foregroundStyle(selected ? Folio.accentText : Folio.ink)
+                    .background(selected ? Folio.accentLight : Folio.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Folio.accent : Folio.rule))
+            }.disabled(!selected && !choice.support.isSelectable)
+                .accessibilityValue(selected ? "Selected" : "Not selected").accessibilityIdentifier("onboarding.choice.\(choice.value)")
         }
     }
     private func toggle(_ choice: ProfileChoicePolicy.Choice) {
         let selected = selection.contains(where: choice.matches)
         guard selected || choice.support.isSelectable else { return }
         let values = selected ? selection.filter { !choice.matches($0) } : selection + [choice.value]
-        switch draft.step {
-        case .skills: draft.profile.knownTechnologies = values
-        case .learning: draft.profile.learningTechnologies = values
-        default: draft.profile.domains = values
-        }
+        draft.profile.domains = values
     }
     private var goals: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -162,7 +231,7 @@ struct OnboardingFlow: View {
         VStack(spacing: 10) {
             Button {
                 if draft.step == .goals { finish() }
-                else { draft.step = OnboardingStep(rawValue: draft.step.rawValue + 1) ?? .goals }
+                else { draft.step = draft.step.next }
             } label: { HStack { Text(draft.step == .welcome ? "Choose interests" : draft.step == .goals ? editing ? "Save profile" : "Explore projects" : "Continue"); Spacer(); Image(systemName: "arrow.right") } }
                 .buttonStyle(FolioButtonStyle()).clipShape(RoundedRectangle(cornerRadius: 14)).accessibilityIdentifier("onboarding.continue")
             if !dynamicTypeSize.isAccessibilitySize && draft.step != .welcome { editabilityNote }

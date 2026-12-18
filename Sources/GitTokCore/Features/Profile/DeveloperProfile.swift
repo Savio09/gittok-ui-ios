@@ -29,7 +29,35 @@ public struct DeveloperProfile: Codable, Equatable, Sendable {
             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }
 }
-public enum OnboardingStep: Int, Codable, CaseIterable, Sendable { case welcome, skills, learning, domains, goals }
+public enum OnboardingStep: Int, Codable, CaseIterable, Sendable {
+    // Keep the persisted raw values. A draft on the retired second language
+    // screen resumes with both sets of selections visible in one place.
+    case welcome, skills, learning, domains, goals
+
+    public var screen: Self { self == .learning ? .skills : self }
+    public var number: Int {
+        switch self {
+        case .welcome: 0
+        case .skills, .learning: 1
+        case .domains: 2
+        case .goals: 3
+        }
+    }
+    public var next: Self {
+        switch self {
+        case .welcome: .skills
+        case .skills, .learning: .domains
+        case .domains, .goals: .goals
+        }
+    }
+    public var previous: Self {
+        switch self {
+        case .skills, .learning, .welcome: .welcome
+        case .domains: .skills
+        case .goals: .domains
+        }
+    }
+}
 public struct OnboardingDraft: Codable, Equatable, Sendable {
     public var step: OnboardingStep
     public var profile: DeveloperProfile

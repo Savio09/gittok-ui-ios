@@ -53,16 +53,16 @@ import XCTest
         }
         XCTFail("Could not position \(choice.identifier) between the navigation bar and Continue")
     }
-    private func choose(_ language: String, in app: XCUIApplication) {
-        let choice = app.buttons["onboarding.choice." + language]; reachEditorControl(choice, in: app)
+    private func choose(_ language: String, in app: XCUIApplication, explore: Bool = false) {
+        let choice = app.buttons[(explore ? "onboarding.explore." : "onboarding.choice.") + language]; reachEditorControl(choice, in: app)
         let wasSelected = choice.value as? String == "Selected"
         XCTAssertTrue(choice.isHittable); choice.tap()
         if choice.exists { XCTAssertEqual(choice.value as? String, wasSelected ? "Not selected" : "Selected") }
     }
     private func configureProfile(_ app: XCUIApplication, goal: String = "developSkills") {
         XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 10)); continueFlow(app)
-        choose("Go", in: app); continueFlow(app)
-        choose("Rust", in: app); continueFlow(app); continueFlow(app)
+        choose("Go", in: app)
+        choose("Rust", in: app, explore: true); continueFlow(app); continueFlow(app)
         let goalChoice = app.buttons["onboarding.goal." + goal]; reachEditorControl(goalChoice, in: app)
         goalChoice.tap(); XCTAssertEqual(goalChoice.value as? String, "Selected"); continueFlow(app)
         XCTAssertTrue(app.buttons["feed.for-you"].waitForExistence(timeout: 10))
@@ -105,7 +105,7 @@ import XCTest
         XCTAssertLessThanOrEqual(learning.frame.maxY, preview.frame.minY)
         XCTAssertTrue(learning.label.contains("learning-language goal")); capture("learning-priority", app: app, focus: learning, relativeTop: 0.65)
         let before = try await metrics()
-        edit(app); for _ in 0..<4 { continueFlow(app) }
+        edit(app); for _ in 0..<3 { continueFlow(app) }
         app.buttons["onboarding.goal.learnCodebase"].tap(); continueFlow(app); forYou(app)
         XCTAssertEqual(firstRepository(app), "repo.profile/project-0")
         let familiar = app.staticTexts["feed.reasons.profile/project-0"]; reach(familiar, in: app)
@@ -170,15 +170,14 @@ import XCTest
         let app = historicalApplication("deferred"); app.launch()
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 10)); edit(app); continueFlow(app)
         choose("React", in: app); XCTAssertFalse(app.buttons["onboarding.choice.React"].exists)
-        continueFlow(app)
-        XCTAssertEqual(app.buttons["onboarding.choice.Go"].value as? String, "Selected")
+        XCTAssertEqual(app.buttons["onboarding.explore.Go"].value as? String, "Selected")
         choose("SwiftUI", in: app); continueFlow(app); continueFlow(app)
         let remove = app.buttons["onboarding.goal.remove"]; reach(remove, in: app)
         XCTAssertTrue(remove.exists); capture("inactive-historical-goal", app: app, focus: remove); remove.tap(); continueFlow(app)
         app.terminate(); app.launch(); edit(app); continueFlow(app)
         XCTAssertEqual(app.buttons["onboarding.choice.Go"].value as? String, "Selected")
         reach(app.buttons["onboarding.choice.Zig"], in: app); XCTAssertFalse(app.buttons["onboarding.choice.React"].exists)
-        continueFlow(app); XCTAssertEqual(app.buttons["onboarding.choice.Go"].value as? String, "Selected")
+        XCTAssertEqual(app.buttons["onboarding.explore.Go"].value as? String, "Selected")
         continueFlow(app); continueFlow(app)
         XCTAssertFalse(app.buttons["onboarding.goal.remove"].exists)
         XCTAssertEqual(app.buttons["onboarding.goal.none"].value as? String, "Selected")
@@ -186,7 +185,7 @@ import XCTest
     func testHistoricalGoalDraftRestoresAndInvalidFixtureIsolationDoesNotSeed() {
         let invalid = historicalApplication("deferred", validIsolation: false); invalid.launch()
         XCTAssertTrue(invalid.buttons["onboarding.continue"].waitForExistence(timeout: 10))
-        XCTAssertTrue(invalid.staticTexts["Learn from real code."].exists)
+        XCTAssertTrue(invalid.staticTexts["onboarding.welcome"].exists)
         invalid.terminate()
         let app = historicalApplication("draft"); app.launch()
         XCTAssertTrue(app.tabBars.buttons["You"].waitForExistence(timeout: 10)); edit(app)
@@ -255,11 +254,11 @@ import XCTest
         let swift = app.buttons["onboarding.choice.Swift"]
         reach(swift, in: app); capture("language-editor-" + size, app: app, focus: swift, relativeTop: 0.25)
         let typeScript = app.buttons["onboarding.choice.TypeScript"]
-        if large {
-            XCTAssertGreaterThan(swift.frame.width, app.frame.width * 0.7)
-            XCTAssertEqual(swift.frame.minX, typeScript.frame.minX, accuracy: 1)
-            XCTAssertLessThan(typeScript.frame.height, swift.frame.height * 1.5)
-        } else { XCTAssertGreaterThan(typeScript.frame.minX, swift.frame.minX) }
+        let explore = app.buttons["onboarding.explore.Swift"]
+        XCTAssertEqual(swift.frame.minX, typeScript.frame.minX, accuracy: 1)
+        XCTAssertLessThan(swift.frame.midY, typeScript.frame.midY)
+        XCTAssertGreaterThanOrEqual(swift.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(explore.frame.minX, swift.frame.maxX)
         let inactive = app.buttons["onboarding.choice.React"]; reach(inactive, in: app)
         XCTAssertTrue(inactive.isHittable); XCTAssertTrue(inactive.label.contains("not used for ordering"))
         capture("inactive-language-editor-" + size, app: app, focus: inactive)

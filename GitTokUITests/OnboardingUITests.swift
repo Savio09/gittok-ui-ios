@@ -13,14 +13,37 @@ import XCTest
         app.launchEnvironment["GITTOK_AUTH_DISABLED"] = "1"
         return app
     }
+    func testGuestChoosesLanguagesOnceThenMovesDirectlyToProjectTypes() {
+        continueAfterFailure = false
+        let app = app()
+        app.launch()
+        let next = app.buttons["onboarding.continue"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        next.tap()
+        let swift = app.buttons["onboarding.choice.Swift"]
+        XCTAssertTrue(swift.waitForExistence(timeout: 5))
+        tapChoice(swift, in: app)
+        captureCompletion("one-language-step", app: app, choice: swift)
+        XCTAssertEqual(swift.value as? String, "Selected")
+        next.tap()
+        XCTAssertTrue(app.buttons["onboarding.choice.Backend"].waitForExistence(timeout: 5),
+                      "After languages, guests should see project types without a second language list.")
+        XCTAssertFalse(swift.exists)
+        captureCompletion("project-types", app: app, choice: app.buttons["onboarding.choice.Backend"])
+        app.buttons["onboarding.back"].tap()
+        XCTAssertTrue(swift.waitForExistence(timeout: 5))
+        XCTAssertEqual(swift.value as? String, "Selected")
+    }
     func testFirstRunCapturesProfileAndDoesNotRepeatAfterRelaunch() {
         let app = app(); app.launch()
         XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 10))
         app.buttons["onboarding.continue"].tap()
         let swift = app.buttons["onboarding.choice.Swift"]
         XCTAssertTrue(swift.waitForExistence(timeout: 5)); swift.tap()
-        app.buttons["onboarding.continue"].tap()
-        app.buttons["onboarding.choice.Go"].tap()
+        let explore = app.buttons["onboarding.explore.Go"]
+        tapChoice(explore, in: app)
+        XCTAssertEqual(explore.value as? String, "Selected")
+        XCTAssertEqual(app.buttons["onboarding.choice.Go"].value as? String, "Not selected")
         app.buttons["onboarding.continue"].tap()
         app.buttons["onboarding.choice.Backend"].tap()
         app.buttons["onboarding.continue"].tap()
@@ -41,7 +64,7 @@ import XCTest
         app.buttons["onboarding.choice.Rust"].tap()
         app.buttons["onboarding.continue"].tap()
         app.terminate(); app.launch()
-        XCTAssertTrue(app.staticTexts["What do you want to learn?"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Which projects interest you?"].waitForExistence(timeout: 10))
         app.buttons["onboarding.back"].tap()
         XCTAssertEqual(app.buttons["onboarding.choice.Rust"].value as? String, "Selected")
         app.buttons["onboarding.skip"].tap()
@@ -63,7 +86,7 @@ import XCTest
         let next = app.buttons["onboarding.continue"]
         XCTAssertTrue(next.waitForExistence(timeout: 10)); XCTAssertTrue(next.isHittable)
         next.tap()
-        let heading = app.staticTexts["Which languages do you use?"]
+        let heading = app.staticTexts["Which languages interest you?"]
         XCTAssertGreaterThan(heading.frame.height, 120, "The test must actually render an accessibility text size.")
         let swift = app.buttons["onboarding.choice.Swift"]
         for _ in 0..<10 {
@@ -95,11 +118,9 @@ import XCTest
         app.launch()
         let next = app.buttons["onboarding.continue"]
         XCTAssertTrue(next.waitForExistence(timeout: 10)); next.tap()
-        let skills = app.staticTexts["Which languages do you use?"]
+        let skills = app.staticTexts["Which languages interest you?"]
         XCTAssertTrue(skills.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(skills.frame.height, 120, "Render actual accessibility text before testing completion.")
-        next.tap()
-        XCTAssertTrue(app.staticTexts["What do you want to learn?"].waitForExistence(timeout: 5))
         next.tap()
         XCTAssertTrue(app.staticTexts["Which projects interest you?"].waitForExistence(timeout: 5))
         if landscape { XCUIDevice.shared.orientation = .landscapeLeft }

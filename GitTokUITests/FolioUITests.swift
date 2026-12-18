@@ -20,7 +20,7 @@ import XCTest
         app.buttons["profile.edit"].tap()
         XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 5)); app.buttons["onboarding.continue"].tap()
         app.buttons["onboarding.choice.TypeScript"].tap()
-        for _ in 0..<4 { app.buttons["onboarding.continue"].tap() }
+        for _ in 0..<3 { app.buttons["onboarding.continue"].tap() }
         app.buttons["profile.for-you"].tap()
         XCTAssertTrue(app.buttons["feed.for-you"].waitForExistence(timeout: 5))
         let ranking = app.buttons["How projects are ranked"]

@@ -2,6 +2,16 @@ import XCTest
 @testable import GitTokCore
 
 @MainActor final class OnboardingTests: XCTestCase {
+    func testLanguageStepPreservesBothInterestsAndSkipsLegacyStep() throws {
+        let legacy = OnboardingDraft(step: .learning, profile: DeveloperProfile(knownTechnologies: ["Swift"], learningTechnologies: ["Go"]))
+        let draft = try JSONDecoder().decode(OnboardingDraft.self, from: JSONEncoder().encode(legacy))
+        XCTAssertEqual(draft.step.screen, .skills)
+        XCTAssertEqual(draft.profile, legacy.profile)
+        XCTAssertEqual(draft.step.next, .domains)
+        XCTAssertEqual(OnboardingStep.domains.previous, .skills)
+        XCTAssertEqual(OnboardingStep.goals.number, 3)
+        XCTAssertEqual(OnboardingStep.skills.next, .domains)
+    }
     private func defaults() -> UserDefaults { UserDefaults(suiteName: "dev.gittok.profile-tests.\(UUID().uuidString)")! }
     func testFreshUserHasNoInventedInterestsOrCompletedOnboarding() {
         let p = DiscoveryPreferences(defaults: defaults())
