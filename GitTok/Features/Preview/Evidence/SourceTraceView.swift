@@ -3,6 +3,10 @@ import GitTokCore
 
 private extension SourceTrace {
     var followsExample: Bool { origin == "documented_example" }
+    var comparesSource: Bool { origin == "source_pair" }
+    var sourceLabel: String {
+        (comparesSource ? "Same file · " : "From source · ") + String(commit.prefix(7))
+    }
 
     var cardTitle: String {
         if indexedLesson, title.count > 55, let first = blocks.first, let next = first.callName {
@@ -25,7 +29,7 @@ struct SourceTraceCard: View {
         } label: {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Label(guide == nil ? "From source · " + String(trace.commit.prefix(7)) : trace.slug,
+                    Label(guide == nil ? trace.sourceLabel : trace.slug,
                           systemImage: "chevron.left.forwardslash.chevron.right")
                         .font(.footnote.monospaced()).foregroundStyle(Folio.tint(for: "backend"))
                     Spacer(minLength: 0)
@@ -275,7 +279,8 @@ struct SourceTraceReader: View {
                 }
             } else {
                 let next = guide?.callNames?[index] ?? block.callName ?? trace.blocks[index + 1].symbol
-                let destination = trace.followsExample ? (index == 0 ? "See implementation" : "Read the test") : next + "()"
+                let destination = trace.comparesSource ? "See definition" :
+                    (trace.followsExample ? (index == 0 ? "See implementation" : "Read the test") : next + "()")
                 Button { move(1) } label: {
                     HStack {
                         Text(verbatim: type.isAccessibilitySize ? "Next" : destination).font(.subheadline.monospaced().weight(.medium))
@@ -285,7 +290,7 @@ struct SourceTraceReader: View {
                     .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 50)
                     .foregroundStyle(.white).background(Folio.accentText, in: Capsule())
                 }
-                .accessibilityLabel(trace.followsExample ? destination : "Follow call to " + next).accessibilityIdentifier("trace.next")
+                .accessibilityLabel(trace.followsExample || trace.comparesSource ? destination : "Follow call to " + next).accessibilityIdentifier("trace.next")
             }
         }
         .buttonStyle(PressFeedbackStyle()).font(.subheadline.bold()).padding(.horizontal, 20)
@@ -293,12 +298,14 @@ struct SourceTraceReader: View {
     }
 
     private var attribution: some View {
-        DisclosureGroup(trace.followsExample ? "About these sources" : (guide == nil ? "About this index" : "Source and license")) {
+        DisclosureGroup(trace.followsExample || trace.comparesSource ? "About these sources" : (guide == nil ? "About this index" : "Source and license")) {
             VStack(alignment: .leading, spacing: 8) {
                 if trace.indexedLesson {
                     Text("This path follows calls found in the source. The app didn’t run the project or its tests.")
                 }
-                if trace.followsExample {
+                if trace.comparesSource {
+                    Text("The call and a single function definition share a name in this file. GitTok compared the source without running it or resolving runtime behavior.")
+                } else if trace.followsExample {
                     Text("The README import matches the package entry and exported name at this commit. GitTok compared the files without running the code.")
                 } else {
                     Text("\(trace.indexed) Python files indexed across \(trace.tracked) tracked files.")

@@ -298,6 +298,39 @@ import XCTest
         attachScreen(app, name: "Inside Colorama")
     }
 
+    func testSameFileReadingPathConnectsDisplayInputAndResult() throws {
+        guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
+            throw XCTSkip("Requires the local API and public display sample.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["GITTOK_BASE_URL"] = base
+        app.launchEnvironment["GITTOK_PREFERENCES_SUITE"] = "dev.gittok.display." + UUID().uuidString
+        app.launchForReturningUser()
+        openRepository(in: app, slug: "LewisOrton/tailremote")
+        let card = app.buttons["trace.open"]
+        XCTAssertTrue(card.waitForExistence(timeout: 40))
+        for _ in 0..<4 where !card.isHittable { app.swipeUp() }
+        attachScreen(app, name: "Display project")
+        card.tap()
+        let path = app.staticTexts["trace.path"]
+        XCTAssertTrue(path.waitForExistence(timeout: 5))
+        XCTAssertEqual(path.label, "web/display-mode.js")
+        XCTAssertTrue(app.staticTexts["trace.code"].label.contains("viewerMatchTarget('windows')"))
+        XCTAssertTrue(app.staticTexts["trace.explanation"].label.contains("width"))
+        let commit = String(app.staticTexts["trace.lines"].label.suffix(7))
+        assertSourceCitation(in: app)
+        attachScreen(app, name: "Display input")
+        app.buttons["trace.next"].tap()
+        XCTAssertEqual(path.label, "web/display-mode.js")
+        XCTAssertTrue(app.staticTexts["trace.code"].label.contains("platform === 'windows'"))
+        XCTAssertTrue(app.staticTexts["trace.explanation"].label.contains("height"))
+        XCTAssertTrue(app.staticTexts["trace.lines"].label.hasSuffix(commit))
+        assertSourceCitation(in: app)
+        attachScreen(app, name: "Display result")
+        XCTAssertFalse(app.buttons["trace.next"].exists)
+    }
+
     func testProjectFromDiscoveryExplainsContributionRules() throws {
         guard let base = ProcessInfo.processInfo.environment["GITTOK_REVIEW_BASE_URL"] else {
             throw XCTSkip("Requires the local API with the public discovery sample.")
@@ -311,6 +344,8 @@ import XCTest
         let purpose = app.staticTexts["project.purpose"]
         XCTAssertTrue(purpose.waitForExistence(timeout: 45))
         XCTAssertTrue(purpose.label.contains("3D"))
+        XCTAssertFalse(app.staticTexts["Repository checked."].exists)
+        XCTAssertFalse(app.staticTexts["Unclassified"].exists)
         let sample = app.buttons["project.example"]
         XCTAssertTrue(sample.label.contains("box("))
         XCTAssertFalse(sample.label.contains("curl"))

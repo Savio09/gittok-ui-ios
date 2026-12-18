@@ -114,7 +114,7 @@ struct DetailView: View {
                             Text(refreshError).font(.caption).foregroundStyle(Folio.secondary)
                                 .accessibilityIdentifier("detail.refresh-error")
                         }
-                        if store.refreshError == nil, let message = store.sourceCheckMessage, !studying || store.sourceCheck != .succeeded {
+                        if store.refreshError == nil, let message = store.sourceCheckMessage, store.sourceCheck != .succeeded {
                             Text(message).font(.caption).foregroundStyle(Folio.secondary)
                                 .accessibilityIdentifier("detail.source-check")
                         }
@@ -273,7 +273,9 @@ struct DetailView: View {
                     Text("\(repo.owner) / \(repo.name)").font(.caption2).foregroundStyle(Folio.secondary)
                 }
                 Spacer(minLength: 0)
-                Text(repo.kindTitle).font(.caption2).foregroundStyle(Folio.secondary).padding(.horizontal, 9).padding(.vertical, 6).overlay(Capsule().stroke(Folio.rule))
+                if repo.kindTitle != "Unclassified" {
+                    Text(repo.kindTitle).font(.caption2).foregroundStyle(Folio.secondary).padding(.horizontal, 9).padding(.vertical, 6).overlay(Capsule().stroke(Folio.rule))
+                }
             }
             RepositoryStats(repo: repo)
         }.accessibilityIdentifier("detail.content")
